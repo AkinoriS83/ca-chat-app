@@ -433,6 +433,19 @@
 | 所見 | (1) は、2つの層に及んだ。切り替えない判断は、application に置き、ブラウザなしに、テストから結果を与えて確かめられた。ui は、同じ状態から、ボタンを無効にするだけである。判断を application に置いたため、画面の切り替えのときに、結果を捨てるための数え上げは、要らなくなり、除いた。(2) と (3) は、1つの置き場所に閉じた。3つとも、境界要素は、変えていない。構造がなかった場合との差は、推測である |
 | 気付いた者 | AI |
 
+### OBS-034
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-11-28 |
+| スライスと工程 | 多言語対応、仕様 |
+| 区分 | どちらとも言えない |
+| 出来事 | 仕様を書くために、エンドユーザーに示す文言が、どこにあるかを調べた。日本語を含む文字列を検索し、テスト、コメント、生成したコードを除いた。クライアントは、ui の8つのファイル(`rejectionText.ts` と、部品7つ)と、`index.html`(言語の印)にあった。application と adapter には、なかった。サーバーは、`adapter/smtpmail` の1つのファイル(案内の件名と本文)にあった。domain、application、ほかの adapter には、なかった。このほかに、`cmd/server`(起動の失敗)、`pgtest`、`client/src/main.tsx` に、開発者に向けた文があった。サーバーの応答は、拒否の種類の値だけを持ち、文を持たない。仕様のために開いたコードは、ui の2つのファイルと、`smtpmail/sender.go`、ポートの `NoticeSender` である。併せて、日時の表記が、2箇所(ui の `MessageItem.tsx` と、`smtpmail/sender.go`)に、別々の形であることが分かった |
+| 関わる構造 | クライアントの層(ui)。サーバーの、ポートを実装する adapter(`smtpmail`)と、ポート(`NoticeSender`)。通信の形式(拒否の種類の値) |
+| 手がかり | `client/src/ui/rejectionText.ts`、`client/src/ui/MessageItem.tsx`、`server/internal/adapter/smtpmail/sender.go`、`server/internal/application/port/port.go`(`NoticeSender`)。[「多言語対応」の仕様](specs/multilingual.md) ML-D7 |
+| 所見 | 文言の置き場所は、層の単位で、2箇所に絞れた。ただし、そう置くことを定めた規則はなく、検索して確かめた結果である。前のスライスが、文言を、画面の層と、案内の adapter に置いたことによる。案内の言語は、訪問者の操作から、usecase とポートを通って、adapter に届く必要があり、境界要素(ユースケースの入力と、`NoticeSender`)を変える見込みである。これは、設計の前の見込みであり、確かめていない。構造がなかった場合との差は、推測である |
+| 気付いた者 | AI |
+
 ## スライスの記録
 
 ### ウォーキングスケルトン
