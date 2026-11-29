@@ -250,7 +250,6 @@ button[type='submit'] {
 }
 
 .signed-in-label {
-  margin-inline-end: 0.4rem;
   color: var(--muted);
 }
 

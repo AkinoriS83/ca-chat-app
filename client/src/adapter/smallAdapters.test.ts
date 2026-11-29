@@ -12,11 +12,23 @@ describe('LocationEntryLink(RL-33)', () => {
     history.replaceState(null, '', '/')
   })
 
+  // ページを読み込み直す手段は、差し替える。作ったものは、テストの後も、出来事を受け取り続けるためである。
+  function entryLink(reload: () => void = vi.fn()): LocationEntryLink {
+    return new LocationEntryLink(reload)
+  }
+
+  /** # より後が変わったことの通知を、待つ。 */
+  function hashChanged(): Promise<void> {
+    return new Promise((resolve) => {
+      window.addEventListener('hashchange', () => resolve(), { once: true })
+    })
+  }
+
   it('案内の資格を、アドレスの # より後から読み取り、アドレスから除く', () => {
     history.replaceState({ kept: true }, '', '/?x=1#signup=AbC-_123')
     const entries = history.length
 
-    expect(new LocationEntryLink().takeSignupCredential()).toBe('AbC-_123')
+    expect(entryLink().takeSignupCredential()).toBe('AbC-_123')
 
     expect(location.hash).toBe('')
     expect(location.pathname + location.search).toBe('/?x=1')
@@ -24,14 +36,14 @@ describe('LocationEntryLink(RL-33)', () => {
     expect(history.length).toBe(entries)
     expect(history.state).toEqual({ kept: true })
     // もう一度読み取っても、資格は、ない。
-    expect(new LocationEntryLink().takeSignupCredential()).toBeNull()
+    expect(entryLink().takeSignupCredential()).toBeNull()
   })
 
   it('資格がないアドレスでは、null を返し、アドレスを変えない', () => {
     for (const url of ['/', '/#', '/#other=1', '/?signup=abc', '/#xsignup=abc']) {
       history.replaceState(null, '', url)
 
-      expect(new LocationEntryLink().takeSignupCredential()).toBeNull()
+      expect(entryLink().takeSignupCredential()).toBeNull()
       expect(location.pathname + location.search + location.hash).toBe(url === '/#' ? '/' : url)
     }
   })
@@ -39,8 +51,48 @@ describe('LocationEntryLink(RL-33)', () => {
   it('資格が空の場合は、null を返し、アドレスからは、除く', () => {
     history.replaceState(null, '', '/#signup=')
 
-    expect(new LocationEntryLink().takeSignupCredential()).toBeNull()
+    expect(entryLink().takeSignupCredential()).toBeNull()
     expect(location.hash).toBe('')
+  })
+
+  // アプリを表示しているページのまま、案内のアドレスへ移ると、ブラウザは、ページを読み込み直さない。
+  // 資格は、開いた時点にだけ読み取るため(C-13)、読み込み直して、新しく開いた場合と同じにする。
+  it('アプリを表示しているページのまま、案内のアドレスへ移ると、ページを読み込み直す', async () => {
+    const reload = vi.fn()
+    entryLink(reload)
+    const changed = hashChanged()
+
+    location.hash = '#signup=AbC-_123'
+    await changed
+
+    expect(reload).toHaveBeenCalledTimes(1)
+    // 資格は、読み込み直した後に、読み取って、除く。ここでは、触れない。
+    expect(location.hash).toBe('#signup=AbC-_123')
+  })
+
+  it('# より後が、案内の資格を持たない形に変わっても、読み込み直さない', async () => {
+    const reload = vi.fn()
+    entryLink(reload)
+
+    for (const hash of ['#other=1', '#xsignup=abc', '#Signup=abc', '']) {
+      const changed = hashChanged()
+      location.hash = hash
+      await changed
+    }
+
+    expect(reload).not.toHaveBeenCalled()
+  })
+
+  it('資格を読み取って、アドレスから除いても、読み込み直さない(読み込み直しを、繰り返さない)', async () => {
+    const reload = vi.fn()
+    const link = entryLink(reload)
+    history.replaceState(null, '', '/#signup=AbC-_123')
+
+    expect(link.takeSignupCredential()).toBe('AbC-_123')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(location.hash).toBe('')
+    expect(reload).not.toHaveBeenCalled()
   })
 })
 

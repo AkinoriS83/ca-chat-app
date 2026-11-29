@@ -20,7 +20,8 @@ export function Header({ user, logout, onLogout }: Props) {
   return (
     <header className="app-header">
       <p>
-        <span className="signed-in-label">{t('header.signedInAs')}</span>
+        {/* 見出しの語と、利用者の表示の間は、文字としての空白で区切る(読み上げと、写し取りで、つながらない)。 */}
+        <span className="signed-in-label">{t('header.signedInAs')}</span>{' '}
         <span className="current-user" data-testid="current-user">
           {user.displayName}
         </span>

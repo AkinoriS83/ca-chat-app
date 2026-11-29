@@ -117,15 +117,16 @@ async function register(context: BrowserContext, user: Account): Promise<Page> {
   await requestPage.getByLabel(contactLabel).fill(user.contact)
   await requestPage.getByRole('button', { name: '申し込む' }).click()
   await expect(requestPage.getByRole('status')).toHaveText('案内を送りました。届いた案内に従って、登録を続けてください。')
-  await requestPage.close()
 
   // 案内は、申し込んだ端末の表示言語(日本語)で届く(ML-15)。
   const notice = await signupNotice(user.contact)
   expect(notice.subject).toBe('登録の確認')
   expect(notice.text).toContain('登録の申し込みを受け付けました。')
 
-  // 案内のアドレスを、開く。
-  const page = await context.newPage()
+  // 案内のアドレスを、申し込んだタブで、そのまま開く。アドレスの # より後だけが変わる移動であり、
+  // ブラウザは、ページを読み込み直さない。クライアントが、読み込み直して、登録を続ける画面を示す。
+  // 新しいタブで開く経路は、最後のテスト(多言語対応)が通る。
+  const page = requestPage
   await page.goto(notice.link)
   await expect(page.getByRole('heading', { name: '登録', exact: true })).toBeVisible()
   // 確認のための資格は、読み取った後、アドレスから除かれている(RL-33)。

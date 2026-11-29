@@ -284,7 +284,7 @@ domain の層は、置いていません。業務の規則は、サーバーが�
 | `AuthApi` | ログイン状態を確かめる、ログイン、ログアウト、登録の申し込み(端末の表示言語を受ける)、登録の完了 | `httpAuthApi.ts`(`fetch`)。表示言語は、通信の形式の値に詰め替えて(`wire.ts`)、要求の本文に添える |
 | `ChatApi` | 相手の特定、履歴の取得、送信。ログイン状態の識別子を、要求ヘッダーで添える | `httpChatApi.ts`(`fetch`) |
 | `RealtimeChannel` | 接続の確立と終了。受信の開始、メッセージ、切断(ログイン状態が無効になったことによるものかどうか)の通知 | `webSocketRealtime.ts`(ブラウザの `WebSocket`) |
-| `EntryLink` | 案内の資格を、アドレスから読み取り、アドレスから除く | `locationEntryLink.ts`(`location.hash`、`history.replaceState`) |
+| `EntryLink` | 案内の資格を、アドレスから読み取り、アドレスから除く | `locationEntryLink.ts`(`location.hash`、`history.replaceState`)。アプリを表示しているページのまま、アドレスの `#` より後が、案内の資格を持つ形に変わったときは、ページを読み込み直す(`hashchange`、`location.reload`) |
 | `Timer` | 時間の経過 | `browserTimer.ts` |
 | `SendIdSource` | 送信の識別子を作る | `cryptoSendIdSource.ts`(`crypto.randomUUID`) |
 | `LanguagePreferences` | ブラウザの言語の設定を、優先する順に返す。得られない場合は、空の一覧を返す | `navigatorLanguagePreferences.ts`(`navigator.languages`) |
