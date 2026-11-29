@@ -1,0 +1,378 @@
+// @vitest-environment jsdom
+import { cleanup } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import type { DisplayLanguage, RejectionCode } from '../application/model'
+import { alice, bob, carol, message, sessionOf } from '../application/testPorts'
+import type { CatalogKey } from './catalog'
+import en from './catalog/en.json'
+import ja from './catalog/ja.json'
+import { formatDateTime } from './dateTime'
+import { languageNames } from './languageNames'
+import { displayLanguages, happen, renderApp } from './testSupport'
+import type { AppContext } from './testSupport'
+
+// 出どころのテスト(ML-09)。画面のすべての文字が、端末の表示言語の、文言の一式から出たものであることを確かめる。
+//
+// 両方の表示言語で、画面の状態を、1つずつ描画し、画面の文字(要素の中の文字と、支援技術が読み上げる名前、
+// 入力欄の案内)を集める。集めた文字の、それぞれが、次のどれかに当たらなければ、失敗する。
+//   1. 端末の表示言語の、文言の一式の文言(差し込みの印は、任意の文字として比べる)。
+//   2. テストが与えた値(表示名、@ を付けた識別名、本文、日時の表記)。
+//   3. 表示言語の選択肢の名前。
+// 英語で直接書いた文、別の言語の文言、差し込む値の渡し忘れ(印が、そのまま残る)は、検査(make lint、
+// make check-catalogs)では検出できないため、ここで検出する。
+// 併せて、文言の一式の、すべてのキーが、どれかの状態で示されることを確かめる(示す状態の、作り忘れを防ぐ)。
+
+afterEach(cleanup)
+
+const catalogs: Record<DisplayLanguage, Record<string, string>> = { ja, en }
+const keys = Object.keys(ja) as CatalogKey[]
+const placeholderPattern = /\{[A-Za-z][A-Za-z0-9]*\}/
+
+/** 文言を、差し込みの印を、任意の文字として比べる、正規表現にする。 */
+function matcherOf(template: string): RegExp {
+  const escaped = template
+    .split(/\{[A-Za-z][A-Za-z0-9]*\}/)
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[\\s\\S]*')
+  return new RegExp(`^${escaped}$`)
+}
+
+/** 画面の文字を集める。要素の中の文字と、支援技術が読み上げる名前、入力欄の案内などの、属性の値である。 */
+function collectTexts(root: HTMLElement): string[] {
+  const texts: string[] = []
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    // 入力欄の内容は、利用者が入力したものであり、画面の文言ではない。
+    if (node.parentElement?.closest('textarea')) {
+      continue
+    }
+    const text = (node.textContent ?? '').trim()
+    if (text !== '') {
+      texts.push(text)
+    }
+  }
+  for (const element of root.querySelectorAll('*')) {
+    for (const name of ['aria-label', 'aria-description', 'placeholder', 'title', 'alt']) {
+      const value = element.getAttribute(name)
+      if (value !== null && value.trim() !== '') {
+        texts.push(value.trim())
+      }
+    }
+  }
+  return texts
+}
+
+type Scenario = {
+  name: string
+  /** テストが与えた値のうち、この状態で、画面に示されるもの。 */
+  given?: (language: DisplayLanguage) => string[]
+  arrange: (context: AppContext) => Promise<void>
+  /** 案内の資格を持って開く。 */
+  signupCredential?: string
+}
+
+const sent = message(1, bob, 'hello from bob')
+const own = message(2, alice, 'hello from alice')
+
+async function atLogin({ auth }: AppContext): Promise<void> {
+  await happen(() => auth.sessionCalls[0]?.resolve({ kind: 'signedOut' }))
+}
+
+async function signedIn(context: AppContext): Promise<void> {
+  await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: sessionOf(alice) }))
+  await happen(() => context.realtime.latest.listener.onReady())
+}
+
+async function findBob(context: AppContext): Promise<void> {
+  await happen(() => context.app.findPeer('bob'))
+  await happen(() => context.api.peerCalls.at(-1)?.resolve({ kind: 'found', peer: bob }))
+}
+
+async function openBob(context: AppContext): Promise<void> {
+  await signedIn(context)
+  await findBob(context)
+  await happen(() => context.app.openFoundPeer())
+}
+
+async function conversationWith(context: AppContext, messages = [sent, own]): Promise<void> {
+  await openBob(context)
+  await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages }))
+}
+
+const signedInGiven = (): string[] => [alice.displayName, `@${alice.handle}`]
+const foundGiven = (): string[] => [...signedInGiven(), bob.displayName, `@${bob.handle}`]
+
+/** 相手の特定が拒否された状態。 */
+function peerSearchError(code: RejectionCode | 'failed'): Scenario {
+  return {
+    name: `相手の特定のエラー(${code})`,
+    given: signedInGiven,
+    arrange: async (context) => {
+      await signedIn(context)
+      await happen(() => context.app.findPeer('nobody'))
+      await happen(() =>
+        context.api.peerCalls.at(-1)?.resolve(code === 'failed' ? { kind: 'failed' } : { kind: 'rejected', code }),
+      )
+    },
+  }
+}
+
+/** 履歴の取得が拒否された状態。 */
+function historyRejection(code: RejectionCode): Scenario {
+  return {
+    name: `履歴の取得の拒否(${code})`,
+    given: foundGiven,
+    arrange: async (context) => {
+      await openBob(context)
+      await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'rejected', code }))
+    },
+  }
+}
+
+/** 送信が拒否された状態。 */
+function sendRejection(code: RejectionCode): Scenario {
+  return {
+    name: `送信の拒否(${code})`,
+    given: foundGiven,
+    arrange: async (context) => {
+      await conversationWith(context, [])
+      await happen(() => {
+        context.app.setDraft('rejected body')
+        context.app.send()
+      })
+      await happen(() => context.api.sendCalls.at(-1)?.resolve({ kind: 'rejected', code }))
+    },
+  }
+}
+
+/** ログインが、完了しなかった状態。 */
+function loginError(code: RejectionCode | 'failed'): Scenario {
+  return {
+    name: `ログインのエラー(${code})`,
+    arrange: async (context) => {
+      await atLogin(context)
+      await happen(() => context.app.login('alice@example.com', 'wrong'))
+      await happen(() =>
+        context.auth.loginCalls.at(-1)?.resolve(code === 'failed' ? { kind: 'failed' } : { kind: 'rejected', code, fields: [] }),
+      )
+    },
+  }
+}
+
+/** 登録の申し込みが、完了しなかった状態。 */
+function signupRequestError(code: RejectionCode | 'failed'): Scenario {
+  return {
+    name: `登録の申し込みのエラー(${code})`,
+    arrange: async (context) => {
+      await atLogin(context)
+      await happen(() => context.app.showSignupRequest())
+      await happen(() => context.app.requestSignup('not-a-contact'))
+      await happen(() =>
+        context.auth.signupCalls.at(-1)?.resolve(
+          code === 'failed' ? { kind: 'failed' } : { kind: 'rejected', code, fields: code === 'invalid_fields' ? ['contact'] : [] },
+        ),
+      )
+    },
+  }
+}
+
+/** 登録の完了が、拒否された状態。 */
+function signupCompleteError(code: RejectionCode): Scenario {
+  return {
+    name: `登録の完了の拒否(${code})`,
+    signupCredential: 'signup-credential',
+    arrange: async (context) => {
+      await happen(() => context.app.completeSignup('x', '', 'short'))
+      await happen(() =>
+        context.auth.completeCalls.at(-1)?.resolve({
+          kind: 'rejected',
+          code,
+          fields: code === 'invalid_fields' ? ['handle', 'displayName', 'secret'] : [],
+        }),
+      )
+    },
+  }
+}
+
+// 種類ごとに、状態を作る。'other' は、当たらない種類の拒否(default の分岐)である。
+const scenarios: Scenario[] = [
+  { name: 'ログイン状態を確かめている間', arrange: async () => {} },
+  {
+    name: 'ログイン状態を確かめられなかったとき',
+    arrange: async ({ auth }) => {
+      await happen(() => auth.sessionCalls[0]?.resolve({ kind: 'failed' }))
+    },
+  },
+  { name: 'ログイン', arrange: atLogin },
+  loginError('login_failed'),
+  loginError('rate_limited'),
+  loginError('failed'),
+  loginError('other'),
+  {
+    name: 'ログイン(ログインし直しが要ることの知らせ)',
+    arrange: async (context) => {
+      await signedIn(context)
+      await happen(() => context.realtime.latest.listener.onClosed(true))
+    },
+  },
+  {
+    name: 'ログイン(登録を完了したことの知らせ)',
+    signupCredential: 'signup-credential',
+    arrange: async (context) => {
+      await happen(() => context.app.completeSignup('Dave_01', 'Dave', 'dave passphrase'))
+      await happen(() => context.auth.completeCalls.at(-1)?.resolve({ kind: 'completed' }))
+    },
+  },
+  {
+    name: '登録の申し込み',
+    arrange: async (context) => {
+      await atLogin(context)
+      await happen(() => context.app.showSignupRequest())
+    },
+  },
+  {
+    name: '登録の申し込み(案内を送ったことの知らせ)',
+    arrange: async (context) => {
+      await atLogin(context)
+      await happen(() => context.app.showSignupRequest())
+      await happen(() => context.app.requestSignup('dave@example.com'))
+      await happen(() => context.auth.signupCalls.at(-1)?.resolve({ kind: 'completed' }))
+    },
+  },
+  signupRequestError('invalid_fields'),
+  signupRequestError('rate_limited'),
+  signupRequestError('failed'),
+  signupRequestError('other'),
+  { name: '登録を続ける画面', signupCredential: 'signup-credential', arrange: async () => {} },
+  signupCompleteError('invalid_fields'),
+  signupCompleteError('handle_taken'),
+  signupCompleteError('invalid_signup_credential'),
+  signupCompleteError('rate_limited'),
+  signupCompleteError('other'),
+  { name: 'ログイン中(会話を開いていない)', given: signedInGiven, arrange: signedIn },
+  {
+    name: 'ログイン中(ログアウトできなかった)',
+    given: signedInGiven,
+    arrange: async (context) => {
+      await signedIn(context)
+      await happen(() => context.app.logout())
+      await happen(() => context.auth.logoutCalls.at(-1)?.resolve({ kind: 'failed' }))
+    },
+  },
+  {
+    name: '相手の特定の結果',
+    given: foundGiven,
+    arrange: async (context) => {
+      await signedIn(context)
+      await findBob(context)
+    },
+  },
+  peerSearchError('not_found'),
+  peerSearchError('invalid_peer'),
+  peerSearchError('invalid_input'),
+  peerSearchError('rate_limited'),
+  peerSearchError('failed'),
+  peerSearchError('other'),
+  { name: '会話(履歴を取得している)', given: foundGiven, arrange: openBob },
+  {
+    name: '会話(履歴を取得できなかった)',
+    given: foundGiven,
+    arrange: async (context) => {
+      await openBob(context)
+      await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'failed' }))
+    },
+  },
+  historyRejection('rate_limited'),
+  historyRejection('not_found'),
+  historyRejection('invalid_peer'),
+  historyRejection('other'),
+  {
+    name: '会話(メッセージがない)',
+    given: foundGiven,
+    arrange: (context) => conversationWith(context, []),
+  },
+  {
+    name: '会話(メッセージがある)',
+    given: (language) => [
+      ...foundGiven(),
+      sent.body,
+      own.body,
+      formatDateTime(language, new Date(sent.sentAt)),
+      formatDateTime(language, new Date(own.sentAt)),
+    ],
+    arrange: (context) => conversationWith(context),
+  },
+  {
+    name: '会話(送信中のメッセージと、送信できなかったメッセージ)',
+    given: () => [...foundGiven(), 'failed body', 'sending body'],
+    arrange: async (context) => {
+      await conversationWith(context, [])
+      await happen(() => {
+        context.app.setDraft('failed body')
+        context.app.send()
+      })
+      await happen(() => context.api.sendCalls.at(-1)?.resolve({ kind: 'failed' }))
+      await happen(() => {
+        context.app.setDraft('sending body')
+        context.app.send()
+      })
+    },
+  },
+  sendRejection('invalid_body'),
+  sendRejection('invalid_input'),
+  sendRejection('invalid_peer'),
+  sendRejection('not_found'),
+  sendRejection('rate_limited'),
+  sendRejection('other'),
+  {
+    name: '別の相手を特定している間も、開いている会話を示す',
+    given: () => [...foundGiven(), carol.displayName, `@${carol.handle}`],
+    arrange: async (context) => {
+      await conversationWith(context, [])
+      await happen(() => context.app.findPeer('carol'))
+      await happen(() => context.api.peerCalls.at(-1)?.resolve({ kind: 'found', peer: carol }))
+    },
+  },
+]
+
+describe.each(displayLanguages)('画面の文字の出どころ(ML-09。表示言語 %s)', (language) => {
+  const catalog = catalogs[language]
+  const other = catalogs[language === 'ja' ? 'en' : 'ja']
+  const matchers = keys.map((key) => ({ key, pattern: matcherOf(catalog[key] ?? '') }))
+  const seen = new Set<CatalogKey>()
+
+  it.each(scenarios)('$name', async (scenario) => {
+    const context = renderApp(scenario.signupCredential ?? null, { preferred: [language] })
+    await scenario.arrange(context)
+    expect(context.app.getState().displayLanguage).toBe(language)
+
+    const given = scenario.given?.(language) ?? []
+    const names = Object.values(languageNames)
+    const texts = collectTexts(document.body)
+    expect(texts.length).toBeGreaterThan(0)
+
+    for (const text of texts) {
+      const matched = matchers.filter(({ pattern }) => pattern.test(text))
+      for (const { key } of matched) {
+        seen.add(key)
+      }
+      const known = matched.length > 0 || given.includes(text) || names.includes(text)
+      expect(known, `文言の一式(${language})にも、テストが与えた値にもない文字: ${JSON.stringify(text)}`).toBe(true)
+      // 差し込む値を渡し忘れると、差し込みの印が、そのまま残る。
+      expect(placeholderPattern.test(text), `差し込みの印が残っている: ${JSON.stringify(text)}`).toBe(false)
+    }
+    // テストが与えた値は、すべて、示されている(状態を、作れていることの確認)。
+    for (const value of given) {
+      expect(texts, `示されていない値: ${value}`).toContain(value)
+    }
+  })
+
+  it('文言の一式の、すべてのキーが、上のどれかの状態で、示された', () => {
+    expect(keys.filter((key) => !seen.has(key))).toEqual([])
+  })
+
+  it('2つの言語で、文が同じ文言は、ない(別の言語の文言が示されても、上の確認で、検出できる)', () => {
+    expect(keys.filter((key) => catalog[key] === other[key])).toEqual([])
+  })
+})

@@ -1,7 +1,8 @@
 import { useState } from 'react'
 
 import type { FormError, SignedOutNotice } from '../application/model'
-import { fieldLabel, loginErrorText, noticeText } from './rejectionText'
+import { fieldLabelKey, loginErrorKey, noticeKey } from './catalogKeys'
+import { useCatalog } from './useCatalog'
 
 type Props = {
   pending: boolean
@@ -20,13 +21,14 @@ type Props = {
 export function LoginForm({ pending, error, notice, onLogin, onShowSignupRequest }: Props) {
   const [contact, setContact] = useState('')
   const [secret, setSecret] = useState('')
+  const { t } = useCatalog()
 
   return (
     <main className="auth">
-      <h1>ログイン</h1>
+      <h1>{t('login.title')}</h1>
       {notice && (
         <p className="auth-notice" role="status">
-          {noticeText(notice)}
+          {t(noticeKey(notice))}
         </p>
       )}
       <form
@@ -39,7 +41,7 @@ export function LoginForm({ pending, error, notice, onLogin, onShowSignupRequest
         }}
       >
         <label>
-          <span>{fieldLabel('contact')}</span>
+          <span>{t(fieldLabelKey('contact'))}</span>
           <input
             type="email"
             name="contact"
@@ -49,7 +51,7 @@ export function LoginForm({ pending, error, notice, onLogin, onShowSignupRequest
           />
         </label>
         <label>
-          <span>{fieldLabel('secret')}</span>
+          <span>{t(fieldLabelKey('secret'))}</span>
           <input
             type="password"
             name="secret"
@@ -60,17 +62,17 @@ export function LoginForm({ pending, error, notice, onLogin, onShowSignupRequest
         </label>
         {error && (
           <p className="auth-error" role="alert">
-            {loginErrorText(error)}
+            {t(loginErrorKey(error))}
           </p>
         )}
         <button type="submit" disabled={pending || contact === '' || secret === ''}>
-          ログイン
+          {t('login.submit')}
         </button>
       </form>
       <p className="auth-switch">
         {/* 結果を待つ間は、画面を切り替えない(C-19)。 */}
         <button type="button" className="link-button" disabled={pending} onClick={onShowSignupRequest}>
-          登録を申し込む
+          {t('login.toSignupRequest')}
         </button>
       </p>
     </main>

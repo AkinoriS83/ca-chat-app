@@ -1,0 +1,10 @@
+{
+  "signupNotice.subject": "登録の確認",
+  "signupNotice.accepted": "登録の申し込みを受け付けました。",
+  "signupNotice.open": "次のアドレスを開いて、登録を続けてください。",
+  "signupNotice.expiry": "このアドレスは、申し込みから24時間、有効です({expiresAt} まで)。",
+  "registeredNotice.subject": "登録の申し込みについて",
+  "registeredNotice.requested": "この連絡先で、登録の申し込みがありました。",
+  "registeredNotice.registered": "この連絡先は、既に登録されています。",
+  "notice.noAction": "心当たりがない場合は、何もする必要はありません。"
+}

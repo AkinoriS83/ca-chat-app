@@ -6,7 +6,9 @@ import { BrowserTimer } from './adapter/browserTimer'
 import { CryptoSendIdSource } from './adapter/cryptoSendIdSource'
 import { HttpAuthApi } from './adapter/httpAuthApi'
 import { HttpChatApi } from './adapter/httpChatApi'
+import { LocalStorageDisplayLanguageStore } from './adapter/localStorageDisplayLanguageStore'
 import { LocationEntryLink } from './adapter/locationEntryLink'
+import { NavigatorLanguagePreferences } from './adapter/navigatorLanguagePreferences'
 import { WebSocketRealtime } from './adapter/webSocketRealtime'
 import { ChatApp } from './application/chatApp'
 import { App } from './ui/App'
@@ -19,6 +21,8 @@ const app = new ChatApp({
   timer: new BrowserTimer(),
   sendIds: new CryptoSendIdSource(),
   entry: new LocationEntryLink(),
+  languagePreferences: new NavigatorLanguagePreferences(),
+  languageStore: new LocalStorageDisplayLanguageStore(),
 })
 
 const root = document.getElementById('root')

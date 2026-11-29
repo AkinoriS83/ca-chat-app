@@ -1,8 +1,21 @@
+import { decideDisplayLanguage } from './displayLanguage'
 import { isBetween, mergeMessage, mergeMessages } from './messages'
-import type { ChatState, Conversation, FormError, Outgoing, PeerSearch, SessionState, SignedOutNotice, UserProfile } from './model'
+import type {
+  ChatState,
+  Conversation,
+  DisplayLanguage,
+  FormError,
+  Outgoing,
+  PeerSearch,
+  SessionState,
+  SignedOutNotice,
+  UserProfile,
+} from './model'
 import type { AuthApi, CommandResult, Rejected, SessionInfo } from './port/authApi'
 import type { ChatApi, SendResult } from './port/chatApi'
+import type { DisplayLanguageStore } from './port/displayLanguageStore'
 import type { EntryLink } from './port/entryLink'
+import type { LanguagePreferences } from './port/languagePreferences'
 import type { DeliveredMessage, RealtimeChannel, RealtimeConnection } from './port/realtimeChannel'
 import type { SendIdSource } from './port/sendIdSource'
 import type { Timer } from './port/timer'
@@ -17,6 +30,8 @@ export type ChatAppPorts = {
   timer: Timer
   sendIds: SendIdSource
   entry: EntryLink
+  languagePreferences: LanguagePreferences
+  languageStore: DisplayLanguageStore
 }
 
 /** リアルタイムの接続の状態。 */
@@ -41,7 +56,7 @@ const noPeerSearch: PeerSearch = { pending: false, found: null, error: null }
  *
  * - C-1(RL-19、RL-41): ログイン状態の終わりでは、接続を閉じ、会話、相手の特定の結果、入力中の本文、
  *   ログイン状態の識別子を捨て、ログインを求める画面に切り替える。それより前の、接続、履歴の取得、送信、
- *   相手の特定に対して、後から届いた結果は、すべて捨てる。
+ *   相手の特定に対して、後から届いた結果は、すべて捨てる。表示言語は、捨てない(C-20)。
  * - C-2(ADR-010、WS-22): 会話を開くと、会話の状態を作り直す。接続が ready を受けた後であれば、
  *   すぐに履歴を取得する。接続を確立している途中であれば、ready を待ってから取得する。待つ間に、
  *   接続の確立に失敗した場合と、接続が切れた場合は、その時点で取得する。接続が切れている場合は、
@@ -86,7 +101,15 @@ const noPeerSearch: PeerSearch = { pending: false, found: null, error: null }
  *   特定した相手との会話を、C-2 の通りに開く。履歴の取得が拒否された場合は、理由を示す。
  * - C-19: login、requestSignup、completeSignup の結果を待つ間は、showLogin と showSignupRequest は、
  *   何もしない(画面を切り替えない)。切り替えると、サーバーで完了した操作の結果(ログイン、登録の完了)を、
- *   示せなくなるためである。
+ *   示せなくなるためである。表示言語を選ぶ操作には、当たらない(画面を切り替えないため)。
+ * - C-20(ML-01、ML-03、ML-05、ML-06、ML-08): 端末の表示言語は、作る時点で、ブラウザに保っていた値と、
+ *   言語の設定から決める(displayLanguage.ts)。保っていた値が、対応する言語でなければ、選んでいないものとして
+ *   扱う。その後は、selectDisplayLanguage でだけ変わる。ログイン状態の始まりと終わり(C-1)では、変わらない。
+ *   保っていた値と、言語の設定を読むのは、作る時点の、1回だけである。
+ * - C-21(ML-02、ML-04、ML-07、ML-19): selectDisplayLanguage は、状態の表示言語だけを変え、選んだ言語を、
+ *   ブラウザに保つ(同じ言語でも、保つ)。ログイン状態、会話、相手の特定の結果、入力中の本文、案内の資格、
+ *   結果を待っている操作には、触れない。保てなかった場合も、状態は、変える。
+ * - C-22(ML-15): requestSignup は、その時点の表示言語を添える。ほかの操作には、添えない。
  */
 export class ChatApp {
   private readonly ports: ChatAppPorts
@@ -119,7 +142,13 @@ export class ChatApp {
 
   constructor(ports: ChatAppPorts) {
     this.ports = ports
-    this.state = { session: { kind: 'checking' }, peerSearch: noPeerSearch, conversation: null }
+    // C-20: 表示言語は、作る時点で決める。最初の描画は、start より前に行われるためである。
+    // start は、ログイン状態を確かめ直すときにも呼ばれ、読むのを、1回に限れない(ADR-026)。
+    const displayLanguage = decideDisplayLanguage(
+      ports.languageStore.load(),
+      ports.languagePreferences.preferredLanguages(),
+    )
+    this.state = { displayLanguage, session: { kind: 'checking' }, peerSearch: noPeerSearch, conversation: null }
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -130,6 +159,20 @@ export class ChatApp {
   }
 
   readonly getState = (): ChatState => this.state
+
+  // ---- 表示言語 ----
+
+  /**
+   * C-21: 状態の表示言語だけを変え、選んだ言語を、ブラウザに保つ。
+   * 端末の表示言語と同じ言語でも、保つ。言語の設定から決まった表示言語と、同じ言語を選んだ人も、
+   * 選んだことになるためである(UC-36 基本フロー 3)。保てなかった場合も、状態は、変える(ML-07)。
+   */
+  readonly selectDisplayLanguage = (language: DisplayLanguage): void => {
+    if (language !== this.state.displayLanguage) {
+      this.setState({ ...this.state, displayLanguage: language })
+    }
+    this.ports.languageStore.save(language)
+  }
 
   // ---- ログイン状態 ----
 
@@ -242,13 +285,16 @@ export class ChatApp {
     }, failed)
   }
 
-  /** C-17: 完了で、案内を送ったことを示す。拒否では、理由と、正しくない項目を示す。 */
+  /**
+   * C-17: 完了で、案内を送ったことを示す。拒否では、理由と、正しくない項目を示す。
+   * C-22: その時点の表示言語を添える。案内は、その言語で送られる。ui からは、受けない(ADR-024)。
+   */
   readonly requestSignup = (contact: string): void => {
     const session = this.beginForm('signupRequest')
     if (session === null) {
       return
     }
-    this.settleForm(session, this.ports.auth.requestSignup(contact), () => {
+    this.settleForm(session, this.ports.auth.requestSignup(contact, this.state.displayLanguage), () => {
       this.setSession({ ...signedOut('signupRequest'), notice: 'signupRequested' })
     })
   }
@@ -401,6 +447,7 @@ export class ChatApp {
     this.sessionId = info.sessionId
     this.signupCredential = null
     this.setState({
+      displayLanguage: this.state.displayLanguage,
       session: { kind: 'signedIn', user: info.user, logout: 'idle' },
       peerSearch: noPeerSearch,
       conversation: null,
@@ -445,6 +492,7 @@ export class ChatApp {
   private endSession(notice: SignedOutNotice | null): void {
     this.closeSession()
     this.setState({
+      displayLanguage: this.state.displayLanguage,
       session: { ...signedOut('login'), notice },
       peerSearch: noPeerSearch,
       conversation: null,

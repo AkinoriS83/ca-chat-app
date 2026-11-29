@@ -2,7 +2,7 @@
 
 Clean Architecture を実践して開発する、チャットアプリの雛形です。背景と方針は、[開発方針](docs/development-policy.md)にあります。
 
-現在は、ウォーキングスケルトン(テキスト1on1チャット)に、フェーズ1の最初の機能スライスである「登録とログイン」(登録、ログインとログアウト、識別名による相手の特定)を加えたものを実装しています([仕様](docs/specs/registration-and-login.md))。履歴の一括取得は、仮実装です([仮実装の箇所の一覧](docs/temporary-implementations.md))。
+現在は、ウォーキングスケルトン(テキスト1on1チャット)に、フェーズ1の機能スライスである「登録とログイン」(登録、ログインとログアウト、識別名による相手の特定。[仕様](docs/specs/registration-and-login.md))と、「多言語対応」(画面と案内を、日本語と英語で示す。[仕様](docs/specs/multilingual.md))を加えたものを実装しています。履歴の一括取得は、仮実装です([仮実装の箇所の一覧](docs/temporary-implementations.md))。
 
 > **注意**: 通信経路と、案内(メール)を送る経路を、暗号化していません。通信経路の暗号化の構成ができるまで(設置環境を扱うスライス)、**ローカルの開発環境の外に、置かないでください**([仕様](docs/specs/registration-and-login.md) RL-D1、SEC-2)。サーバーは、ループバックのアドレス以外では、待ち受けず、ループバックのアドレス以外の SMTP のサーバーへは、案内を送りません。
 
@@ -16,6 +16,7 @@ Clean Architecture を実践して開発する、チャットアプリの雛形�
 | [docs/use-cases.md](docs/use-cases.md) | ユースケース記述 |
 | [docs/specs/walking-skeleton.md](docs/specs/walking-skeleton.md) | ウォーキングスケルトンの仕様と、受け入れ基準 |
 | [docs/specs/registration-and-login.md](docs/specs/registration-and-login.md) | 「登録とログイン」の仕様と、受け入れ基準 |
+| [docs/specs/multilingual.md](docs/specs/multilingual.md) | 「多言語対応」の仕様と、受け入れ基準 |
 | [docs/adr/](docs/adr/) | ADR(設計の判断) |
 | [docs/architecture.md](docs/architecture.md) | アーキテクチャ概要(現在の姿。層、ディレクトリ、import してよい先、実行環境) |
 | [docs/temporary-implementations.md](docs/temporary-implementations.md) | 仮実装の箇所の一覧 |
@@ -23,7 +24,7 @@ Clean Architecture を実践して開発する、チャットアプリの雛形�
 | [docs/observations.md](docs/observations.md) | 観察記録 |
 | [docs/dependency-check-log.md](docs/dependency-check-log.md) | 依存規則の検査が、違反を検出したときの記録 |
 | [api/openapi.yaml](api/openapi.yaml) | 通信の形式の定義 |
-| [CLAUDE.md](CLAUDE.md)、[.claude/rules/](.claude/rules/) | AIへの常設の指示(どの作業にも要るもの)と、置き場所ごとの指示(サーバー、クライアント、通信の形式と生成、文書) |
+| [CLAUDE.md](CLAUDE.md)、[.claude/rules/](.claude/rules/) | AIへの常設の指示(どの作業にも要るもの)と、置き場所ごとの指示(サーバー、クライアント、通信の形式と生成、文言の一式、文書) |
 
 ## 開発者の端末に要るもの
 
@@ -88,7 +89,9 @@ make dev-client   # クライアントの開発用のサーバー(127.0.0.1:5173
 
 `make dev-client` は、起動したときに、`Local: http://127.0.0.1:5173/` と表示します。このアドレスでは、開かないでください。サーバーは、Origin ヘッダーが、`APP_ORIGIN`(`http://localhost:5173`)と一致しない要求を拒否します。`http://127.0.0.1:5173` で開くと、画面と履歴は示されますが(ブラウザは、同一オリジンの GET に、Origin を付けない)、送信は「送信が拒否されました。」となり、リアルタイムの配信も届きません(2026-11-21 に確かめた)。
 
-1. 「登録を申し込む」から、連絡先(メールアドレス)を入力して、申し込む。案内は、外へは送られず、Mailpit が受け取る。
+画面は、日本語と英語の、どちらかで示されます(表示言語)。最初は、ブラウザの言語の設定から決まり(日本語も英語も挙げていなければ、英語)、画面の上端の「日本語」「English」で、選び直せます。選んだ表示言語は、そのブラウザに保たれます(localStorage)。以下の、画面の語は、日本語の表示言語のものです。
+
+1. 「登録を申し込む」から、連絡先(メールアドレス)を入力して、申し込む。案内は、外へは送られず、Mailpit が受け取る。案内は、申し込んだ画面の表示言語で届く。
 2. Mailpit の画面(`http://127.0.0.1:8025`)で、届いた案内を開き、案内のアドレスを、アプリを開いているブラウザで開く。識別名、表示名、秘密(15文字以上)を入力して、登録する。
 3. 登録した連絡先と秘密で、ログインする。
 4. 相手の識別名を入力して探し、「会話を開く」を押す。メッセージを入力し、Enter、または「送信」で送る(Shift+Enter で改行)。
@@ -147,11 +150,13 @@ make e2e     # E2Eテスト
 | 手順 | 内容 | 保管先 |
 |---|---|---|
 | `make generate-check` | 生成したコードが、定義と一致すること | 使わない |
-| `make lint` | golangci-lint、ESLint、TypeScript の型の検査 | 使わない |
+| `make lint` | golangci-lint、ESLint、TypeScript の型の検査。ソースコードの文字列に、直接書かれた、日本語の文字の検査を含む(下記「文言の検査」) | 使わない |
 | `make check-deps` | 依存規則と飛ばし禁止の検査(下記) | 使わない |
 | `make check-deps-selftest` | 規則に違反する見本が、すべて、違反として検出されること | 使わない |
+| `make check-catalogs` | 日本語と英語の、文言の一式が、揃っていること(下記「文言の検査」) | 使わない |
+| `make check-catalogs-selftest` | 文言の検査が、規則に違反する見本を、すべて検出すること | 使わない |
 | `make test-server` | サーバーのテスト(`go test -race -count=1 ./...`) | 使う |
-| `make test-client` | クライアントのテスト(Vitest) | 使わない |
+| `make test-client` | クライアントのテスト(Vitest)。時刻の基準は、端末の設定に依らず、`Asia/Tokyo` に固定して行う | 使わない |
 | `make secrets-scan` | リポジトリの履歴の全体に、秘密が含まれないこと(gitleaks)。コミットした内容が、対象である | 使わない |
 | `make e2e` | E2Eテスト(Playwright。Chromium) | 使う |
 
@@ -162,6 +167,15 @@ make e2e     # E2Eテスト
 - 違反を検出したとき、`make check-deps` は、日時と出力を、[docs/dependency-check-log.md](docs/dependency-check-log.md) に追記して、失敗します。観察記録のためです([ADR-008](docs/adr/ADR-008-observation-records.md))。違反を直した後も、記録は消しません。[観察記録](docs/observations.md)に、都度の記録を追記します。
 - 検査の道具を、専用の設定(`server/.golangci.deps.yml`、`client/.dependency-cruiser.cjs`、`client/eslint.deps.config.js`)を指定して、直接には実行しないでください。記録に、残らなくなります。`make lint` は、これらの規則を、わざと含めていません。
 - パッケージや置き場所を加えるときは、設定に規則を加え、アーキテクチャ概要を更新します。規則に違反する見本も、併せて加えます。
+
+### 文言の検査
+
+画面と案内の文言は、言語ごとの、文言の一式(`ja.json` と `en.json`)に置きます([ADR-023](docs/adr/ADR-023-message-catalogs.md))。検査は、2つあります([ADR-028](docs/adr/ADR-028-message-checks.md))。
+
+- `make check-catalogs` は、2つの言語の、文言の一式を比べます。一方にしかないキー、差し込みの印(`{名前}`)が言語の間で異なる文言、日本語の文字を含む英語の文言があると、失敗します。対象のディレクトリは、`Makefile` の `CATALOG_DIRS` に列挙しています。
+- `make lint` は、ソースコードの文字列に、直接書かれた、日本語の文字(漢字、ひらがな、カタカナ)を検出します。コメントは、対象になりません。対象から除く置き場所(テストのファイル、開発者に向けた出力だけを持つ置き場所、表示言語の選択肢の名前を置くファイル)は、`server/.golangci.yml` と、`client/eslint.config.js` に列挙しています。
+- 文言を加える・変えるときは、2つの言語の文言の一式を、同じ変更で直します。書き方と、用語の対訳は、[.claude/rules/catalogs.md](.claude/rules/catalogs.md) にあります。
+- どちらの違反も、[検査の記録](docs/dependency-check-log.md)には、追記しません。
 
 ### サーバーのテストと、保管先
 
@@ -178,17 +192,19 @@ cd server && ../scripts/with-env.sh go test -race -count=1 ./cmd/server/ -run Te
 `make e2e` は、E2E用のデータベース(`chat_e2e`)を作り直してから、Playwright を実行します。Playwright が、このデータベースにつないだサーバー(127.0.0.1:18080)と、クライアントの開発用のサーバー(127.0.0.1:15173)を起動します。開発用に起動しているサーバーとは、別の待ち受け先を使うため、`make dev-server` を動かしたままで、実行できます。
 
 - テストは、直列に実行します。テストごとに、始める前に、データを空の状態に戻します。
+- ブラウザの言語の設定は、テストが、ブラウザごとに与えます(既存の経路は、`ja-JP`。英語のブラウザの経路が、1つあります)。端末の言語の設定には、依りません。
 - 案内は、Mailpit の API で読みます。Mailpit が起動していること(`make db-up`)を要します。E2E用のサーバーには、当たらない値の上限を与えています(`client/playwright.config.ts`)。
 - 失敗を調べるときは、`cd client && ../scripts/with-env.sh npx playwright test --trace on` で、トレースを記録します(既定では、記録しません)。
 
 ## 動作検証
 
-[「登録とログイン」の仕様](docs/specs/registration-and-login.md)「動作検証」の手順1〜11を、`http://localhost:5173` に対して行います。互いに状態を共有しない、3つのブラウザ(別のブラウザ、または、別のプロファイル)を使います。動作検証は、E2Eテストとは別に、開発者がブラウザで行います(ADR-006)。
+[「多言語対応」の仕様](docs/specs/multilingual.md)「動作検証」の手順1〜11を、`http://localhost:5173` に対して行います。互いに状態を共有しない、2つのブラウザ(別のブラウザ、または、別のプロファイル)を使います。動作検証は、E2Eテストとは別に、開発者がブラウザで行います(ADR-006)。
 
-- 案内は、Mailpit の画面(`http://127.0.0.1:8025`)で読みます。
-- 手順6(サーバーの再起動)は、`make dev-server` を止めて、起動し直します。
-- 手順10(ログインの上限)は、既定値では、同じ連絡先での失敗が、連続して10回に達すると、最後の失敗から15分間、拒否されます。サーバーを再起動すると、計数は、0に戻ります。
-- 手順1〜11は、2026-11-27 に、開発者が、ブラウザで確かめました。手順のうち、1〜4、7、9 に当たる経路は、E2Eテストでも確かめています。
+- ブラウザ1は、言語の設定(優先する言語の並び)の先頭を、日本語に、ブラウザ2は、英語にします。言語の設定は、ブラウザの設定の画面で変えます(場所は、ブラウザによって異なります)。アプリは、言語の設定を、開いた時点で読むため、変えた後に、再読み込みします。
+- どちらのブラウザも、表示言語を選んでいない状態から始めます。選んだ表示言語は、ブラウザの localStorage の、`ca-chat-app.displayLanguage` に保たれています。選んだことのあるブラウザでは、ブラウザの設定で、`http://localhost:5173` の保存の内容を消すか、新しいプロファイルを使います。
+- 案内は、Mailpit の画面(`http://127.0.0.1:8025`)で読みます。案内の有効期限は、協定世界時で示されます(`UTC` と添えてある)。
+- 案内のアドレスは、新しいタブでも、アプリを開いているタブでも、開けます。アプリを開いているタブで、そのまま開くと、ページが読み込み直され、そのタブで入力中の内容は、失われます(2026-11-29 に、Playwright の Chromium で確かめた)。
+- 手順1〜11は、2026-11-29 に、開発者が、ブラウザで確かめました。手順のうち、1〜4、8 に当たる経路は、E2Eテストでも確かめています。言語の設定のほかの場合、保っていた値が正しくない場合、保てない場合、日時の表記の境界は、自動テストで確かめています。
 - 秘密(パスワード)は、15文字以上です。15文字に満たない秘密は、文字の種類に依らず、拒否されます(仕様 RL-D3)。
 
 始める前に、開発用のデータベースを空にする場合は、次を実行します(**登録した利用者も、失われます**)。
@@ -197,6 +213,11 @@ cd server && ../scripts/with-env.sh go test -race -count=1 ./cmd/server/ -run Te
 docker compose exec -T postgres psql -U "$(grep '^PGUSER=' .env | cut -d= -f2)" -d "$(grep '^PGDATABASE=' .env | cut -d= -f2)" \
   -c 'TRUNCATE messages, conversations, sessions, signups, users'
 ```
+
+「登録とログイン」の仕様の手順([仕様](docs/specs/registration-and-login.md)「動作検証」の手順1〜11)は、どちらの表示言語でも、引き続き行えます。互いに状態を共有しない、3つのブラウザを使います(2026-11-27 に、開発者が、日本語の画面で確かめた手順。手順のうち、1〜4、7、9 に当たる経路は、E2Eテストでも確かめています)。
+
+- 手順6(サーバーの再起動)は、`make dev-server` を止めて、起動し直します。
+- 手順10(ログインの上限)は、既定値では、同じ連絡先での失敗が、連続して10回に達すると、最後の失敗から15分間、拒否されます。サーバーを再起動すると、計数は、0に戻ります。
 
 ウォーキングスケルトンの仕様の手順([仕様](docs/specs/walking-skeleton.md)「動作検証」)は、登録してログインした利用者で、引き続き行えます。具体化が要るものは、次の通りです(2026-11-21 に確かめた手順。ブラウザ1は、alice としてログインし、bob との会話を開いているものとする)。
 

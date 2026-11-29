@@ -1,0 +1,15 @@
+[
+  { "local": { "year": 2026, "month": 11, "day": 28, "hour": 14, "minute": 5 }, "ja": "2026/11/28 14:05", "en": "Nov 28, 2026, 2:05 PM" },
+  { "local": { "year": 2026, "month": 1, "day": 5, "hour": 0, "minute": 5 }, "ja": "2026/01/05 00:05", "en": "Jan 5, 2026, 12:05 AM" },
+  { "local": { "year": 2026, "month": 3, "day": 1, "hour": 0, "minute": 0 }, "ja": "2026/03/01 00:00", "en": "Mar 1, 2026, 12:00 AM" },
+  { "local": { "year": 2026, "month": 4, "day": 9, "hour": 0, "minute": 59 }, "ja": "2026/04/09 00:59", "en": "Apr 9, 2026, 12:59 AM" },
+  { "local": { "year": 2026, "month": 5, "day": 10, "hour": 1, "minute": 0 }, "ja": "2026/05/10 01:00", "en": "May 10, 2026, 1:00 AM" },
+  { "local": { "year": 2026, "month": 2, "day": 3, "hour": 9, "minute": 7 }, "ja": "2026/02/03 09:07", "en": "Feb 3, 2026, 9:07 AM" },
+  { "local": { "year": 2026, "month": 6, "day": 30, "hour": 11, "minute": 59 }, "ja": "2026/06/30 11:59", "en": "Jun 30, 2026, 11:59 AM" },
+  { "local": { "year": 2026, "month": 7, "day": 9, "hour": 12, "minute": 0 }, "ja": "2026/07/09 12:00", "en": "Jul 9, 2026, 12:00 PM" },
+  { "local": { "year": 2026, "month": 8, "day": 15, "hour": 12, "minute": 5 }, "ja": "2026/08/15 12:05", "en": "Aug 15, 2026, 12:05 PM" },
+  { "local": { "year": 2026, "month": 9, "day": 2, "hour": 13, "minute": 0 }, "ja": "2026/09/02 13:00", "en": "Sep 2, 2026, 1:00 PM" },
+  { "local": { "year": 2026, "month": 10, "day": 10, "hour": 22, "minute": 10 }, "ja": "2026/10/10 22:10", "en": "Oct 10, 2026, 10:10 PM" },
+  { "local": { "year": 2026, "month": 12, "day": 31, "hour": 23, "minute": 59 }, "ja": "2026/12/31 23:59", "en": "Dec 31, 2026, 11:59 PM" },
+  { "local": { "year": 2028, "month": 2, "day": 29, "hour": 18, "minute": 30 }, "ja": "2028/02/29 18:30", "en": "Feb 29, 2028, 6:30 PM" }
+]

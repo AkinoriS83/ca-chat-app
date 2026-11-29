@@ -18,5 +18,5 @@
     "types": ["vite/client", "node"]
   },
   "include": ["src", "e2e", "tools", "*.ts"],
-  "exclude": ["**/__depcheck__/**"]
+  "exclude": ["**/__depcheck__/**", "**/__catalogcheck__/**"]
 }

@@ -1,7 +1,8 @@
 import { useState } from 'react'
 
 import type { FormError, SignedOutNotice } from '../application/model'
-import { fieldLabel, fieldRule, noticeText, signupErrorText } from './rejectionText'
+import { fieldLabelKey, fieldRuleKey, noticeKey, signupErrorKey } from './catalogKeys'
+import { useCatalog } from './useCatalog'
 
 type Props = {
   pending: boolean
@@ -18,14 +19,15 @@ type Props = {
 export function SignupRequestForm({ pending, error, notice, onRequest, onShowLogin }: Props) {
   const [contact, setContact] = useState('')
   const invalid = error?.fields.includes('contact') ?? false
+  const { t } = useCatalog()
 
   return (
     <main className="auth">
-      <h1>登録の申し込み</h1>
-      <p>連絡先に、登録を続けるための案内を送ります。</p>
+      <h1>{t('signupRequest.title')}</h1>
+      <p>{t('signupRequest.lead')}</p>
       {notice && (
         <p className="auth-notice" role="status">
-          {noticeText(notice)}
+          {t(noticeKey(notice))}
         </p>
       )}
       <form
@@ -38,7 +40,7 @@ export function SignupRequestForm({ pending, error, notice, onRequest, onShowLog
         }}
       >
         <label>
-          <span>{fieldLabel('contact')}</span>
+          <span>{t(fieldLabelKey('contact'))}</span>
           <input
             type="email"
             name="contact"
@@ -50,21 +52,21 @@ export function SignupRequestForm({ pending, error, notice, onRequest, onShowLog
           />
         </label>
         <p className="auth-rule" id="signup-contact-rule">
-          {fieldRule('contact')}
+          {t(fieldRuleKey('contact'))}
         </p>
         {error && (
           <p className="auth-error" role="alert">
-            {signupErrorText(error)}
+            {t(signupErrorKey(error))}
           </p>
         )}
         <button type="submit" disabled={pending || contact === ''}>
-          申し込む
+          {t('signupRequest.submit')}
         </button>
       </form>
       <p className="auth-switch">
         {/* 結果を待つ間は、画面を切り替えない(C-19)。 */}
         <button type="button" className="link-button" disabled={pending} onClick={onShowLogin}>
-          ログインの画面へ
+          {t('auth.toLogin')}
         </button>
       </p>
     </main>

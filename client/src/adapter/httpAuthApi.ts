@@ -1,3 +1,4 @@
+import type { DisplayLanguage } from '../application/model'
 import type {
   AuthApi,
   CommandResult,
@@ -6,7 +7,7 @@ import type {
   SessionCheck,
 } from '../application/port/authApi'
 import type { components } from './generated/openapi'
-import { isRecord, isWireSession, sessionIdHeader, toRejection, toSessionInfo } from './wire'
+import { isRecord, isWireSession, sessionIdHeader, toRejection, toSessionInfo, toWireDisplayLanguage } from './wire'
 
 type SignupRequest = components['schemas']['SignupRequest']
 type WireCompleteSignupRequest = components['schemas']['CompleteSignupRequest']
@@ -65,8 +66,9 @@ export class HttpAuthApi implements AuthApi {
     return command(sessionUrl, { method: 'DELETE', headers: { [sessionIdHeader]: sessionId } })
   }
 
-  requestSignup(contact: string): Promise<CommandResult> {
-    const payload: SignupRequest = { contact }
+  /** 端末の表示言語を、要求の本文に添える。ほかの操作には、添えない(ADR-027)。 */
+  requestSignup(contact: string, displayLanguage: DisplayLanguage): Promise<CommandResult> {
+    const payload: SignupRequest = { contact, displayLanguage: toWireDisplayLanguage(displayLanguage) }
     return command('/api/signups', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(payload) })
   }
 

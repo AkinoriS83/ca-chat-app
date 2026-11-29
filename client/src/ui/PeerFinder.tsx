@@ -1,7 +1,8 @@
 import { useState } from 'react'
 
 import type { PeerSearch } from '../application/model'
-import { peerSearchErrorText } from './rejectionText'
+import { peerSearchErrorKey } from './catalogKeys'
+import { useCatalog } from './useCatalog'
 
 type Props = {
   search: PeerSearch
@@ -20,9 +21,10 @@ type Props = {
 export function PeerFinder({ search, opened, onFind, onOpen }: Props) {
   const [handle, setHandle] = useState('')
   const found = search.found
+  const { t } = useCatalog()
 
   return (
-    <nav className="peer-finder" aria-label="相手を探す">
+    <nav className="peer-finder" aria-label={t('peerFinder.label')}>
       <form
         className="peer-finder-form"
         onSubmit={(event) => {
@@ -31,7 +33,7 @@ export function PeerFinder({ search, opened, onFind, onOpen }: Props) {
         }}
       >
         <label>
-          <span>相手の識別名</span>
+          <span>{t('peerFinder.handleLabel')}</span>
           <input
             type="text"
             name="peer"
@@ -43,12 +45,12 @@ export function PeerFinder({ search, opened, onFind, onOpen }: Props) {
           />
         </label>
         <button type="submit" disabled={search.pending || handle === ''}>
-          探す
+          {t('peerFinder.submit')}
         </button>
       </form>
       {search.error && (
         <p className="peer-finder-error" role="alert">
-          {peerSearchErrorText(search.error)}
+          {t(peerSearchErrorKey(search.error))}
         </p>
       )}
       {found && (
@@ -56,7 +58,7 @@ export function PeerFinder({ search, opened, onFind, onOpen }: Props) {
           <span className="found-name">{found.displayName}</span>
           <span className="user-handle">{`@${found.handle}`}</span>
           <button type="button" onClick={onOpen} aria-pressed={found.handle === opened}>
-            会話を開く
+            {t('peerFinder.open')}
           </button>
         </p>
       )}

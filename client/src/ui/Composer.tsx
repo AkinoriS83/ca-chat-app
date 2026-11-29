@@ -1,7 +1,8 @@
 import type { KeyboardEvent } from 'react'
 
 import type { RejectionCode } from '../application/model'
-import { rejectionText } from './rejectionText'
+import { sendRejectionKey } from './catalogKeys'
+import { useCatalog } from './useCatalog'
 
 type Props = {
   draft: string
@@ -17,6 +18,8 @@ type Props = {
  * 送信ボタンは、入力欄が空の文字列のときだけ、無効にする。
  */
 export function Composer({ draft, rejection, onChange, onSend }: Props) {
+  const { t } = useCatalog()
+
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.key !== 'Enter' || event.shiftKey) {
       return
@@ -39,22 +42,22 @@ export function Composer({ draft, rejection, onChange, onSend }: Props) {
     >
       {rejection && (
         <p className="composer-rejection" role="alert" id="composer-rejection">
-          {rejectionText(rejection)}
+          {t(sendRejectionKey(rejection))}
         </p>
       )}
       <div className="composer-row">
         <textarea
-          aria-label="メッセージ"
+          aria-label={t('composer.label')}
           aria-describedby={rejection ? 'composer-rejection' : undefined}
           aria-invalid={rejection ? true : undefined}
           rows={3}
           value={draft}
-          placeholder="メッセージを入力(Enter で送信、Shift+Enter で改行)"
+          placeholder={t('composer.placeholder')}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={handleKeyDown}
         />
         <button type="submit" disabled={draft === ''}>
-          送信
+          {t('composer.submit')}
         </button>
       </div>
     </form>

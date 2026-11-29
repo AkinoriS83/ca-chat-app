@@ -2,6 +2,7 @@
 //
 // 暗号化と認証は、行わない。接続先は、設定の読み込みが、ループバックのアドレスに限る(cmd/server)。
 // 案内は、書式を持たない、UTF-8 のテキストである。訪問者が入力した内容は、宛先のほかに、含めない(RL-11)。
+// 件名と本文は、言語ごとの、文言の一式(catalog/)から引く。ソースコードの文字列には、書かない(ADR-023)。
 // 返すエラーは、操作の名前と、SMTP の応答の番号だけを持つ形に、作り直す。相手が返した文言は、
 // 宛先を含みうるためである(RL-33)。
 package smtpmail
@@ -16,6 +17,7 @@ import (
 	"net/smtp"
 	"net/textproto"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/AkinoriS83/ca-chat-app/server/internal/application/port"
@@ -29,17 +31,46 @@ const DefaultTimeout = 10 * time.Second
 // # より後は、サーバーへ送られない(RL-33)。クライアントが、同じ形で読み取る。
 const SignupFragment = "#signup="
 
+// edition は、1つの言語の、文言の一式と、日時の書式である。
+type edition struct {
+	texts          catalog
+	dateTimeLayout string
+}
+
 // Sender は、案内を、SMTP のサーバーに引き渡す。
 type Sender struct {
 	addr      string // SMTP のサーバーの接続先(ホスト:ポート)
 	from      string // 送信元のアドレス
 	appOrigin string // アプリのオリジン。登録を続けるためのアドレスを、組み立てる
 	timeout   time.Duration
+	// editions は、言語ごとの、文言の一式と、日時の書式である。作った後は、変えない。
+	editions map[domain.DisplayLanguage]edition
 }
 
-// NewSender は、Sender を作る。
-func NewSender(addr, from, appOrigin string) *Sender {
-	return &Sender{addr: addr, from: from, appOrigin: appOrigin, timeout: DefaultTimeout}
+// NewSender は、Sender を作る。文言の一式を読めない場合と、案内に要るキーが欠けている場合は、
+// エラーを返す(ADR-023)。
+func NewSender(addr, from, appOrigin string) (*Sender, error) {
+	return newSender(addr, from, appOrigin, japaneseCatalog, englishCatalog)
+}
+
+// newSender は、文言の一式を、バイト列で受けて、Sender を作る。テストが、欠けた見本を渡す。
+func newSender(addr, from, appOrigin string, japanese, english []byte) (*Sender, error) {
+	ja, err := parseCatalog("ja", japanese)
+	if err != nil {
+		return nil, err
+	}
+	en, err := parseCatalog("en", english)
+	if err != nil {
+		return nil, err
+	}
+	return &Sender{
+		addr: addr, from: from, appOrigin: appOrigin, timeout: DefaultTimeout,
+		// 対応する言語は、2つを、そのまま列挙する。言語の一覧を、ファイルの有無から得る仕組みは、作らない(ADR-023)。
+		editions: map[domain.DisplayLanguage]edition{
+			domain.DisplayLanguageJapanese: {texts: ja, dateTimeLayout: japaneseDateTimeLayout},
+			domain.DisplayLanguageEnglish:  {texts: en, dateTimeLayout: englishDateTimeLayout},
+		},
+	}, nil
 }
 
 var _ port.NoticeSender = (*Sender)(nil)
@@ -67,26 +98,42 @@ func newSendError(op string, err error) error {
 }
 
 // SendSignupNotice は、登録を続けるための案内を送る。
-func (s *Sender) SendSignupNotice(ctx context.Context, to domain.Contact, credential string, expiresAt time.Time) error {
-	body := "登録の申し込みを受け付けました。\r\n" +
-		"\r\n" +
-		"次のアドレスを開いて、登録を続けてください。\r\n" +
-		s.appOrigin + "/" + SignupFragment + credential + "\r\n" +
-		"\r\n" +
-		"このアドレスは、申し込みから24時間、有効です(" + expiresAt.UTC().Format("2006-01-02 15:04") + " UTC まで)。\r\n" +
-		"\r\n" +
-		"心当たりがない場合は、何もする必要はありません。\r\n"
-	return s.send(ctx, to, "登録の確認", body)
+//
+// 文言の一式を持たない言語(型のゼロ値など)を受けた場合は、送らずに、エラーを返す。既定の言語としては、
+// 扱わない。既定の言語は、domain の規則であり、この adapter には、置かない(ADR-024)。
+func (s *Sender) SendSignupNotice(ctx context.Context, to domain.Contact, language domain.DisplayLanguage, credential string, expiresAt time.Time) error {
+	e, ok := s.editions[language]
+	if !ok {
+		return &SendError{Op: "compose"}
+	}
+	// 登録を続けるためのアドレスは、文言に差し込まず、文言の次の行に置く。1行を占める値であるためである。
+	body := paragraphs(
+		e.texts[keySignupAccepted],
+		e.texts[keySignupOpen]+"\r\n"+s.appOrigin+"/"+SignupFragment+credential,
+		fill(e.texts[keySignupExpiry], map[string]string{"expiresAt": formatDateTime(e.dateTimeLayout, expiresAt)}),
+		e.texts[keyNoAction],
+	)
+	return s.send(ctx, to, e.texts[keySignupSubject], body)
 }
 
 // SendAlreadyRegisteredNotice は、登録済みであることを伝える案内を送る。資格は、含めない(RL-03)。
-func (s *Sender) SendAlreadyRegisteredNotice(ctx context.Context, to domain.Contact) error {
-	body := "この連絡先で、登録の申し込みがありました。\r\n" +
-		"\r\n" +
-		"この連絡先は、既に登録されています。\r\n" +
-		"\r\n" +
-		"心当たりがない場合は、何もする必要はありません。\r\n"
-	return s.send(ctx, to, "登録の申し込みについて", body)
+func (s *Sender) SendAlreadyRegisteredNotice(ctx context.Context, to domain.Contact, language domain.DisplayLanguage) error {
+	e, ok := s.editions[language]
+	if !ok {
+		return &SendError{Op: "compose"}
+	}
+	body := paragraphs(
+		e.texts[keyRegisteredRequested],
+		e.texts[keyRegisteredDone],
+		e.texts[keyNoAction],
+	)
+	return s.send(ctx, to, e.texts[keyRegisteredSubject], body)
+}
+
+// paragraphs は、段落を、空行でつなぎ、末尾に、改行を置いて、本文にする。
+// 段落の並びと、段落の間の空行は、コードが定める。文言は、改行を含まない。
+func paragraphs(texts ...string) string {
+	return strings.Join(texts, "\r\n\r\n") + "\r\n"
 }
 
 // send は、1通を、SMTP のサーバーに引き渡す。接続から、引き渡しの完了までに、時間の上限を設ける。

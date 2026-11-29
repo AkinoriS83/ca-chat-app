@@ -17,6 +17,7 @@ export interface paths {
          * 登録を申し込む
          * @description 連絡先へ、確認のための案内を送ります。
          *     完了の応答は、連絡先が登録済みかどうかに依らず、同じです。
+         *     案内の言語は、`displayLanguage` で選びます。応答と、上限の数え方は、`displayLanguage` に依りません。
          */
         post: operations["requestSignup"];
         delete?: never;
@@ -192,6 +193,11 @@ export interface components {
         SignupRequest: {
             /** @description 連絡先。値の検証は、サーバーの内側の層が行う */
             contact: string;
+            /**
+             * @description 端末の表示言語。`ja`(日本語)か、`en`(英語)。案内の言語を選ぶことにだけ使う。
+             *     ほかの値、文字列でない値、省略は、拒否とせず、既定の言語(英語)として扱う(ADR-027)。
+             */
+            displayLanguage?: string;
         };
         CompleteSignupRequest: {
             /** @description 案内に含まれる、確認のための資格 */

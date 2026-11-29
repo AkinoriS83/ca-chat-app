@@ -1,5 +1,5 @@
 // テスト用の、ポートの実装。application と ui のテストが使う。
-import type { Message, UserProfile } from './model'
+import type { DisplayLanguage, Message, UserProfile } from './model'
 import type {
   AuthApi,
   CommandResult,
@@ -9,7 +9,9 @@ import type {
   SessionInfo,
 } from './port/authApi'
 import type { ChatApi, FindPeerResult, HistoryResult, SendRequest, SendResult } from './port/chatApi'
+import type { DisplayLanguageStore } from './port/displayLanguageStore'
 import type { EntryLink } from './port/entryLink'
+import type { LanguagePreferences } from './port/languagePreferences'
 import type {
   DeliveredMessage,
   RealtimeChannel,
@@ -36,7 +38,7 @@ export class FakeAuthApi implements AuthApi {
   readonly sessionCalls: Pending<null, SessionCheck>[] = []
   readonly loginCalls: Pending<{ contact: string; secret: string }, LoginResult>[] = []
   readonly logoutCalls: Pending<{ sessionId: string }, CommandResult>[] = []
-  readonly signupCalls: Pending<{ contact: string }, CommandResult>[] = []
+  readonly signupCalls: Pending<{ contact: string; displayLanguage: DisplayLanguage }, CommandResult>[] = []
   readonly completeCalls: Pending<CompleteSignupRequest, CommandResult>[] = []
 
   currentSession(): Promise<SessionCheck> {
@@ -51,8 +53,8 @@ export class FakeAuthApi implements AuthApi {
     return pend(this.logoutCalls, { sessionId })
   }
 
-  requestSignup(contact: string): Promise<CommandResult> {
-    return pend(this.signupCalls, { contact })
+  requestSignup(contact: string, displayLanguage: DisplayLanguage): Promise<CommandResult> {
+    return pend(this.signupCalls, { contact, displayLanguage })
   }
 
   completeSignup(request: CompleteSignupRequest): Promise<CommandResult> {
@@ -121,6 +123,49 @@ export class FakeEntryLink implements EntryLink {
     const credential = this.credential
     this.credential = null
     return credential
+  }
+}
+
+/** 言語の設定を、テストから与える。既定は、空(得られない場合と、同じ)。 */
+export class FakeLanguagePreferences implements LanguagePreferences {
+  languages: readonly string[]
+  read = 0
+
+  constructor(languages: readonly string[] = []) {
+    this.languages = languages
+  }
+
+  preferredLanguages(): readonly string[] {
+    this.read++
+    return this.languages
+  }
+}
+
+/**
+ * ブラウザに保つ値を、テストから与える。保った値を、覚える。
+ * 複数の ChatApp に、同じものを渡すと、同じブラウザの、複数の端末と、再読み込みを表せる。
+ * unavailable を true にすると、保てず、読めないブラウザになる(ML-07)。
+ */
+export class FakeDisplayLanguageStore implements DisplayLanguageStore {
+  value: string | null
+  unavailable = false
+  loaded = 0
+  readonly saved: DisplayLanguage[] = []
+
+  constructor(value: string | null = null) {
+    this.value = value
+  }
+
+  load(): string | null {
+    this.loaded++
+    return this.unavailable ? null : this.value
+  }
+
+  save(language: DisplayLanguage): void {
+    this.saved.push(language)
+    if (!this.unavailable) {
+      this.value = language
+    }
   }
 }
 

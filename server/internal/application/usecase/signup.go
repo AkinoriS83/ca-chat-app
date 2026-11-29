@@ -48,13 +48,18 @@ func (r *SignupRequester) Request(ctx context.Context, in RequestSignupInput) (e
 	}
 	a.record(ctx, domain.EventSignupRequested)
 
+	// 案内の言語は、添えられた指定から決める。対応する言語でない指定は、既定の言語になり、拒否しない(ML-D5)。
+	// 変換した値と、元の指定は、案内を送るポートに渡すほかには、使わない。連絡先の検証、上限の単位、
+	// 出来事の記録、返すエラーには、渡さない(ML-17、ML-18、ML-21)。
+	language := domain.ParseDisplayLanguage(in.DisplayLanguage)
+
 	_, _, registered, err := r.users.FindByContact(ctx, contact)
 	if err != nil {
 		return err
 	}
 	if registered {
 		// 申し込みは、置かない。アカウントとログイン状態は、変えない(RL-03)。
-		return r.sent(ctx, a, r.notices.SendAlreadyRegisteredNotice(ctx, contact))
+		return r.sent(ctx, a, r.notices.SendAlreadyRegisteredNotice(ctx, contact, language))
 	}
 
 	credential, err := r.credentials.NewCredential()
@@ -66,7 +71,7 @@ func (r *SignupRequester) Request(ctx context.Context, in RequestSignupInput) (e
 	if err := r.signups.Put(ctx, contact, credential, expiresAt); err != nil {
 		return err
 	}
-	return r.sent(ctx, a, r.notices.SendSignupNotice(ctx, contact, credential, expiresAt))
+	return r.sent(ctx, a, r.notices.SendSignupNotice(ctx, contact, language, credential, expiresAt))
 }
 
 // sent は、案内を送った結果を受ける。送れなかった場合は、その旨を記録して、エラーを返す(RL-10)。

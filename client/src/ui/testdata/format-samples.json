@@ -1,0 +1,110 @@
+[
+  {
+    "template": "No marks here.",
+    "values": { "name": "Alice" },
+    "expected": "No marks here.",
+    "names": []
+  },
+  {
+    "template": "{name} との会話",
+    "values": { "name": "Alice" },
+    "expected": "Alice との会話",
+    "names": ["name"]
+  },
+  {
+    "template": "{name} and {name} again",
+    "values": { "name": "Bob" },
+    "expected": "Bob and Bob again",
+    "names": ["name"]
+  },
+  {
+    "template": "{first}{second}",
+    "values": { "first": "A", "second": "B" },
+    "expected": "AB",
+    "names": ["first", "second"]
+  },
+  {
+    "template": "{second} then {first}",
+    "values": { "first": "A", "second": "B" },
+    "expected": "B then A",
+    "names": ["first", "second"]
+  },
+  {
+    "template": "Item {item2} of {total10}",
+    "values": { "item2": "3", "total10": "7" },
+    "expected": "Item 3 of 7",
+    "names": ["item2", "total10"]
+  },
+  {
+    "template": "Before{name}After",
+    "values": { "name": "" },
+    "expected": "BeforeAfter",
+    "names": ["name"]
+  },
+  {
+    "template": "Hello {missing}, {name}!",
+    "values": { "name": "Carol" },
+    "expected": "Hello {missing}, Carol!",
+    "names": ["missing", "name"]
+  },
+  {
+    "template": "{Name} is not {name}",
+    "values": { "name": "lower" },
+    "expected": "{Name} is not lower",
+    "names": ["Name", "name"]
+  },
+  {
+    "template": "{toString} {constructor} {valueOf} {hasOwnProperty}",
+    "values": {},
+    "expected": "{toString} {constructor} {valueOf} {hasOwnProperty}",
+    "names": ["constructor", "hasOwnProperty", "toString", "valueOf"]
+  },
+  {
+    "template": "{} {1st} {na me} {na-me} {na.me} {_name} { name } {名前} {name",
+    "values": { "name": "X", "1st": "X", "na": "X", "me": "X", "_name": "X" },
+    "expected": "{} {1st} {na me} {na-me} {na.me} {_name} { name } {名前} {name",
+    "names": []
+  },
+  {
+    "template": "name} and {open {name} and {{name}}",
+    "values": { "name": "V" },
+    "expected": "name} and {open V and {V}",
+    "names": ["name"]
+  },
+  {
+    "template": "{a} {b}",
+    "values": { "a": "{b}", "b": "{a}" },
+    "expected": "{b} {a}",
+    "names": ["a", "b"]
+  },
+  {
+    "template": "{name} との会話",
+    "values": { "name": "{name}" },
+    "expected": "{name} との会話",
+    "names": ["name"]
+  },
+  {
+    "template": "Hi {name}.",
+    "values": { "name": "$& $1 $$ $' $` ${1} ${name} $0" },
+    "expected": "Hi $& $1 $$ $' $` ${1} ${name} $0.",
+    "names": ["name"]
+  },
+  {
+    "template": "Path: {path}",
+    "values": { "path": "C:\\dir\\name \\1 \\n" },
+    "expected": "Path: C:\\dir\\name \\1 \\n",
+    "names": ["path"]
+  },
+  {
+    "template": "Conversation with {name}",
+    "values": { "name": "<b>bold</b><script>alert(1)</script>&amp;" },
+    "expected": "Conversation with <b>bold</b><script>alert(1)</script>&amp;",
+    "names": ["name"]
+  },
+  {
+    "template": "Lines: {text}",
+    "values": { "text": "first\nsecond\tthird" },
+    "expected": "Lines: first\nsecond\tthird",
+    "names": ["text"]
+  }
+]

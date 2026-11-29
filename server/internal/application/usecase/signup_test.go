@@ -29,7 +29,8 @@ func TestRequestSignup_PutsSignupAndSendsNotice(t *testing.T) {
 	if got, want := w.signups.byContact[newContact], (fakeSignup{credential: "credential-1", expiresAt: expiresAt}); got != want {
 		t.Fatalf("置いた申し込みが違う: %+v", got)
 	}
-	if want := []fakeNotice{{to: newContact, credential: "credential-1", expiresAt: expiresAt}}; !reflect.DeepEqual(w.notices.sent, want) {
+	// 指定を添えない申し込みの案内は、既定の言語である(ML-D5)。
+	if want := []fakeNotice{{to: newContact, language: domain.DefaultDisplayLanguage, credential: "credential-1", expiresAt: expiresAt}}; !reflect.DeepEqual(w.notices.sent, want) {
 		t.Fatalf("送った案内が違う: %+v", w.notices.sent)
 	}
 	// 申し込みを置いてから、案内を送る。
@@ -60,7 +61,7 @@ func TestRequestSignup_RegisteredContact_SendsAlreadyRegisteredNotice(t *testing
 	if len(w.signups.byContact) != 0 || len(w.credentials.issued) != 0 {
 		t.Fatal("登録済みの連絡先に、申し込みを置いた")
 	}
-	if want := []fakeNotice{{registered: true, to: aliceContact}}; !reflect.DeepEqual(w.notices.sent, want) {
+	if want := []fakeNotice{{registered: true, to: aliceContact, language: domain.DefaultDisplayLanguage}}; !reflect.DeepEqual(w.notices.sent, want) {
 		t.Fatalf("送った案内が違う: %+v", w.notices.sent)
 	}
 	// 登録済みの連絡先も、同じく数え、同じく記録する(RL-30)。
@@ -68,6 +69,78 @@ func TestRequestSignup_RegisteredContact_SendsAlreadyRegisteredNotice(t *testing
 		t.Fatalf("数えたものが違う: %+v", w.limiter.admitted)
 	}
 	requireEvents(t, w.events, domain.EventSignupRequested)
+}
+
+// ML-15、ML-18: 案内は、添えられた指定の言語で送る。対応する言語でない指定と、指定のない申し込みは、
+// 拒否せず、既定の言語(英語)で送る。連絡先が登録されていない場合も、登録済みである場合も、同じである。
+func TestRequestSignup_NoticeLanguage(t *testing.T) {
+	tests := []struct {
+		name        string
+		designation string
+		want        domain.DisplayLanguage
+	}{
+		{"日本語", "ja", domain.DisplayLanguageJapanese},
+		{"英語", "en", domain.DisplayLanguageEnglish},
+		{"指定がない", "", domain.DisplayLanguageEnglish},
+		{"対応する言語でない", "fr", domain.DisplayLanguageEnglish},
+		{"地域を伴う", "ja-JP", domain.DisplayLanguageEnglish},
+		{"大文字", "JA", domain.DisplayLanguageEnglish},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, contact := range []string{newContact, aliceContact} {
+				w := newWorld()
+
+				err := w.signupRequester().Request(context.Background(), RequestSignupInput{Contact: contact, DisplayLanguage: tt.designation, Source: source})
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if len(w.notices.sent) != 1 || w.notices.sent[0].language != tt.want {
+					t.Fatalf("案内の言語が違う(%s): %+v", contact, w.notices.sent)
+				}
+			}
+		})
+	}
+}
+
+// ML-17、ML-21: 指定は、上限を数える単位と、出来事の記録を、変えない。
+func TestRequestSignup_DisplayLanguageDoesNotChangeLimitsOrEvents(t *testing.T) {
+	observe := func(designation string) ([]domain.Limit, []domain.Event) {
+		w := newWorld()
+		if err := w.signupRequester().Request(context.Background(), RequestSignupInput{Contact: newContact, DisplayLanguage: designation, Source: source}); err != nil {
+			t.Fatal(err)
+		}
+		return w.limiter.admitted, w.events.events
+	}
+
+	wantLimits, wantEvents := observe("")
+	if len(wantLimits) != 2 || len(wantEvents) != 1 {
+		t.Fatalf("数えたものか、記録が違う: %+v, %+v", wantLimits, wantEvents)
+	}
+	for _, designation := range []string{"ja", "en", "fr", "marker-designation"} {
+		limits, events := observe(designation)
+		if !reflect.DeepEqual(limits, wantLimits) {
+			t.Fatalf("指定 %q で、数えたものが変わった: %+v", designation, limits)
+		}
+		if !reflect.DeepEqual(events, wantEvents) {
+			t.Fatalf("指定 %q で、記録が変わった: %+v", designation, events)
+		}
+	}
+}
+
+// ML-18: 連絡先が、入力の規則を満たさない申し込みは、指定に依らず、同じ拒否になる。指定は、拒否に含まれない。
+func TestRequestSignup_InvalidContactIsRejectedRegardlessOfDisplayLanguage(t *testing.T) {
+	for _, designation := range []string{"", "ja", "en", "marker-designation"} {
+		w := newWorld()
+
+		err := w.signupRequester().Request(context.Background(), RequestSignupInput{Contact: "not-a-contact", DisplayLanguage: designation, Source: source})
+
+		requireInvalidFields(t, err, FieldContact)
+		if strings.Contains(err.Error(), "marker") || len(w.notices.sent) != 0 {
+			t.Fatalf("指定 %q で、拒否が指定を含むか、案内を送った: %v", designation, err)
+		}
+	}
 }
 
 // UC-01 E1: 連絡先が、入力の規則を満たさない申し込みは、上限より先に拒否し、数えない。

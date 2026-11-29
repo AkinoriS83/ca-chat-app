@@ -93,11 +93,12 @@ func (c *testClock) advance(d time.Duration) {
 type sentNotice struct {
 	Registered bool // 登録済みであることを伝える案内
 	To         string
-	Credential string // 確認のための資格。登録済みであることを伝える案内では、空
+	Language   domain.DisplayLanguage // 案内の言語
+	Credential string                 // 確認のための資格。登録済みであることを伝える案内では、空
 	ExpiresAt  time.Time
 }
 
-// recordingNotices は、送った案内を覚える、port.NoticeSender の実装である。
+// recordingNotices は、送った案内を、受けた言語とともに覚える、port.NoticeSender の実装である。
 // fail に、エラーを置くと、送れなかった場合になる(RL-10)。
 type recordingNotices struct {
 	mu   sync.Mutex
@@ -105,23 +106,23 @@ type recordingNotices struct {
 	fail error
 }
 
-func (n *recordingNotices) SendSignupNotice(_ context.Context, to domain.Contact, credential string, expiresAt time.Time) error {
+func (n *recordingNotices) SendSignupNotice(_ context.Context, to domain.Contact, language domain.DisplayLanguage, credential string, expiresAt time.Time) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.fail != nil {
 		return n.fail
 	}
-	n.sent = append(n.sent, sentNotice{To: to.String(), Credential: credential, ExpiresAt: expiresAt})
+	n.sent = append(n.sent, sentNotice{To: to.String(), Language: language, Credential: credential, ExpiresAt: expiresAt})
 	return nil
 }
 
-func (n *recordingNotices) SendAlreadyRegisteredNotice(_ context.Context, to domain.Contact) error {
+func (n *recordingNotices) SendAlreadyRegisteredNotice(_ context.Context, to domain.Contact, language domain.DisplayLanguage) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.fail != nil {
 		return n.fail
 	}
-	n.sent = append(n.sent, sentNotice{Registered: true, To: to.String()})
+	n.sent = append(n.sent, sentNotice{Registered: true, To: to.String(), Language: language})
 	return nil
 }
 
@@ -459,13 +460,30 @@ func (s *testServer) auth(name string) map[string]string {
 	return s.as(name).header()
 }
 
-// requestSignup は、登録の申し込みの要求を送る。
+// requestSignup は、登録の申し込みの要求を送る。端末の表示言語の指定は、添えない(既定の言語になる)。
 func (s *testServer) requestSignup(contact string) response {
 	s.t.Helper()
 	body, err := json.Marshal(map[string]string{"contact": contact})
 	if err != nil {
 		s.t.Fatal(err)
 	}
+	return s.requestSignupRaw(body)
+}
+
+// requestSignupIn は、端末の表示言語の指定を添えて、登録の申し込みの要求を送る。
+// designationJSON は、指定の、JSON の値である(文字列でない値も、与えられる)。
+func (s *testServer) requestSignupIn(contact, designationJSON string) response {
+	s.t.Helper()
+	body, err := json.Marshal(map[string]any{"contact": contact, "displayLanguage": json.RawMessage(designationJSON)})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return s.requestSignupRaw(body)
+}
+
+// requestSignupRaw は、登録の申し込みの要求を、本文をそのまま送る。
+func (s *testServer) requestSignupRaw(body []byte) response {
+	s.t.Helper()
 	return s.do(http.MethodPost, "/api/signups", map[string]string{"Content-Type": "application/json"}, body)
 }
 

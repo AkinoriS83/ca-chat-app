@@ -4,6 +4,6 @@
 // .eslint は、ESLint(eslint.deps.config.js)が、検出することを表す。
 
 // 違反: adapter から、ui へ
-import { rejectionText } from '../../ui/rejectionText'
+import { sendRejectionKey } from '../../ui/catalogKeys'
 
-export const sample = rejectionText
+export const sample = sendRejectionKey

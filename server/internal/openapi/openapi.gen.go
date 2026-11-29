@@ -241,6 +241,10 @@ type SessionStatus struct {
 type SignupRequest struct {
 	// Contact 連絡先。値の検証は、サーバーの内側の層が行う
 	Contact string `json:"contact"`
+
+	// DisplayLanguage 端末の表示言語。`ja`(日本語)か、`en`(英語)。案内の言語を選ぶことにだけ使う。
+	// ほかの値、文字列でない値、省略は、拒否とせず、既定の言語(英語)として扱う(ADR-027)。
+	DisplayLanguage *string `json:"displayLanguage,omitempty"`
 }
 
 // UserProfile 利用者。識別名と表示名だけを持つ。連絡先は、どの応答にも含めない

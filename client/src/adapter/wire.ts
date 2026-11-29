@@ -1,6 +1,6 @@
 // 通信の形式(生成した型)の値を、検査して、application の型に詰め替える。
 // 応答とイベントは、形式に合わないことがありうる(中継の応答、版の食い違いなど)ため、形を確かめる。
-import type { InputField, Message, RejectionCode, UserProfile } from '../application/model'
+import type { DisplayLanguage, InputField, Message, RejectionCode, UserProfile } from '../application/model'
 import type { SessionInfo } from '../application/port/authApi'
 import type { components } from './generated/openapi'
 
@@ -12,6 +12,20 @@ type WireSession = components['schemas']['Session']
 
 /** ログイン状態の識別子を添える、要求ヘッダーの名前(ADR-014)。サーバー(httpapi)と、同じ値を持つ。 */
 export const sessionIdHeader = 'X-Session-Id'
+
+/**
+ * 端末の表示言語を表す、通信の形式の値(要求の本文の displayLanguage。ADR-027)。
+ * サーバー(domain の ParseDisplayLanguage)と、同じ値を持つ。食い違いは、E2Eテストが検出する。
+ */
+const wireDisplayLanguages: Record<DisplayLanguage, string> = {
+  ja: 'ja',
+  en: 'en',
+}
+
+/** 端末の表示言語を、通信の形式の値に詰め替える。 */
+export function toWireDisplayLanguage(language: DisplayLanguage): string {
+  return wireDisplayLanguages[language]
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

@@ -1,4 +1,4 @@
-import type { InputField, RejectionCode, UserProfile } from '../model'
+import type { DisplayLanguage, InputField, RejectionCode, UserProfile } from '../model'
 
 /** ログイン状態。sessionId は、ログイン状態の識別子である(ADR-014)。資格は、含まない。 */
 export type SessionInfo = {
@@ -40,6 +40,7 @@ export interface AuthApi {
   currentSession(): Promise<SessionCheck>
   login(contact: string, secret: string): Promise<LoginResult>
   logout(sessionId: string): Promise<CommandResult>
-  requestSignup(contact: string): Promise<CommandResult>
+  /** displayLanguage は、端末の表示言語である。サーバーは、案内の言語を選ぶことに使う(ADR-027)。 */
+  requestSignup(contact: string, displayLanguage: DisplayLanguage): Promise<CommandResult>
   completeSignup(request: CompleteSignupRequest): Promise<CommandResult>
 }

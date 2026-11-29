@@ -17,8 +17,12 @@ WITH_ENV := $(ROOT)/scripts/with-env.sh
 # goose は、PostgreSQL のほかの保管先のドライバーを除いてビルドする。
 GOOSE_TAGS := no_clickhouse no_libsql no_mssql no_mysql no_sqlite3 no_vertica no_ydb
 
+# 文言の一式(ja.json と en.json の組)を置いたディレクトリ(ADR-023)。組が増える場合は、ここに加える。
+CATALOG_DIRS := client/src/ui/catalog server/internal/adapter/smtpmail/catalog
+
 .PHONY: help setup tools db-up db-down db-migrate dev-server dev-client \
 	generate generate-check lint check-deps check-deps-selftest \
+	check-catalogs check-catalogs-selftest \
 	test-server test-client e2e secrets-scan check common-secrets
 
 help:
@@ -94,6 +98,13 @@ check-deps:
 check-deps-selftest:
 	scripts/check-deps-selftest.sh
 
+# 2つの言語の、文言の一式が、揃っていること(ADR-028)。直接書かれた、日本語の文字の検査は、lint が行う。
+check-catalogs:
+	go run scripts/check-catalogs.go $(CATALOG_DIRS)
+
+check-catalogs-selftest:
+	scripts/check-catalogs-selftest.sh
+
 secrets-scan:
 	$(BIN)/gitleaks git --no-banner --redact .
 
@@ -112,4 +123,4 @@ e2e:
 
 ## まとめて実行する
 
-check: generate-check lint check-deps check-deps-selftest test-server test-client secrets-scan
+check: generate-check lint check-deps check-deps-selftest check-catalogs check-catalogs-selftest test-server test-client secrets-scan
