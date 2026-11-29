@@ -44,6 +44,12 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
+	// 案内の文言の一式は、実行ファイルに含まれる。読めない場合と、キーが欠けている場合は、起動しない(ADR-023)。
+	notices, err := smtpmail.NewSender(cfg.SMTPAddr, cfg.MailFrom, cfg.AppOrigin)
+	if err != nil {
+		return err
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -75,7 +81,7 @@ func run(logger *slog.Logger) error {
 		Credentials:   system.CredentialSource{},
 		Hasher:        argon2id.NewHasher(),
 		CommonSecrets: commonsecrets.NewList(),
-		Notices:       smtpmail.NewSender(cfg.SMTPAddr, cfg.MailFrom, cfg.AppOrigin),
+		Notices:       notices,
 		Limiter:       ratelimit.NewLimiter(),
 		Clock:         system.Clock{},
 		Events:        eventlog.NewRecorder(logger),

@@ -29,7 +29,8 @@ paths:
 ## domain
 
 - 規則を通してしか作れない型(`Body`、`SendID`、`DirectPair`、`Contact`、`Handle`、`DisplayName`、`Secret`)は、中の値を、パッケージの外から直接には作れない形にする。
-- 作る関数は、2種類ある。規則を確かめる関数(`NewBody`、`ParseSendID`、`NewDirectPair`、`NewContact`、`NewHandle`、`NewDisplayName`、`NewSecret`)と、保管した値から、検証せずに組み立てる復元用の関数(`RestoreBody`、`RestoreSendID`、`RestoreContact`、`RestoreHandle`、`RestoreDisplayName`)である。復元用の関数は、ポートを実装する adapter が、保管した値から組み立てる必要が、現にある型にだけ置く。テストのためだけには、加えない(OBS-016)。`Secret` には、置かない(保管するのは、`SecretHash` である)。
+- 作る関数は、2種類ある。規則を確かめる関数(`NewBody`、`ParseSendID`、`NewDirectPair`、`NewContact`、`NewHandle`、`NewDisplayName`、`NewSecret`、`ParseDisplayLanguage`)と、保管した値から、検証せずに組み立てる復元用の関数(`RestoreBody`、`RestoreSendID`、`RestoreContact`、`RestoreHandle`、`RestoreDisplayName`)である。復元用の関数は、ポートを実装する adapter が、保管した値から組み立てる必要が、現にある型にだけ置く。テストのためだけには、加えない(OBS-016)。`Secret` には、置かない(保管するのは、`SecretHash` である)。
+- 対応する言語(`DisplayLanguage`)は、ゼロ値を、対応する言語にしない。`ParseDisplayLanguage` は、失敗を返さず、対応する言語でない指定を、既定の言語にする(ML-D5)。文字列にする操作と、復元用の関数は、置かない(記録にも、保管先にも、出力しないためである。ML-20、ML-21)。
 - 秘密の型(`Secret`)は、文字列にする操作(`String`、`GoString`)で、伏せた文字列を返す。値は、`Expose` でだけ取り出す。呼ぶのは、秘密を計算に渡す箇所と、一覧と照合する箇所に限る。
 - 使える標準ライブラリは、設定に列挙したものに限る。`fmt`、`log/slog`、`os`、`net/http`、`database/sql` などは、import できない(application も同じ)。列挙にないものが要る場合は、開発者に確かめてから、設定に加える(入出力を行わないものに限る)。
 
@@ -68,6 +69,8 @@ paths:
 - 同じ変換が、複数の adapter に要ることがある(メッセージを通信の形式にする変換は、`httpapi` と `wsdelivery` にある。拒否の応答を書く処理、資格を載せる Cookie の名前、送信元の取り出しは、`httpapi` と `wsaccept` にある)。これは、規則の帰結であり、他の adapter の関数を使う近道を、取らない。それぞれに書き、食い違いは、`cmd/server` のテストで検出する。共有のためのパッケージを加えたくなった場合は、開発者に相談する。
 - ポートを実装する adapter は、外部の相手が返したエラーを、そのまま内側へ返さない。行の内容や、宛先を含まない形に、作り直して返す。保管先は、操作の名前と SQLSTATE だけを持つエラー(`postgres.OpError`)、案内の送信は、操作の名前と、SMTP の応答の番号だけを持つエラー(`smtpmail.SendError`)である。返したエラーの文言は、usecase が、出来事として記録する(ADR-021)。この形を、保つ。
 - ユースケースを呼ぶ adapter は、ユースケースが返した拒否とエラーを、ログに出力しない。応答に置き換えるだけとする(ADR-021)。資格と、ログイン状態の識別子は、要求から取り出して、そのまま渡す。自分では、確かめない。
+- 案内の件名と本文は、`smtpmail` が、言語ごとの、文言の一式(`smtpmail/catalog/ja.json`、`en.json`)から引く(ADR-023、ADR-024)。ソースコードの文字列に、案内の文を、直接書かない。文は、文の全体を、1つの文言として持ち、断片をつなげない。値は、`fill` で差し込む。文言を加える・変えるときは、2つの言語を、同じ変更で直し、`catalog.go` の、案内に要るキーの列挙に加える(`NewSender` が、起動の時点で、揃っていることを確かめる)。文言の書き方と、用語の対訳は、`.claude/rules/catalogs.md` にある。
+- ソースコードの文字列には、日本語の文字(漢字、ひらがな、カタカナ)を書かない。`make lint`(gosmopolitan)が検出する(ADR-028)。コメントは、対象にならない。対象から除く置き場所は、テストのファイル、`cmd/server`、`adapter/postgres/pgtest` であり、`server/.golangci.yml` に列挙してある。開発者に向けた出力だけを持つ置き場所を加えるときは、列挙に加える。除いた置き場所に、画面と案内の文を、置かない。検出されることは、見本(`smtpmail/catalogcheck_sample_*.go`。ビルドタグ `catalogcheck_sample`)と、`make check-catalogs-selftest` で確かめる。
 - ポートの実装は、自分では、時刻を読まない。時刻は、ポートの引数で受ける(期限と上限の判定に使わない、メールの作成の日時は、除く)。
 - 1つのサーバーの中だけで保持する状態(接続中の端末、配信の宛先、上限の計数、プレゼンスなど)は、ポートを実装する adapter の中に置く。usecase と domain に、持たせない(PERF-3)。
 

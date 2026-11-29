@@ -1,5 +1,11 @@
 // application の型。ui と、ポート(adapter が実装する)が参照する。
 
+/**
+ * 対応する言語(日本語と英語)。端末の表示言語は、このどちらかである。
+ * 値は、ブラウザに保つ値と、同じである(ADR-026)。決める規則は、displayLanguage.ts にある。
+ */
+export type DisplayLanguage = 'ja' | 'en'
+
 /** 利用者。他の利用者に見せるのは、識別名と表示名だけである(RL-27)。 */
 export type UserProfile = {
   /** 識別名。登録した通りの、大文字と小文字で持つ。 */
@@ -96,6 +102,8 @@ export type Conversation = {
 }
 
 export type ChatState = {
+  /** 端末の表示言語。ログイン状態に依らない(D-13)。 */
+  displayLanguage: DisplayLanguage
   session: SessionState
   peerSearch: PeerSearch
   conversation: Conversation | null

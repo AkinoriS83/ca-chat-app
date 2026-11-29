@@ -1,0 +1,10 @@
+{
+  "signupNotice.subject": "Confirm your sign-up",
+  "signupNotice.accepted": "We received your sign-up request.",
+  "signupNotice.open": "Open the following link to continue signing up.",
+  "signupNotice.expiry": "This link is valid for 24 hours from your request (until {expiresAt}).",
+  "registeredNotice.subject": "About your sign-up request",
+  "registeredNotice.requested": "A sign-up request was made with this email address.",
+  "registeredNotice.registered": "This email address is already registered.",
+  "notice.noAction": "If you did not make this request, you do not need to do anything."
+}

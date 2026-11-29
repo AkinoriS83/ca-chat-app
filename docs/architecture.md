@@ -2,8 +2,8 @@
 
 本書は、リポジトリ全体の「現在の姿」(層の構成、ディレクトリ、依存の向き、実行環境の構成)を説明する文書です([開発方針](development-policy.md)「設計フェーズの進め方」)。採用の理由は、ADR([docs/adr/](adr/))が受け持ちます。本書は、実装と一致するように、保ち続けます。
 
-- 最終更新: 2026-11-27(PRでの検査とテストの自動実行を加えた。ADR-022)
-- 現在の範囲: テキスト1on1チャット([ウォーキングスケルトンの仕様](specs/walking-skeleton.md))に、登録、ログインとログアウト、識別名による相手の特定を加えたもの([「登録とログイン」の仕様](specs/registration-and-login.md))。仮実装の箇所(履歴の一括取得)は、[仮実装の箇所の一覧](temporary-implementations.md)にあります。
+- 最終更新: 2026-11-29(多言語対応を加えた。ADR-023〜ADR-028)
+- 現在の範囲: テキスト1on1チャット([ウォーキングスケルトンの仕様](specs/walking-skeleton.md))に、登録、ログインとログアウト、識別名による相手の特定を加え([「登録とログイン」の仕様](specs/registration-and-login.md))、画面と案内を、日本語と英語で示すようにしたもの([「多言語対応」の仕様](specs/multilingual.md))。仮実装の箇所(履歴の一括取得)は、[仮実装の箇所の一覧](temporary-implementations.md)にあります。
 
 ## 全体
 
@@ -44,7 +44,8 @@ server/                          Go のモジュール(github.com/AkinoriS83/ca-
     pgtest/                      保管先を使うテストのための、データベースの用意
   internal/adapter/argon2id/     秘密の計算と照合(ポートを実装する)
   internal/adapter/commonsecrets/ よく使われる秘密の一覧(ポートを実装する)。list.txt、NOTICE.md
-  internal/adapter/smtpmail/     案内の送信(ポートを実装する)
+  internal/adapter/smtpmail/     案内の送信(ポートを実装する)。案内の文言の一式(catalog/ja.json、en.json)、差し込み、日時の表記
+    testdata/                    差し込みと、日時の見本
   internal/adapter/ratelimit/    上限の計数(ポートを実装する)
   internal/adapter/system/       時刻、資格の生成(ポートを実装する)
   internal/adapter/eventlog/     出来事の記録(ポートを実装する)
@@ -53,17 +54,20 @@ server/                          Go のモジュール(github.com/AkinoriS83/ca-
   internal/depchecksample/       規則に違反する見本だけを置く(通常のビルドには、含まれない)
   migrations/                    goose のマイグレーション
 client/                          npm のパッケージ
-  src/application/               クライアントの振る舞いと状態(chatApp.ts、messages.ts、model.ts)。テスト用のポートの実装(testPorts.ts)
+  src/application/               クライアントの振る舞いと状態(chatApp.ts、messages.ts、model.ts)。表示言語を決める規則(displayLanguage.ts)。テスト用のポートの実装(testPorts.ts)
   src/application/port/          ポート
   src/adapter/                   ポートの実装。generated/ に、openapi-typescript が生成した型
-  src/ui/                        React の部品と、スタイル
+  src/ui/                        React の部品と、スタイル。文言を引く関数(catalog.ts、useCatalog.ts、catalogKeys.ts)、日時の表記(dateTime.ts)、表示言語を選ぶ部品(LanguageSwitcher.tsx、languageNames.ts)。テストの補助(testSupport.tsx)
+    catalog/                     画面の文言の一式(ja.json、en.json)
+    testdata/                    差し込みと、日時の見本(サーバーの smtpmail/testdata/ と、同じ内容)
+    __catalogcheck__/            日本語の文字を含む記述の見本(通常の検査とビルドには、含まれない)
   src/main.tsx                   組み立てと起動
   e2e/                           Playwright のテスト
   tools/                         開発用のサーバーの設定(vite.config.ts)が使う関数。src を import しない
 docs/                            文書
-scripts/                         Makefile から呼ぶ手順。よく使われる秘密の一覧を取り出す手順(extract-common-secrets)。CIで .env を作る手順(ci-env.sh)
+scripts/                         Makefile から呼ぶ手順。よく使われる秘密の一覧を取り出す手順(extract-common-secrets)。CIで .env を作る手順(ci-env.sh)。文言の一式の検査(check-catalogs.go)と、その見本(check-catalogs-samples/)
 .github/workflows/ci.yml         PRでの検査とテストの自動実行(GitHub Actions)
-.claude/rules/                   AIへの、置き場所ごとの指示(該当するファイルを読み書きしたときに、読み込まれる)
+.claude/rules/                   AIへの、置き場所ごとの指示(該当するファイルを読み書きしたときに、読み込まれる)。文言の書き方と、用語の対訳は、catalogs.md
 compose.yaml  Makefile  .env.example  CLAUDE.md  README.md
 ```
 
@@ -73,7 +77,7 @@ compose.yaml  Makefile  .env.example  CLAUDE.md  README.md
 
 | 層 | 置き場所 | 置くもの |
 |---|---|---|
-| domain | `internal/domain` | `User`、`DirectPair`、`Conversation`、`Message`、`Body`(本文の規則)、`SendID`(送信の識別子の形式)。規則を通してしか作れない、`Contact`(連絡先)、`Handle`(識別名)、`DisplayName`(表示名)、`Secret`(秘密。文字列にする操作では、伏せた文字列を返す)。`SecretHash`、`Session`(有効かどうかの判定 `ValidAt`)、`Signup`、有効期限の値、上限(`Limit`、`LimitRules` と既定値)、出来事の記録(`Event`) |
+| domain | `internal/domain` | `User`、`DirectPair`、`Conversation`、`Message`、`Body`(本文の規則)、`SendID`(送信の識別子の形式)。規則を通してしか作れない、`Contact`(連絡先)、`Handle`(識別名)、`DisplayName`(表示名)、`Secret`(秘密。文字列にする操作では、伏せた文字列を返す)。`SecretHash`、`Session`(有効かどうかの判定 `ValidAt`)、`Signup`、有効期限の値、上限(`Limit`、`LimitRules` と既定値)、出来事の記録(`Event`)、対応する言語(`DisplayLanguage`。既定の言語と、サーバーへ伝えられた指定からの変換 `ParseDisplayLanguage`) |
 | application | `internal/application/usecase`、`internal/application/port` | ユースケース(下記)と、ポート |
 | adapter | `internal/adapter/` の下の各パッケージ | 外部の形式と、ユースケースの形式の間の変換 |
 | main | `cmd/server` | 設定の読み込み、各層の組み立て、サーバーの起動 |
@@ -151,7 +155,7 @@ compose.yaml  Makefile  .env.example  CLAUDE.md  README.md
 | `CredentialSource` | 資格(ログイン状態を示す資格、確認のための資格)を作る | `adapter/system` |
 | `SecretHasher` | 秘密を、保管する形に変え、照合する(ADR-015) | `adapter/argon2id` |
 | `CommonSecretList` | 秘密が、よく使われる秘密の一覧にあるかを確かめる(ADR-017) | `adapter/commonsecrets` |
-| `NoticeSender` | 案内を送る(ADR-018) | `adapter/smtpmail` |
+| `NoticeSender` | 案内を、渡された言語(`domain.DisplayLanguage`)で送る(ADR-018、ADR-024) | `adapter/smtpmail` |
 | `AttemptLimiter` | 上限を数える。確かめることと数えることを、1つの操作で行う(ADR-016) | `adapter/ratelimit` |
 | `Clock` | 時刻の源。期限と上限の判定は、ここから得た時刻に揃える | `adapter/system` |
 | `EventRecorder` | 出来事を記録する(ADR-021) | `adapter/eventlog` |
@@ -165,6 +169,9 @@ compose.yaml  Makefile  .env.example  CLAUDE.md  README.md
 **登録**(`POST /api/signups`、`POST /api/users`)
 
 1. 申し込みでは、`usecase.SignupRequester` が、連絡先の検証、上限の確認を行い、連絡先が登録済みでなければ、資格を作って、申し込みを置き、案内を送る。登録済みであれば、資格を含まない案内を送る。応答は、どちらも同じである。
+   - 案内の言語は、要求の本文の `displayLanguage`(端末の表示言語の指定)で決まる(ADR-027)。`httpapi` は、指定を、省いてよい項目として取り出し(項目がない場合と、文字列でない場合は、空の文字列)、ユースケースの入力(`RequestSignupInput.DisplayLanguage`。文字列)に、そのまま渡す。usecase が、`domain.ParseDisplayLanguage` で、対応する言語(`domain.DisplayLanguage`)にし、`NoticeSender` に渡す。対応する言語でない指定は、既定の言語(英語)になり、拒否しない。
+   - 指定と、変換した値は、連絡先の検証、上限の単位、応答、出来事の記録には、使わない。サーバーは、表示言語を、保管せず、要求をまたいで保持しない。
+   - `smtpmail` が、渡された言語の、文言の一式と、日時の書式で、件名と本文を組み立てる。有効期限は、協定世界時で示し、`UTC` を添える(ADR-025)。文言の一式を持たない値(型のゼロ値)を受けた場合は、送らずに、エラーを返す。
 2. 完了では、`usecase.SignupCompleter` が、上限、資格、入力の規則(よく使われる秘密の一覧との照合を含む)を、この順に確かめ、秘密を計算してから、`Transactor.InSignupTransaction` の中で、申し込みを使用済みにし、利用者を作る。識別名と連絡先の一意性は、保管先の制約で保つ。
 
 **ログインとログアウト**(`POST`、`GET`、`DELETE /api/session`)
@@ -246,12 +253,12 @@ compose.yaml  Makefile  .env.example  CLAUDE.md  README.md
 
 | 層 | 置き場所 | 置くもの |
 |---|---|---|
-| application | `src/application`、`src/application/port` | 状態と操作(`chatApp.ts`)、履歴と配信の統合(`messages.ts`)、型(`model.ts`)、ポート |
+| application | `src/application`、`src/application/port` | 状態と操作(`chatApp.ts`)、履歴と配信の統合(`messages.ts`)、表示言語を決める規則(`displayLanguage.ts`)、型(`model.ts`)、ポート |
 | adapter | `src/adapter` | ポートの実装。通信の形式(生成した型)と、application の型の間の変換 |
-| ui | `src/ui` | React の部品。application の状態を表示し、利用者の操作を application に伝える |
+| ui | `src/ui` | React の部品。application の状態を表示し、利用者の操作を application に伝える。画面の文言の一式と、文を引く関数、日時の表記、表示言語を選ぶ部品(下記「文言と、表示言語」) |
 | main | `src/main.tsx` | 組み立てと、起動 |
 
-domain の層は、置いていません。業務の規則は、サーバーが持ちます。クライアントは、送信の前に、入力(本文、連絡先、識別名、表示名、秘密)を検証しません。
+domain の層は、置いていません。業務の規則は、サーバーが持ちます。クライアントは、送信の前に、入力(本文、連絡先、識別名、表示名、秘密)を検証しません。クライアントが持つ規則は、端末の表示言語を決める規則(対応する言語、既定の言語、言語の設定の解釈)の1つであり、application の、React と、ブラウザの入出力のAPIに依らない関数として置いています(ADR-024)。この規則は、サーバーには、ありません。
 
 ### 置き場所と、import してよい先
 
@@ -274,12 +281,14 @@ domain の層は、置いていません。業務の規則は、サーバーが�
 
 | ポート | 役割 | 実装 |
 |---|---|---|
-| `AuthApi` | ログイン状態を確かめる、ログイン、ログアウト、登録の申し込み、登録の完了 | `httpAuthApi.ts`(`fetch`) |
+| `AuthApi` | ログイン状態を確かめる、ログイン、ログアウト、登録の申し込み(端末の表示言語を受ける)、登録の完了 | `httpAuthApi.ts`(`fetch`)。表示言語は、通信の形式の値に詰め替えて(`wire.ts`)、要求の本文に添える |
 | `ChatApi` | 相手の特定、履歴の取得、送信。ログイン状態の識別子を、要求ヘッダーで添える | `httpChatApi.ts`(`fetch`) |
 | `RealtimeChannel` | 接続の確立と終了。受信の開始、メッセージ、切断(ログイン状態が無効になったことによるものかどうか)の通知 | `webSocketRealtime.ts`(ブラウザの `WebSocket`) |
 | `EntryLink` | 案内の資格を、アドレスから読み取り、アドレスから除く | `locationEntryLink.ts`(`location.hash`、`history.replaceState`) |
 | `Timer` | 時間の経過 | `browserTimer.ts` |
 | `SendIdSource` | 送信の識別子を作る | `cryptoSendIdSource.ts`(`crypto.randomUUID`) |
+| `LanguagePreferences` | ブラウザの言語の設定を、優先する順に返す。得られない場合は、空の一覧を返す | `navigatorLanguagePreferences.ts`(`navigator.languages`) |
+| `DisplayLanguageStore` | 選んだ表示言語を、ブラウザで保つ。保っている値を、確かめずに返す。操作は、同期であり、失敗を返さない(ADR-026) | `localStorageDisplayLanguageStore.ts`(`localStorage`。例外は、ここで受け止める。storage イベントは、受け取らない) |
 
 ログイン状態を示す資格は、ブラウザが、Cookie として保ち、要求に付けます。クライアントのコードは、資格に触れません(ADR-014)。
 
@@ -287,7 +296,11 @@ domain の層は、置いていません。業務の規則は、サーバーが�
 
 `ChatApp`(`src/application/chatApp.ts`)が、状態を持ち、変化を通知します。React には、依りません。ui は、`subscribe` と `getState` を、React の `useSyncExternalStore` につなぎます。
 
-振る舞いの規則(C-1〜C-19)は、`chatApp.ts` の先頭に挙げています。要点は、次の通りです。
+振る舞いの規則(C-1〜C-22)は、`chatApp.ts` の先頭に挙げています。要点は、次の通りです。
+
+- 端末の表示言語は、状態の一部である。`ChatApp` を作る時点で、ブラウザに保っていた値と、言語の設定から、1回だけ決める(`displayLanguage.ts`)。その後は、表示言語を選ぶ操作でだけ変わり、ログイン状態の始まりと終わりでは、変わらない。
+- 表示言語を選ぶ操作は、状態の表示言語だけを変え、選んだ言語を、ブラウザに保つ。ログイン状態、会話、相手の特定の結果、入力中の本文、案内の資格、結果を待っている操作には、触れない。保てなかった場合も、状態は、変える。同じブラウザの、ほかの端末には、知らせない(その端末は、次に開いたときに、保っていた値を読む)。
+- 登録の申し込みは、その時点の表示言語を、通信のポートに渡す。ほかの操作には、添えない。
 
 - 開いた直後に、案内の資格を読み取る。あれば、登録を続ける画面を示す。なければ、ログイン状態を確かめ、ログイン中であれば、利用者と、ログイン状態の識別子を保持して、接続を確立する。確かめられなければ、ログインしていないとは示さず、やり直せるようにする。
 - ログイン状態の識別子と、案内の資格は、状態の外に持ち、ui には渡さない。入力欄の内容(連絡先、識別名、表示名、秘密)は、ui の部品が持ち、状態には保たない。
@@ -300,6 +313,24 @@ domain の層は、置いていません。業務の規則は、サーバーが�
 - 会話を開くときは、WebSocket の接続が、受信を開始できたことの知らせを受けた後に、履歴を取得する。履歴の取得中に届いた配信は、捨てずに、統合する。
 - 送信中のメッセージと、送信できなかったメッセージを、送信の識別子をキーとして保持する。完了の応答と、配信のうち、先に届いた方で、完了したメッセージに置き換える(ADR-011)。
 - 拒否された本文は、入力欄に戻す。10秒以内に応答を得られない送信は、送信できなかったものとして示し、同じ送信の識別子で、送り直せる。
+
+### 文言と、表示言語
+
+画面の文は、ui の部品に、直接書いていません。言語ごとの、文言の一式(`src/ui/catalog/ja.json`、`en.json`。キーから文への、1段の対応)に置き、部品が、描画のたびに、キーと、端末の表示言語から引きます(ADR-023、ADR-024)。
+
+| 置くもの | ファイル | 内容 |
+|---|---|---|
+| 文を引く関数 | `catalog.ts` | キーの型(日本語の文言の一式から得る。存在しないキーは、型の検査で失敗する)、差し込み(`format`。印は、`{名前}`。文言に対して、1回だけ置き換える)、文を引く関数(`catalogText`) |
+| 表示言語を配る手段 | `useCatalog.ts` | 端末の表示言語(application の状態)を、React の Context で、部品に配る。部品は、`useCatalog()` で、表示言語と、文を引く関数 `t` を得る |
+| 種類から、キーを選ぶ関数 | `catalogKeys.ts` | 拒否の種類、完了できなかったこと、入力の項目、知らせから、キーを選ぶ。対応は、言語に依らない。拒否とエラーのキーは、`<まとまり>.error.<種類>` の形である |
+| 日時の表記 | `dateTime.ts` | 端末の時刻の基準で、表示言語ごとの、固定の表記にする(ADR-025)。Intl は、使わない。サーバーの `smtpmail` と、同じ形を作る |
+| 表示言語を選ぶ部品 | `LanguageSwitcher.tsx`、`languageNames.ts` | 2つのボタンの組。選択肢の名前(「日本語」「English」)は、表示言語に依らず、`languageNames.ts` にだけ置く(日本語の文字の検査から除いた、1つのファイル) |
+
+- `App` は、状態の表示言語を配り、その中に、表示言語を選ぶ部品と、画面を、この順に置きます。この2つの位置は、状態に依りません。表示言語が変わっても、画面の部品は、作り直されず、部品が持つ、入力欄の内容は、保たれます。
+- `App` は、画面の言語の印(`document.documentElement.lang`)を、表示の前に、端末の表示言語に合わせます。`index.html` の初期値は、既定の言語(`en`)です。
+- application の状態は、文を持ちません(拒否の種類、知らせの種類、送信の状態などの値を持つ)。表示言語を選び直すと、同じ状態を、別の文言の一式で描画し直すだけになります。
+- 利用者が入力した内容(表示名、識別名、本文)は、React の文字列として描画します。文言に差し込むのは、会話の名前の、表示名だけです。
+- 差し込みの印の解釈は、3箇所にあります(`catalog.ts` の `format`、サーバーの `smtpmail` の `fill`、`scripts/check-catalogs.go`)。日時の表記は、2箇所にあります(`dateTime.ts`、`smtpmail`)。ソースコードを共有しないためです(ADR-001)。同じ見本(`testdata/` の2つのファイル。クライアントとサーバーに、同じ内容で置く)で確かめ、写しの一致は、`make check-catalogs-selftest` が確かめます。
 
 ### 開発用のサーバーのログ
 
@@ -335,10 +366,12 @@ AWS上の検証環境は、まだありません。設置環境の構成(OPS-1)�
 | `make check-deps` | 依存規則と飛ばし禁止(depguard、dependency-cruiser、ESLint)。違反を検出したとき、出力を、[検査の記録](dependency-check-log.md)に追記する |
 | `make check-deps-selftest` | 規則に違反する見本(サーバーは、ビルドタグ `depcheck_sample` を付けたファイル。クライアントは、各層の `__depcheck__/`)が、すべて、違反として検出されること |
 | `make generate-check` | 生成したコードが、定義と一致すること |
-| `make lint` | golangci-lint、ESLint、TypeScript の型の検査。依存規則は、含めない |
+| `make lint` | golangci-lint、ESLint、TypeScript の型の検査。依存規則は、含めない。ソースコードの文字列に、直接書かれた、日本語の文字(漢字、ひらがな、カタカナ)を検出する(サーバーは、gosmopolitan。テストのファイル、`cmd/server`、`adapter/postgres/pgtest` は、対象から除く。クライアントは、ESLint の no-restricted-syntax。テストのファイル、`src/main.tsx`、`src/application/testPorts.ts`、`src/ui/languageNames.ts` は、対象から除く。ADR-028) |
+| `make check-catalogs` | 日本語と英語の、文言の一式(`Makefile` の `CATALOG_DIRS` に挙げたディレクトリの、`ja.json` と `en.json`)が、揃っていること。一方にしかないキー、差し込みの印が異なる文言、日本語の文字を含む英語の文言を、検出する(`scripts/check-catalogs.go`)。違反は、検査の記録には、追記しない |
+| `make check-catalogs-selftest` | 文言の検査が、規則に違反する見本(`scripts/check-catalogs-samples/`。サーバーは、ビルドタグ `catalogcheck_sample` を付けたファイル。クライアントは、`src/ui/__catalogcheck__/`)を、すべて検出すること。差し込みと、日時の見本が、クライアントとサーバーで、同じ内容であること。検査のスクリプトの、差し込みの印の解釈が、差し込みの見本と一致すること |
 | `make test-server` | domain、usecase、adapter のテストと、サーバーの振る舞いのテスト(`cmd/server`。実際の PostgreSQL を使い、秘密の計算も、実際に行う。時刻の源と、案内の送信は、差し替える)。`smtpmail` のテストは、Mailpit を使う |
-| `make test-client` | application のテスト(ブラウザのAPIのない環境)と、adapter、ui、`tools/` のテスト(jsdom) |
-| `make e2e` | サーバーとクライアントをつないだ動作(Playwright。Chromium)。案内は、Mailpit の API で読む |
+| `make test-client` | application のテスト(ブラウザのAPIのない環境)と、adapter、ui、`tools/` のテスト(jsdom)。時刻の基準は、`Asia/Tokyo` に固定する(`vite.config.ts`)。画面のテストは、既存のもの(`App.test.tsx`)を、日本語の表示言語で行い、両方の表示言語で確かめるもの(`language.test.tsx`、画面のすべての文字の出どころを確かめる `screenTexts.test.tsx`)を、別に置く |
+| `make e2e` | サーバーとクライアントをつないだ動作(Playwright。Chromium)。案内は、Mailpit の API で読む。既存の経路は、日本語のブラウザ(言語の設定が `ja-JP`)で行い、届いた案内が、日本語であることを確かめる(表示言語を表す値の、サーバーとクライアントの食い違いを検出する)。英語のブラウザの経路が、1つある |
 | `make secrets-scan` | リポジトリの履歴に、秘密が含まれないこと(gitleaks) |
 
 `main` に向けたPRでは、GitHub Actions(`.github/workflows/ci.yml`)が、2つのジョブを実行します。check は、`make check`(上の表の、`make e2e` を除くすべて)を、e2e は、`make e2e` を実行します。ジョブは、`make` の手順を呼ぶだけで、検査とテストの内容を持ちません。

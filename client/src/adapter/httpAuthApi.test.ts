@@ -106,15 +106,33 @@ describe('HttpAuthApi', () => {
   })
 
   describe('requestSignup と completeSignup(RL-01、RL-06)', () => {
-    it('申し込みは、連絡先を、そのまま送る', async () => {
-      fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+    it('申し込みは、連絡先を、そのまま送る。端末の表示言語を、要求の本文に添える(ML-15、ADR-027)', async () => {
+      for (const language of ['ja', 'en'] as const) {
+        fetchMock.mockReset()
+        fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
 
-      expect(await api.requestSignup(' Dave@Example.com')).toEqual({ kind: 'completed' })
-      expect(fetchMock).toHaveBeenCalledWith('/api/signups', {
-        method: 'POST',
-        headers: json,
-        body: JSON.stringify({ contact: ' Dave@Example.com' }),
-      })
+        expect(await api.requestSignup(' Dave@Example.com', language)).toEqual({ kind: 'completed' })
+        expect(fetchMock).toHaveBeenCalledWith('/api/signups', {
+          method: 'POST',
+          headers: json,
+          body: JSON.stringify({ contact: ' Dave@Example.com', displayLanguage: language }),
+        })
+      }
+    })
+
+    it('表示言語は、登録の申し込みのほかの操作には、添えない(ML-15。案内を送らない操作である)', async () => {
+      fetchMock.mockImplementation(() => Promise.resolve(new Response(null, { status: 204 })))
+
+      await api.currentSession()
+      await api.login('alice@example.com', 'alice secret')
+      await api.logout('session-1')
+      await api.completeSignup({ credential: 'signup-credential', handle: 'Dave_01', displayName: 'Dave', secret: 'dave secret' })
+
+      expect(fetchMock).toHaveBeenCalledTimes(4)
+      for (const [url, init] of fetchMock.mock.calls) {
+        const sent = [String(url), JSON.stringify(init?.headers ?? {}), String(init?.body ?? '')].join(' ')
+        expect(sent).not.toMatch(/language/i)
+      }
     })
 
     it('完了は、確認のための資格を、要求の本文で送る。パスとクエリには、載せない(RL-33)', async () => {
@@ -139,7 +157,7 @@ describe('HttpAuthApi', () => {
       })
 
       fetchMock.mockResolvedValue(jsonResponse(400, { code: 'invalid_fields', fields: ['contact'] }))
-      expect(await api.requestSignup('x')).toEqual({ kind: 'rejected', code: 'invalid_fields', fields: ['contact'] })
+      expect(await api.requestSignup('x', 'ja')).toEqual({ kind: 'rejected', code: 'invalid_fields', fields: ['contact'] })
 
       for (const [status, code] of [[409, 'handle_taken'], [400, 'invalid_signup_credential'], [429, 'rate_limited']] as const) {
         fetchMock.mockResolvedValue(jsonResponse(status, { code }))
@@ -149,10 +167,10 @@ describe('HttpAuthApi', () => {
 
     it('案内を送れなかった場合(5xx)と、要求が失敗した場合は、完了できなかったこととして返す(RL-10)', async () => {
       fetchMock.mockResolvedValue(jsonResponse(500, { code: 'internal' }))
-      expect(await api.requestSignup('dave@example.com')).toEqual({ kind: 'failed' })
+      expect(await api.requestSignup('dave@example.com', 'en')).toEqual({ kind: 'failed' })
 
       fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
-      expect(await api.requestSignup('dave@example.com')).toEqual({ kind: 'failed' })
+      expect(await api.requestSignup('dave@example.com', 'en')).toEqual({ kind: 'failed' })
       expect(await api.completeSignup({ credential: 'c', handle: 'h', displayName: 'D', secret: 'x' })).toEqual({ kind: 'failed' })
     })
   })

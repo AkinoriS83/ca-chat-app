@@ -149,13 +149,13 @@ type CommonSecretList interface {
 	Contains(secret domain.Secret) bool
 }
 
-// NoticeSender は、連絡先へ、案内を送る(ADR-018)。
+// NoticeSender は、連絡先へ、案内を送る(ADR-018)。案内は、language の文言で送る(ADR-024)。
 // 返すエラーは、宛先を含まない形に、作り直したものとする。
 type NoticeSender interface {
 	// SendSignupNotice は、登録を続けるための案内を送る。
-	SendSignupNotice(ctx context.Context, to domain.Contact, credential string, expiresAt time.Time) error
+	SendSignupNotice(ctx context.Context, to domain.Contact, language domain.DisplayLanguage, credential string, expiresAt time.Time) error
 	// SendAlreadyRegisteredNotice は、登録済みであることを伝える案内を送る。
-	SendAlreadyRegisteredNotice(ctx context.Context, to domain.Contact) error
+	SendAlreadyRegisteredNotice(ctx context.Context, to domain.Contact, language domain.DisplayLanguage) error
 }
 
 // AttemptLimiter は、上限を数える(ADR-016)。

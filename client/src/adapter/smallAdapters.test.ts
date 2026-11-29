@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { BrowserTimer } from './browserTimer'
 import { CryptoSendIdSource } from './cryptoSendIdSource'
+import { LocalStorageDisplayLanguageStore } from './localStorageDisplayLanguageStore'
 import { LocationEntryLink } from './locationEntryLink'
+import { NavigatorLanguagePreferences } from './navigatorLanguagePreferences'
 
 describe('LocationEntryLink(RL-33)', () => {
   afterEach(() => {
@@ -83,5 +85,109 @@ describe('BrowserTimer', () => {
     vi.advanceTimersByTime(60_000)
 
     expect(onElapsed).not.toHaveBeenCalled()
+  })
+})
+
+describe('NavigatorLanguagePreferences(ML-01、ADR-024)', () => {
+  function stubLanguages(get: () => unknown): void {
+    vi.spyOn(navigator, 'languages', 'get').mockImplementation(get as () => readonly string[])
+  }
+
+  it('言語の設定を、優先する順のまま、解釈せずに返す', () => {
+    stubLanguages(() => ['fr-FR', 'ja-JP', 'EN'])
+
+    expect(new NavigatorLanguagePreferences().preferredLanguages()).toEqual(['fr-FR', 'ja-JP', 'EN'])
+  })
+
+  it('得られない場合(一覧でない、例外が生じた)は、空の一覧を返す', () => {
+    for (const value of [undefined, null, 'ja', { 0: 'ja', length: 1 }]) {
+      stubLanguages(() => value)
+      expect(new NavigatorLanguagePreferences().preferredLanguages()).toEqual([])
+    }
+
+    stubLanguages(() => {
+      throw new Error('not available')
+    })
+    expect(new NavigatorLanguagePreferences().preferredLanguages()).toEqual([])
+  })
+
+  it('文字列でない要素は、除く', () => {
+    stubLanguages(() => ['ja', 1, null, 'en'])
+
+    expect(new NavigatorLanguagePreferences().preferredLanguages()).toEqual(['ja', 'en'])
+  })
+})
+
+describe('LocalStorageDisplayLanguageStore(ML-03、ML-07、ADR-026)', () => {
+  const storageKey = 'ca-chat-app.displayLanguage'
+
+  afterEach(() => {
+    // 差し替えた localStorage を、戻してから、空にする。
+    vi.restoreAllMocks()
+    localStorage.clear()
+  })
+
+  it('保った値を、読める。別に作ったもの(再読み込み、別の端末)からも、読める', () => {
+    const store = new LocalStorageDisplayLanguageStore()
+    expect(store.load()).toBeNull()
+
+    store.save('ja')
+
+    expect(store.load()).toBe('ja')
+    expect(new LocalStorageDisplayLanguageStore().load()).toBe('ja')
+    store.save('en')
+    expect(new LocalStorageDisplayLanguageStore().load()).toBe('en')
+  })
+
+  it('保つのは、対応する言語のどちらであるかを表す値だけである(PRV-1)', () => {
+    new LocalStorageDisplayLanguageStore().save('ja')
+
+    expect(localStorage.length).toBe(1)
+    expect(localStorage.getItem(storageKey)).toBe('ja')
+    expect(sessionStorage.length).toBe(0)
+    expect(document.cookie).toBe('')
+  })
+
+  it('保っていた値は、確かめずに、そのまま返す(確かめるのは、application である。ML-06)', () => {
+    for (const value of ['', 'fr', 'JA', 'ja-JP']) {
+      localStorage.setItem(storageKey, value)
+
+      expect(new LocalStorageDisplayLanguageStore().load()).toBe(value)
+    }
+  })
+
+  it('localStorage を得る時点で、例外が生じても、save は、例外を出さず、load は、null を返す', () => {
+    vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new DOMException('denied', 'SecurityError')
+    })
+    const store = new LocalStorageDisplayLanguageStore()
+
+    expect(() => store.save('ja')).not.toThrow()
+    expect(store.load()).toBeNull()
+  })
+
+  it('書き込みと、読み取りで、例外が生じても、save は、例外を出さず、load は、null を返す', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+    const store = new LocalStorageDisplayLanguageStore()
+
+    expect(() => store.save('en')).not.toThrow()
+    expect(store.load()).toBeNull()
+
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('denied', 'SecurityError')
+    })
+    expect(store.load()).toBeNull()
+  })
+
+  it('ほかの端末による変更の通知(storage イベント)を、受け取らない(ML-D3)', () => {
+    const added = vi.spyOn(window, 'addEventListener')
+
+    const store = new LocalStorageDisplayLanguageStore()
+    store.load()
+    store.save('ja')
+
+    expect(added.mock.calls.filter(([type]) => type === 'storage')).toEqual([])
   })
 })

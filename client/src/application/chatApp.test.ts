@@ -6,7 +6,9 @@ import type { LoginResult } from './port/authApi'
 import {
   FakeAuthApi,
   FakeChatApi,
+  FakeDisplayLanguageStore,
   FakeEntryLink,
+  FakeLanguagePreferences,
   FakeRealtimeChannel,
   FakeSendIdSource,
   FakeTimer,
@@ -24,13 +26,32 @@ import {
 const users = { alice, bob, carol }
 type Name = keyof typeof users
 
-function setup(signupCredential: string | null = null) {
+/**
+ * ChatApp を、テスト用のポートで作る。表示言語は、与えなければ、既定の言語(英語)になる
+ * (ブラウザに保っていた値がなく、言語の設定を得られない場合と、同じ)。
+ * languageStore に、ほかの ChatApp と同じものを渡すと、同じブラウザの、別の端末(と、再読み込み)になる。
+ */
+function setup(
+  signupCredential: string | null = null,
+  language: { store?: FakeDisplayLanguageStore; preferred?: readonly string[] } = {},
+) {
   const auth = new FakeAuthApi()
   const api = new FakeChatApi()
   const realtime = new FakeRealtimeChannel()
   const timer = new FakeTimer()
   const entry = new FakeEntryLink(signupCredential)
-  const app = new ChatApp({ auth, api, realtime, timer, sendIds: new FakeSendIdSource(), entry })
+  const languageStore = language.store ?? new FakeDisplayLanguageStore()
+  const languagePreferences = new FakeLanguagePreferences(language.preferred ?? [])
+  const app = new ChatApp({
+    auth,
+    api,
+    realtime,
+    timer,
+    sendIds: new FakeSendIdSource(),
+    entry,
+    languagePreferences,
+    languageStore,
+  })
 
   const conversation = (): Conversation => {
     const current = app.getState().conversation
@@ -42,7 +63,7 @@ function setup(signupCredential: string | null = null) {
   const seqs = (): number[] => conversation().messages.map((m) => m.seq)
   const session = (): SessionState => app.getState().session
 
-  context = { app, auth, api, realtime, timer, entry, conversation, seqs, session }
+  context = { app, auth, api, realtime, timer, entry, languageStore, languagePreferences, conversation, seqs, session }
   return context
 }
 
@@ -54,6 +75,8 @@ let context: {
   realtime: FakeRealtimeChannel
   timer: FakeTimer
   entry: FakeEntryLink
+  languageStore: FakeDisplayLanguageStore
+  languagePreferences: FakeLanguagePreferences
   conversation: () => Conversation
   seqs: () => number[]
   session: () => SessionState
@@ -103,6 +126,7 @@ async function setupOpenConversation() {
 }
 
 const signedOutLogin: ChatState = {
+  displayLanguage: 'en',
   session: { kind: 'signedOut', screen: 'login', pending: false, error: null, notice: null },
   peerSearch: { pending: false, found: null, error: null },
   conversation: null,
@@ -280,7 +304,7 @@ describe('登録(C-17、RL-01、RL-05〜RL-07)', () => {
 
     app.requestSignup('dave@example.com')
     expect(session()).toMatchObject({ screen: 'signupRequest', pending: true })
-    expect(auth.signupCalls[0]?.request).toEqual({ contact: 'dave@example.com' })
+    expect(auth.signupCalls[0]?.request).toEqual({ contact: 'dave@example.com', displayLanguage: 'en' })
 
     auth.signupCalls[0]?.resolve({ kind: 'completed' })
     await settled()
@@ -492,6 +516,7 @@ describe('ログアウト(C-16、RL-17、RL-22)', () => {
 
 describe('ログイン状態が無効になった(C-1、C-14、RL-19、RL-20)', () => {
   const ended: ChatState = {
+    displayLanguage: 'en',
     session: { kind: 'signedOut', screen: 'login', pending: false, error: null, notice: 'sessionEnded' },
     peerSearch: { pending: false, found: null, error: null },
     conversation: null,
@@ -1419,5 +1444,279 @@ describe('変化の通知', () => {
     unsubscribe()
     app.setDraft('bye')
     expect(notified).toBe(last)
+  })
+})
+
+describe('表示言語(C-20〜C-22、UC-36)', () => {
+  it('ML-01: 表示言語を選んでいないブラウザでは、言語の設定から決まる。決まらなければ、既定の言語(英語)になる', () => {
+    expect(setup(null, { preferred: ['ja-JP', 'en'] }).app.getState().displayLanguage).toBe('ja')
+    expect(setup(null, { preferred: ['en-GB', 'ja'] }).app.getState().displayLanguage).toBe('en')
+    expect(setup(null, { preferred: ['fr', 'JA-jp'] }).app.getState().displayLanguage).toBe('ja')
+    expect(setup(null, { preferred: ['fr', 'de'] }).app.getState().displayLanguage).toBe('en')
+    expect(setup(null, { preferred: [] }).app.getState().displayLanguage).toBe('en')
+  })
+
+  it('C-20: 表示言語は、作る時点で決まる(start より前)。保っていた値と、言語の設定を読むのは、1回だけである', async () => {
+    const { app, auth, languageStore, languagePreferences } = setup(null, { preferred: ['ja'] })
+    expect(app.getState()).toMatchObject({ displayLanguage: 'ja', session: { kind: 'checking' } })
+
+    // ログイン状態を確かめ直しても、読み直さない。
+    app.start()
+    auth.sessionCalls[0]?.resolve({ kind: 'failed' })
+    await settled()
+    languagePreferences.languages = ['en']
+    languageStore.value = 'en'
+    app.start()
+    auth.sessionCalls[1]?.resolve({ kind: 'signedOut' })
+    await settled()
+
+    expect(app.getState().displayLanguage).toBe('ja')
+    expect(languageStore.loaded).toBe(1)
+    expect(languagePreferences.read).toBe(1)
+  })
+
+  it('ML-03: 保っていた値は、言語の設定より優先される', () => {
+    const { app } = setup(null, { store: new FakeDisplayLanguageStore('en'), preferred: ['ja'] })
+
+    expect(app.getState().displayLanguage).toBe('en')
+  })
+
+  it.each(['', 'fr', 'JA', 'ja-JP'])('ML-06: 保っていた値 %j は、対応する言語でないため、言語の設定から決まる', (saved) => {
+    expect(setup(null, { store: new FakeDisplayLanguageStore(saved), preferred: ['ja'] }).app.getState().displayLanguage).toBe('ja')
+    expect(setup(null, { store: new FakeDisplayLanguageStore(saved), preferred: ['fr'] }).app.getState().displayLanguage).toBe('en')
+  })
+
+  it('ML-02、ML-03: 選ぶと、その端末の表示言語が変わり、ブラウザに保つ。作り直した端末(再読み込み)は、選んだ言語になる', () => {
+    const store = new FakeDisplayLanguageStore()
+    const { app } = setup(null, { store, preferred: ['ja'] })
+    let notified = 0
+    app.subscribe(() => {
+      notified++
+    })
+
+    app.selectDisplayLanguage('en')
+
+    expect(app.getState().displayLanguage).toBe('en')
+    expect(notified).toBe(1)
+    expect(store.saved).toEqual(['en'])
+    // 言語の設定は、日本語のままである。保っていた値が、優先される。
+    expect(setup(null, { store, preferred: ['ja'] }).app.getState().displayLanguage).toBe('en')
+  })
+
+  it('C-21: 端末の表示言語と同じ言語を選んでも、ブラウザに保つ。後で、言語の設定が変わっても、選んだ言語のままである', () => {
+    const store = new FakeDisplayLanguageStore()
+    const { app } = setup(null, { store, preferred: ['ja'] })
+    const before = app.getState()
+
+    app.selectDisplayLanguage('ja')
+
+    expect(app.getState()).toBe(before)
+    expect(store.saved).toEqual(['ja'])
+    expect(setup(null, { store, preferred: ['en'] }).app.getState().displayLanguage).toBe('ja')
+  })
+
+  it('ML-03、C-20: ログイン、ログアウト、別の利用者のログイン、ログイン状態が無効になったことでは、変わらない', async () => {
+    const store = new FakeDisplayLanguageStore()
+    const { app, auth, realtime } = setup(null, { store, preferred: ['en'] })
+    app.selectDisplayLanguage('ja')
+
+    await signIn('alice')
+    expect(app.getState()).toMatchObject({ displayLanguage: 'ja', session: { kind: 'signedIn', user: alice } })
+    app.logout()
+    auth.logoutCalls[0]?.resolve({ kind: 'completed' })
+    await settled()
+    expect(app.getState()).toMatchObject({ displayLanguage: 'ja', session: { kind: 'signedOut' } })
+    await signIn('bob')
+    expect(app.getState()).toMatchObject({ displayLanguage: 'ja', session: { kind: 'signedIn', user: bob } })
+    realtime.latest.listener.onClosed(true)
+    expect(app.getState()).toMatchObject({ displayLanguage: 'ja', session: { kind: 'signedOut', notice: 'sessionEnded' } })
+
+    // 選んだ後は、保ち直していない。
+    expect(store.saved).toEqual(['ja'])
+  })
+
+  it('ML-03、ML-20: 別のブラウザ(別の保存先)の表示言語は、変わらない', () => {
+    const one = setup(null, { store: new FakeDisplayLanguageStore(), preferred: ['en'] })
+    const otherStore = new FakeDisplayLanguageStore()
+    const other = setup(null, { store: otherStore, preferred: ['en'] })
+
+    one.app.selectDisplayLanguage('ja')
+
+    expect(other.app.getState().displayLanguage).toBe('en')
+    expect(otherStore.saved).toEqual([])
+    expect(setup(null, { store: otherStore, preferred: ['en'] }).app.getState().displayLanguage).toBe('en')
+  })
+
+  it('ML-04、C-21: 選んでも、ログイン状態、開いている会話、相手の特定の結果、入力中の本文は、保たれる', async () => {
+    const { app, api } = await setupOpenConversation()
+    api.sendCalls.length = 0
+    app.findPeer('carol')
+    api.peerCalls.at(-1)?.resolve({ kind: 'found', peer: carol })
+    await settled()
+    app.setDraft('typing…')
+    const before = app.getState()
+
+    app.selectDisplayLanguage('ja')
+
+    const after = app.getState()
+    expect(after.displayLanguage).toBe('ja')
+    // 表示言語のほかの部分は、同じものである(作り直していない)。
+    expect(after.session).toBe(before.session)
+    expect(after.peerSearch).toBe(before.peerSearch)
+    expect(after.conversation).toBe(before.conversation)
+    expect(after).toEqual({ ...before, displayLanguage: 'ja' })
+    expect(after.conversation).toMatchObject({ peer: bob, draft: 'typing…', history: 'loaded' })
+    expect(after.peerSearch.found).toEqual(carol)
+
+    // 選んだ後も、操作を続けられる。
+    app.send()
+    expect(api.sendCalls).toHaveLength(1)
+    expect(api.sendCalls[0]?.request).toMatchObject({ sessionId: 'session-alice', peer: 'bob', body: 'typing…' })
+  })
+
+  it('ML-04、C-21: 結果を待っている操作は、選んだ後も、続く(ログイン、相手の特定、履歴の取得、送信)', async () => {
+    const { app, auth, api, realtime, conversation } = setup()
+    await signedOutAtLogin()
+    app.login('alice@example.com', 'secret')
+    app.selectDisplayLanguage('ja')
+    expect(app.getState().session).toMatchObject({ screen: 'login', pending: true })
+    auth.loginCalls[0]?.resolve({ kind: 'completed', session: sessionOf(alice) })
+    await settled()
+    expect(app.getState().session).toMatchObject({ kind: 'signedIn', user: alice })
+
+    realtime.latest.listener.onReady()
+    app.findPeer('bob')
+    app.selectDisplayLanguage('en')
+    api.peerCalls[0]?.resolve({ kind: 'found', peer: bob })
+    await settled()
+    expect(app.getState().peerSearch.found).toEqual(bob)
+
+    app.openFoundPeer()
+    app.selectDisplayLanguage('ja')
+    api.historyCalls[0]?.resolve({ kind: 'loaded', messages: [message(1, bob)] })
+    await settled()
+    expect(conversation()).toMatchObject({ history: 'loaded', messages: [{ seq: 1 }] })
+
+    app.setDraft('hello')
+    app.send()
+    app.selectDisplayLanguage('en')
+    expect(conversation().outgoing).toMatchObject([{ status: 'sending', body: 'hello' }])
+    api.sendCalls[0]?.resolve({ kind: 'completed', message: message(2, alice, 'hello') })
+    await settled()
+    expect(conversation()).toMatchObject({ outgoing: [], messages: [{ seq: 1 }, { seq: 2 }] })
+    expect(realtime.connections).toHaveLength(1)
+    expect(realtime.latest.closed).toBe(false)
+  })
+
+  it('ML-04: 示している拒否、知らせは、選んでも、保たれる(ui が、選んだ言語の文にする)', async () => {
+    const { app, auth, session } = setup()
+    await signedOutAtLogin()
+    app.login('alice@example.com', 'wrong')
+    auth.loginCalls[0]?.resolve({ kind: 'rejected', code: 'login_failed', fields: [] })
+    await settled()
+    const before = session()
+
+    app.selectDisplayLanguage('ja')
+
+    expect(session()).toBe(before)
+    expect(session()).toMatchObject({ screen: 'login', error: { code: 'login_failed' } })
+  })
+
+  it('ML-05: 同じブラウザの、既に開いている他の端末は、それまでの表示言語のまま、操作を続けられる。作り直すと、選んだ言語になる', async () => {
+    const store = new FakeDisplayLanguageStore()
+    const first = setup(null, { store, preferred: ['en'] })
+    const second = setup(null, { store, preferred: ['en'] })
+    let notified = 0
+    second.app.subscribe(() => {
+      notified++
+    })
+
+    first.app.selectDisplayLanguage('ja')
+
+    expect(first.app.getState().displayLanguage).toBe('ja')
+    expect(second.app.getState().displayLanguage).toBe('en')
+    expect(notified).toBe(0)
+
+    // 他の端末は、操作を続けられる。その端末から申し込むと、その端末の表示言語が添えられる(ML-D3)。
+    second.app.start()
+    second.auth.sessionCalls[0]?.resolve({ kind: 'signedOut' })
+    await settled()
+    second.app.showSignupRequest()
+    second.app.requestSignup('dave@example.com')
+    expect(second.auth.signupCalls[0]?.request).toEqual({ contact: 'dave@example.com', displayLanguage: 'en' })
+    expect(second.app.getState().displayLanguage).toBe('en')
+
+    // 再読み込み(作り直し)。
+    expect(setup(null, { store, preferred: ['en'] }).app.getState().displayLanguage).toBe('ja')
+  })
+
+  it('ML-07: ブラウザで保てない場合も、選んだ端末は、選んだ表示言語になり、操作を続けられる。作り直すと、選んでいないものとして決まる', async () => {
+    const store = new FakeDisplayLanguageStore()
+    store.unavailable = true
+    const { app, auth } = setup(null, { store, preferred: ['ja'] })
+    expect(app.getState().displayLanguage).toBe('ja')
+
+    app.selectDisplayLanguage('en')
+
+    expect(app.getState().displayLanguage).toBe('en')
+    expect(store.saved).toEqual(['en'])
+    await signedOutAtLogin()
+    app.login('alice@example.com', 'secret')
+    auth.loginCalls[0]?.resolve({ kind: 'completed', session: sessionOf(alice) })
+    await settled()
+    expect(app.getState()).toMatchObject({ displayLanguage: 'en', session: { kind: 'signedIn' } })
+
+    expect(setup(null, { store, preferred: ['ja'] }).app.getState().displayLanguage).toBe('ja')
+  })
+
+  it('ML-08: 案内の資格を持って開いた場合も、表示言語は、保っていた値と、言語の設定から決まる', () => {
+    const fromPreferences = setup('signup-credential', { preferred: ['ja'] })
+    fromPreferences.app.start()
+    expect(fromPreferences.app.getState()).toMatchObject({ displayLanguage: 'ja', session: { screen: 'signupComplete' } })
+
+    const store = new FakeDisplayLanguageStore('en')
+    const fromSaved = setup('signup-credential', { store, preferred: ['ja'] })
+    fromSaved.app.start()
+    expect(fromSaved.app.getState()).toMatchObject({ displayLanguage: 'en', session: { screen: 'signupComplete' } })
+    // 案内を開いても、保っている値は、変わらない。
+    expect(store.saved).toEqual([])
+    expect(store.value).toBe('en')
+  })
+
+  it('ML-19、C-21: 登録を続ける画面で選んでも、案内の資格は、保たれる。同じ資格で、登録を完了できる', async () => {
+    const { app, auth, session } = setup('signup-credential', { preferred: ['en'] })
+    app.start()
+
+    app.selectDisplayLanguage('ja')
+    expect(session()).toMatchObject({ screen: 'signupComplete', pending: false, error: null })
+    app.completeSignup('Dave_01', 'Dave', 'dave passphrase')
+
+    expect(auth.completeCalls[0]?.request).toEqual({
+      credential: 'signup-credential',
+      handle: 'Dave_01',
+      displayName: 'Dave',
+      secret: 'dave passphrase',
+    })
+    // 結果を待つ間に、選び直しても、結果を捨てない。
+    app.selectDisplayLanguage('en')
+    auth.completeCalls[0]?.resolve({ kind: 'completed' })
+    await settled()
+    expect(app.getState()).toMatchObject({ displayLanguage: 'en', session: { screen: 'login', notice: 'signupCompleted' } })
+  })
+
+  it('C-22(ML-15): 登録の申し込みは、その時点の表示言語を添える', async () => {
+    const { app, auth } = setup(null, { preferred: ['ja'] })
+    await signedOutAtLogin()
+    app.showSignupRequest()
+
+    app.requestSignup('dave@example.com')
+    expect(auth.signupCalls[0]?.request).toEqual({ contact: 'dave@example.com', displayLanguage: 'ja' })
+    auth.signupCalls[0]?.resolve({ kind: 'completed' })
+    await settled()
+
+    // 選び直した後の申し込みは、選び直した言語を添える。保っている値ではなく、端末の値である。
+    app.selectDisplayLanguage('en')
+    app.requestSignup('erin@example.com')
+    expect(auth.signupCalls[1]?.request).toEqual({ contact: 'erin@example.com', displayLanguage: 'en' })
   })
 })

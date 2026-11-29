@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
 )
@@ -38,6 +39,16 @@ func requireMailpit(t *testing.T) mailpit {
 		t.Fatal("SMTP_ADDR と MAILPIT_UI_PORT が、与えられていません。make test-server を使ってください")
 	}
 	return mailpit{smtpAddr: smtpAddr, apiBase: "http://127.0.0.1:" + uiPort}
+}
+
+// mustSender は、埋め込んだ文言の一式で、Sender を作る。
+func mustSender(t *testing.T, addr string) *Sender {
+	t.Helper()
+	sender, err := NewSender(addr, testFrom, testOrigin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sender
 }
 
 // uniqueContact は、テストごとの宛先を作る。Mailpit は、テストの間で共有されるためである。
@@ -112,61 +123,171 @@ func (m mailpit) one(t *testing.T, to domain.Contact) receivedMail {
 	return mail
 }
 
-// RL-01、RL-11: 登録を続けるための案内が、1通届く。内容は、登録を続けるためのアドレス、有効期限、
-// 心当たりがない場合のことである。訪問者が入力した内容(連絡先)は、宛先のほかに、現れない。
+// RL-01、RL-11、ML-15、ML-16: 登録を続けるための案内が、渡された言語の件名と本文で、1通届く。
+// 内容は、登録を続けるためのアドレス、有効期限、心当たりがない場合のことである。どちらの言語の案内も、
+// 同じ段落の並びであり、アドレスと資格を、同じく含む。訪問者が入力した内容(連絡先)は、宛先のほかに、現れない。
+// 有効期限は、協定世界時で、UTC と添えて示す。協定世界時での日付が、渡した時刻の基準での日付と異なる時刻で、確かめる。
 func TestSendSignupNotice(t *testing.T) {
-	m := requireMailpit(t)
-	to := uniqueContact(t)
 	const credential = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"
-	expiresAt := time.Date(2026, 11, 28, 9, 30, 0, 0, time.FixedZone("JST", 9*3600))
+	const link = "http://localhost:5173/#signup=" + credential
+	// 協定世界時では、前の日(2026-11-27)の 23:05 である。
+	expiresAt := time.Date(2026, 11, 28, 8, 5, 0, 0, time.FixedZone("JST", 9*3600))
+	tests := []struct {
+		name     string
+		language domain.DisplayLanguage
+		subject  string
+		body     string
+	}{
+		{
+			"日本語", domain.DisplayLanguageJapanese, "登録の確認",
+			"登録の申し込みを受け付けました。\r\n" +
+				"\r\n" +
+				"次のアドレスを開いて、登録を続けてください。\r\n" +
+				link + "\r\n" +
+				"\r\n" +
+				"このアドレスは、申し込みから24時間、有効です(2026/11/27 23:05 UTC まで)。\r\n" +
+				"\r\n" +
+				"心当たりがない場合は、何もする必要はありません。\r\n",
+		},
+		{
+			"英語", domain.DisplayLanguageEnglish, "Confirm your sign-up",
+			"We received your sign-up request.\r\n" +
+				"\r\n" +
+				"Open the following link to continue signing up.\r\n" +
+				link + "\r\n" +
+				"\r\n" +
+				"This link is valid for 24 hours from your request (until Nov 27, 2026, 11:05 PM UTC).\r\n" +
+				"\r\n" +
+				"If you did not make this request, you do not need to do anything.\r\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := requireMailpit(t)
+			to := uniqueContact(t)
 
-	if err := NewSender(m.smtpAddr, testFrom, testOrigin).SendSignupNotice(context.Background(), to, credential, expiresAt); err != nil {
-		t.Fatal(err)
+			if err := mustSender(t, m.smtpAddr).SendSignupNotice(context.Background(), to, tt.language, credential, expiresAt); err != nil {
+				t.Fatal(err)
+			}
+
+			mail := m.one(t, to)
+			if mail.Subject != tt.subject {
+				t.Fatalf("件名が違う: %q", mail.Subject)
+			}
+			if mail.Text != tt.body {
+				t.Fatalf("本文が違う:\n got %q\nwant %q", mail.Text, tt.body)
+			}
+			requireContactOnlyInTo(t, mail, to)
+			requireSingleLanguage(t, mail, tt.language)
+		})
 	}
 
-	mail := m.one(t, to)
-	if mail.Subject != "登録の確認" {
-		t.Fatalf("件名が違う: %q", mail.Subject)
+	// 2つの言語の案内は、段落の数と、アドレスの行が、同じである。
+	if ja, en := strings.Split(tests[0].body, "\r\n"), strings.Split(tests[1].body, "\r\n"); len(ja) != len(en) || ja[3] != en[3] {
+		t.Fatal("2つの言語の案内の、行の並びが違う")
 	}
-	want := "登録の申し込みを受け付けました。\r\n" +
-		"\r\n" +
-		"次のアドレスを開いて、登録を続けてください。\r\n" +
-		"http://localhost:5173/#signup=" + credential + "\r\n" +
-		"\r\n" +
-		"このアドレスは、申し込みから24時間、有効です(2026-11-28 00:30 UTC まで)。\r\n" +
-		"\r\n" +
-		"心当たりがない場合は、何もする必要はありません。\r\n"
-	if mail.Text != want {
-		t.Fatalf("本文が違う:\n got %q\nwant %q", mail.Text, want)
-	}
-	requireContactOnlyInTo(t, mail, to)
 }
 
-// RL-03、RL-11: 登録済みであることを伝える案内は、資格と、登録を続けるためのアドレスを含まない。
+// RL-03、RL-11、ML-15: 登録済みであることを伝える案内も、渡された言語で届く。
+// どちらの言語でも、資格と、登録を続けるためのアドレスを含まない。
 func TestSendAlreadyRegisteredNotice(t *testing.T) {
+	tests := []struct {
+		name     string
+		language domain.DisplayLanguage
+		subject  string
+		body     string
+	}{
+		{
+			"日本語", domain.DisplayLanguageJapanese, "登録の申し込みについて",
+			"この連絡先で、登録の申し込みがありました。\r\n" +
+				"\r\n" +
+				"この連絡先は、既に登録されています。\r\n" +
+				"\r\n" +
+				"心当たりがない場合は、何もする必要はありません。\r\n",
+		},
+		{
+			"英語", domain.DisplayLanguageEnglish, "About your sign-up request",
+			"A sign-up request was made with this email address.\r\n" +
+				"\r\n" +
+				"This email address is already registered.\r\n" +
+				"\r\n" +
+				"If you did not make this request, you do not need to do anything.\r\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := requireMailpit(t)
+			to := uniqueContact(t)
+
+			if err := mustSender(t, m.smtpAddr).SendAlreadyRegisteredNotice(context.Background(), to, tt.language); err != nil {
+				t.Fatal(err)
+			}
+
+			mail := m.one(t, to)
+			if mail.Subject != tt.subject {
+				t.Fatalf("件名が違う: %q", mail.Subject)
+			}
+			if mail.Text != tt.body {
+				t.Fatalf("本文が違う:\n got %q\nwant %q", mail.Text, tt.body)
+			}
+			if strings.Contains(mail.raw, "signup=") || strings.Contains(mail.raw, testOrigin) {
+				t.Fatal("登録済みであることを伝える案内が、登録を続けるためのアドレスを含む")
+			}
+			requireContactOnlyInTo(t, mail, to)
+			requireSingleLanguage(t, mail, tt.language)
+		})
+	}
+}
+
+// requireSingleLanguage は、案内の件名と本文に、別の言語の文言が、混ざっていないことを確かめる(ML-09 と同じ考え方)。
+// 英語の案内は、日本語の文字を含まない。日本語の案内は、アドレス、日時に添える UTC のほかに、英字の語を含まない。
+func requireSingleLanguage(t *testing.T, mail receivedMail, language domain.DisplayLanguage) {
+	t.Helper()
+	text := mail.Subject + "\n" + mail.Text
+	switch language {
+	case domain.DisplayLanguageEnglish:
+		for _, r := range text {
+			if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana) {
+				t.Fatalf("英語の案内が、日本語の文字を含む: %q", text)
+			}
+		}
+	case domain.DisplayLanguageJapanese:
+		for _, line := range strings.Split(text, "\n") {
+			if strings.HasPrefix(line, testOrigin) {
+				continue
+			}
+			line = strings.ReplaceAll(line, " UTC ", " ")
+			for _, r := range line {
+				if unicode.IsLetter(r) && r < unicode.MaxASCII {
+					t.Fatalf("日本語の案内が、英字を含む: %q", line)
+				}
+			}
+		}
+	}
+}
+
+// ADR-024: 文言の一式を持たない言語(型のゼロ値など)を受けた場合は、送らずに、エラーを返す。
+// 既定の言語としては、扱わない。
+func TestSend_UnknownLanguageIsNotSent(t *testing.T) {
 	m := requireMailpit(t)
 	to := uniqueContact(t)
+	sender := mustSender(t, m.smtpAddr)
+	var zero domain.DisplayLanguage
 
-	if err := NewSender(m.smtpAddr, testFrom, testOrigin).SendAlreadyRegisteredNotice(context.Background(), to); err != nil {
-		t.Fatal(err)
+	for _, language := range []domain.DisplayLanguage{zero, domain.DisplayLanguage(99)} {
+		for _, err := range []error{
+			sender.SendSignupNotice(context.Background(), to, language, "marker-credential", time.Now()),
+			sender.SendAlreadyRegisteredNotice(context.Background(), to, language),
+		} {
+			var sendErr *SendError
+			if !errors.As(err, &sendErr) || sendErr.Op != "compose" || sendErr.Code != 0 || strings.Contains(err.Error(), "marker") {
+				t.Fatalf("エラーが違う: %#v", err)
+			}
+		}
 	}
-
-	mail := m.one(t, to)
-	if mail.Subject != "登録の申し込みについて" {
-		t.Fatalf("件名が違う: %q", mail.Subject)
+	if mails := m.received(t, to); len(mails) != 0 {
+		t.Fatalf("案内を、送った: %d 通", len(mails))
 	}
-	want := "この連絡先で、登録の申し込みがありました。\r\n" +
-		"\r\n" +
-		"この連絡先は、既に登録されています。\r\n" +
-		"\r\n" +
-		"心当たりがない場合は、何もする必要はありません。\r\n"
-	if mail.Text != want {
-		t.Fatalf("本文が違う:\n got %q\nwant %q", mail.Text, want)
-	}
-	if strings.Contains(mail.raw, "signup") || strings.Contains(mail.raw, testOrigin) {
-		t.Fatal("登録済みであることを伝える案内が、登録を続けるためのアドレスを含む")
-	}
-	requireContactOnlyInTo(t, mail, to)
 }
 
 // requireContactOnlyInTo は、連絡先が、宛先のヘッダーのほかに、現れないことを確かめる。
@@ -270,11 +391,11 @@ func TestSend_RejectedBySMTPServer(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			sender := NewSender(fakeSMTP(t, tt.rejectAt, tt.rejection), testFrom, testOrigin)
+			sender := mustSender(t, fakeSMTP(t, tt.rejectAt, tt.rejection))
 
 			for _, err := range []error{
-				sender.SendSignupNotice(context.Background(), to, "marker-credential", time.Now()),
-				sender.SendAlreadyRegisteredNotice(context.Background(), to),
+				sender.SendSignupNotice(context.Background(), to, domain.DisplayLanguageJapanese, "marker-credential", time.Now()),
+				sender.SendAlreadyRegisteredNotice(context.Background(), to, domain.DisplayLanguageEnglish),
 			} {
 				var sendErr *SendError
 				if !errors.As(err, &sendErr) || sendErr.Op != tt.wantOp || sendErr.Code != tt.wantCode {
@@ -290,9 +411,9 @@ func TestSend_RejectedBySMTPServer(t *testing.T) {
 
 // 引き渡しが完了した後の、終わりの挨拶の失敗は、送れなかったこととしない。
 func TestSend_QuitFailureIsNotFailure(t *testing.T) {
-	sender := NewSender(fakeSMTP(t, "QUIT", "421 closing"), testFrom, testOrigin)
+	sender := mustSender(t, fakeSMTP(t, "QUIT", "421 closing"))
 
-	if err := sender.SendAlreadyRegisteredNotice(context.Background(), domain.RestoreContact("a@example.com")); err != nil {
+	if err := sender.SendAlreadyRegisteredNotice(context.Background(), domain.RestoreContact("a@example.com"), domain.DisplayLanguageEnglish); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -310,7 +431,7 @@ func TestSend_ConnectionFailureAndTimeout(t *testing.T) {
 		addr := listener.Addr().String()
 		_ = listener.Close()
 
-		err = NewSender(addr, testFrom, testOrigin).SendAlreadyRegisteredNotice(context.Background(), to)
+		err = mustSender(t, addr).SendAlreadyRegisteredNotice(context.Background(), to, domain.DisplayLanguageEnglish)
 
 		var sendErr *SendError
 		if !errors.As(err, &sendErr) || sendErr.Op != "connect" || strings.Contains(err.Error(), "marker") || strings.Contains(err.Error(), addr) {
@@ -319,11 +440,11 @@ func TestSend_ConnectionFailureAndTimeout(t *testing.T) {
 	})
 
 	t.Run("相手が応答しない", func(t *testing.T) {
-		sender := NewSender(fakeSMTP(t, "silent", ""), testFrom, testOrigin)
+		sender := mustSender(t, fakeSMTP(t, "silent", ""))
 		sender.timeout = 200 * time.Millisecond
 
 		start := time.Now()
-		err := sender.SendAlreadyRegisteredNotice(context.Background(), to)
+		err := sender.SendAlreadyRegisteredNotice(context.Background(), to, domain.DisplayLanguageEnglish)
 
 		var sendErr *SendError
 		if !errors.As(err, &sendErr) || sendErr.Op != "greet" {
@@ -338,7 +459,7 @@ func TestSend_ConnectionFailureAndTimeout(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		err := NewSender(fakeSMTP(t, "silent", ""), testFrom, testOrigin).SendAlreadyRegisteredNotice(ctx, to)
+		err := mustSender(t, fakeSMTP(t, "silent", "")).SendAlreadyRegisteredNotice(ctx, to, domain.DisplayLanguageEnglish)
 
 		var sendErr *SendError
 		if !errors.As(err, &sendErr) {
@@ -348,7 +469,7 @@ func TestSend_ConnectionFailureAndTimeout(t *testing.T) {
 }
 
 func TestDefaultTimeout(t *testing.T) {
-	if got := NewSender("127.0.0.1:1025", testFrom, testOrigin).timeout; got != 10*time.Second {
+	if got := mustSender(t, "127.0.0.1:1025").timeout; got != 10*time.Second {
 		t.Fatalf("待つ時間の上限が違う: %v", got)
 	}
 }

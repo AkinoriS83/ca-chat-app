@@ -10,6 +10,26 @@ linters:
   default: standard
   enable:
     - errorlint
+    # ソースコードの文字列に、直接書かれた、日本語の文字を検出する(ADR-028、ML-24)。
+    # 画面と案内に示す文は、文言の一式(JSON のファイル)に置く(ADR-023)。コメントは、対象にならない。
+    - gosmopolitan
+  settings:
+    gosmopolitan:
+      # 時刻の基準に関する指摘は、目的の外である(ADR-028)。
+      allow-time-local: true
+      # 既定では、漢字だけを検出する。ひらがなだけ、カタカナだけの語も、検出する。
+      watch-for-scripts: [Han, Hiragana, Katakana]
+  exclusions:
+    rules:
+      # 日本語の文字の検査から除く置き場所。画面と案内の文を、持たない置き場所に限る(ADR-028)。
+      # テストのファイル(期待する文を、文字列として書く)。
+      - path: _test\.go$
+        linters: [gosmopolitan]
+      # 開発者に向けた出力だけを持つ置き場所。加えるときは、ここに列挙する。
+      - path: ^cmd/server/
+        linters: [gosmopolitan]
+      - path: ^internal/adapter/postgres/pgtest/
+        linters: [gosmopolitan]
 
 formatters:
   enable:

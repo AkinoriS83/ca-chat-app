@@ -493,7 +493,7 @@ type fakeCommonSecrets map[string]bool
 
 func (f fakeCommonSecrets) Contains(secret domain.Secret) bool { return f[secret.Expose()] }
 
-// fakeNotices は、port.NoticeSender の、テスト用の実装である。送った案内を、覚える。
+// fakeNotices は、port.NoticeSender の、テスト用の実装である。送った案内を、受けた言語とともに、覚える。
 type fakeNotices struct {
 	err  error
 	sent []fakeNotice
@@ -502,23 +502,24 @@ type fakeNotices struct {
 type fakeNotice struct {
 	registered bool // 登録済みであることを伝える案内
 	to         string
+	language   domain.DisplayLanguage
 	credential string
 	expiresAt  time.Time
 }
 
-func (f *fakeNotices) SendSignupNotice(_ context.Context, to domain.Contact, credential string, expiresAt time.Time) error {
+func (f *fakeNotices) SendSignupNotice(_ context.Context, to domain.Contact, language domain.DisplayLanguage, credential string, expiresAt time.Time) error {
 	if f.err != nil {
 		return f.err
 	}
-	f.sent = append(f.sent, fakeNotice{to: to.String(), credential: credential, expiresAt: expiresAt})
+	f.sent = append(f.sent, fakeNotice{to: to.String(), language: language, credential: credential, expiresAt: expiresAt})
 	return nil
 }
 
-func (f *fakeNotices) SendAlreadyRegisteredNotice(_ context.Context, to domain.Contact) error {
+func (f *fakeNotices) SendAlreadyRegisteredNotice(_ context.Context, to domain.Contact, language domain.DisplayLanguage) error {
 	if f.err != nil {
 		return f.err
 	}
-	f.sent = append(f.sent, fakeNotice{registered: true, to: to.String()})
+	f.sent = append(f.sent, fakeNotice{registered: true, to: to.String(), language: language})
 	return nil
 }
 

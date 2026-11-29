@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react'
 
 import type { Conversation, UserProfile } from '../application/model'
 import { MessageItem, OutgoingItem } from './MessageItem'
-import { historyRejectionText } from './rejectionText'
+import { historyRejectionKey } from './catalogKeys'
+import { useCatalog } from './useCatalog'
 
 type Props = {
   self: UserProfile
@@ -19,6 +20,7 @@ type Props = {
 export function ConversationView({ self, conversation, onResend, onRetryHistory }: Props) {
   const { peer, history, historyRejection, messages, outgoing } = conversation
   const listRef = useRef<HTMLDivElement>(null)
+  const { t } = useCatalog()
 
   // 新しいメッセージが加わったとき、会話の表示を、末尾まで送る。
   const itemCount = messages.length + outgoing.length
@@ -32,24 +34,25 @@ export function ConversationView({ self, conversation, onResend, onRetryHistory 
   const empty = itemCount === 0
 
   return (
-    <section className="conversation" aria-label={`${peer.displayName} との会話`}>
+    // 会話の名前には、相手の表示名を、文字として差し込む。値の中の記述は、解釈されない(ML-10)。
+    <section className="conversation" aria-label={t('conversation.label', { name: peer.displayName })}>
       <h2 className="conversation-peer" data-testid="conversation-peer">
         <span>{peer.displayName}</span>
         <span className="user-handle">{`@${peer.handle}`}</span>
       </h2>
       <div className="conversation-scroll" ref={listRef}>
-        {history === 'loading' && <p className="conversation-note">履歴を取得しています…</p>}
+        {history === 'loading' && <p className="conversation-note">{t('conversation.loading')}</p>}
         {history === 'failed' && (
           <p className="conversation-note conversation-error" role="alert">
-            <span>{historyRejection ? historyRejectionText(historyRejection) : '履歴を取得できませんでした。'}</span>
+            <span>{t(historyRejection ? historyRejectionKey(historyRejection) : 'conversation.error.failed')}</span>
             <button type="button" onClick={onRetryHistory}>
-              取得し直す
+              {t('conversation.retryHistory')}
             </button>
           </p>
         )}
-        {history === 'loaded' && empty && <p className="conversation-note">メッセージはありません</p>}
+        {history === 'loaded' && empty && <p className="conversation-note">{t('conversation.empty')}</p>}
         {!empty && (
-          <ol className="message-list" aria-label="メッセージ">
+          <ol className="message-list" aria-label={t('conversation.messagesLabel')}>
             {messages.map((message) => (
               <MessageItem key={message.seq} message={message} own={message.sender.handle === self.handle} />
             ))}

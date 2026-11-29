@@ -1,7 +1,8 @@
 import { useState } from 'react'
 
 import type { FormError, InputField } from '../application/model'
-import { fieldLabel, fieldRule, signupErrorText } from './rejectionText'
+import { fieldLabelKey, fieldRuleKey, signupErrorKey } from './catalogKeys'
+import { useCatalog } from './useCatalog'
 
 type Props = {
   pending: boolean
@@ -23,11 +24,12 @@ export function SignupCompleteForm({ pending, error, onComplete, onShowSignupReq
   const [secret, setSecret] = useState('')
   const invalidFields = error?.fields ?? []
   const isInvalid = (field: InputField): true | undefined => (invalidFields.includes(field) ? true : undefined)
+  const { t } = useCatalog()
 
   return (
     <main className="auth">
-      <h1>登録</h1>
-      <p>識別名、表示名、秘密を決めて、登録を完了してください。</p>
+      <h1>{t('signupComplete.title')}</h1>
+      <p>{t('signupComplete.lead')}</p>
       <form
         className="auth-form"
         // ブラウザによる入力の検証を、行わない。検証と拒否は、サーバーが行う。
@@ -38,7 +40,7 @@ export function SignupCompleteForm({ pending, error, onComplete, onShowSignupReq
         }}
       >
         <label>
-          <span>{fieldLabel('handle')}</span>
+          <span>{t(fieldLabelKey('handle'))}</span>
           <input
             type="text"
             name="handle"
@@ -52,10 +54,10 @@ export function SignupCompleteForm({ pending, error, onComplete, onShowSignupReq
           />
         </label>
         <p className="auth-rule" id="signup-handle-rule">
-          {fieldRule('handle')}
+          {t(fieldRuleKey('handle'))}
         </p>
         <label>
-          <span>{fieldLabel('displayName')}</span>
+          <span>{t(fieldLabelKey('displayName'))}</span>
           <input
             type="text"
             name="displayName"
@@ -67,10 +69,10 @@ export function SignupCompleteForm({ pending, error, onComplete, onShowSignupReq
           />
         </label>
         <p className="auth-rule" id="signup-display-name-rule">
-          {fieldRule('displayName')}
+          {t(fieldRuleKey('displayName'))}
         </p>
         <label>
-          <span>{fieldLabel('secret')}</span>
+          <span>{t(fieldLabelKey('secret'))}</span>
           <input
             type="password"
             name="secret"
@@ -82,31 +84,31 @@ export function SignupCompleteForm({ pending, error, onComplete, onShowSignupReq
           />
         </label>
         <p className="auth-rule" id="signup-secret-rule">
-          {fieldRule('secret')}
+          {t(fieldRuleKey('secret'))}
         </p>
         {error && (
           <div className="auth-error" role="alert">
-            <p>{signupErrorText(error)}</p>
+            <p>{t(signupErrorKey(error))}</p>
             {invalidFields.length > 0 && (
-              <ul aria-label="正しくない項目">
+              <ul aria-label={t('signupComplete.invalidFieldsLabel')}>
                 {invalidFields.map((field) => (
-                  <li key={field}>{fieldLabel(field)}</li>
+                  <li key={field}>{t(fieldLabelKey(field))}</li>
                 ))}
               </ul>
             )}
           </div>
         )}
         <button type="submit" disabled={pending || handle === '' || displayName === '' || secret === ''}>
-          登録する
+          {t('signupComplete.submit')}
         </button>
       </form>
       <p className="auth-switch">
         {/* 結果を待つ間は、画面を切り替えない(C-19)。 */}
         <button type="button" className="link-button" disabled={pending} onClick={onShowSignupRequest}>
-          登録を申し込み直す
+          {t('signupComplete.toSignupRequest')}
         </button>
         <button type="button" className="link-button" disabled={pending} onClick={onShowLogin}>
-          ログインの画面へ
+          {t('auth.toLogin')}
         </button>
       </p>
     </main>

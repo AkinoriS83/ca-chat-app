@@ -157,3 +157,70 @@ func TestDecodeStringFields_AccountRequests(t *testing.T) {
 		t.Fatal("上限を超える要求を、形式に合うと判定した")
 	}
 }
+
+// ML-18、ADR-027: 省いてよい項目(端末の表示言語の指定)は、項目がない場合と、値が、JSON の文字列でない
+// 場合に、空の文字列として取り出す。形式の誤りとしない。必須の項目の扱いは、変わらない。
+func TestLenientStringField(t *testing.T) {
+	decode := func(body string) (contact, designation string, ok bool) {
+		r := httptest.NewRequest(http.MethodPost, "/api/signups", strings.NewReader(body))
+		raw, ok := decodeJSONObject(httptest.NewRecorder(), r, maxAccountBodyBytes)
+		if !ok {
+			return "", "", false
+		}
+		fields, ok := requiredStringFields(raw, "contact")
+		if !ok {
+			return "", "", false
+		}
+		return fields["contact"], lenientStringField(raw, "displayLanguage"), true
+	}
+
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"文字列", `{"contact":"c","displayLanguage":"ja"}`, "ja"},
+		{"空白がある", `{"contact":"c", "displayLanguage" :  "en" }`, "en"},
+		{"対応する言語であるかは、判定しない", `{"contact":"c","displayLanguage":"fr-CA"}`, "fr-CA"},
+		{"エスケープを解く", `{"contact":"c","displayLanguage":"j` + esc("0061") + `"}`, "ja"},
+		{"項目がない", `{"contact":"c"}`, ""},
+		{"空の文字列", `{"contact":"c","displayLanguage":""}`, ""},
+		{"数値", `{"contact":"c","displayLanguage":1}`, ""},
+		{"真偽値", `{"contact":"c","displayLanguage":true}`, ""},
+		{"null", `{"contact":"c","displayLanguage":null}`, ""},
+		{"配列", `{"contact":"c","displayLanguage":["ja"]}`, ""},
+		{"オブジェクト", `{"contact":"c","displayLanguage":{"value":"ja"}}`, ""},
+		{"項目の名前の、大文字と小文字が異なる", `{"contact":"c","DisplayLanguage":"ja"}`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			contact, designation, ok := decode(tt.body)
+			if !ok || contact != "c" {
+				t.Fatalf("形式に合わないと判定したか、連絡先が違う: %q, %v", contact, ok)
+			}
+			if designation != tt.want {
+				t.Fatalf("指定が違う: got %q, want %q", designation, tt.want)
+			}
+		})
+	}
+
+	// 文字列は、置き換えずに復号する。正しくない並びを、正しくないまま渡す。
+	_, designation, ok := decode("{\"contact\":\"c\",\"displayLanguage\":\"ja\xFF\"}")
+	if !ok || utf8.ValidString(designation) || strings.Contains(designation, "\xEF\xBF\xBD") {
+		t.Fatalf("指定が、置き換わった: %q, %v", designation, ok)
+	}
+
+	// 本文の全体が、形式に合わない場合は、これまで通り、形式に合わないと判定する。
+	for _, body := range []string{
+		``,
+		`{"contact":"c","displayLanguage":"ja"`,
+		`{"displayLanguage":"ja"}`,
+		`{"contact":null,"displayLanguage":"ja"}`,
+		`["c","ja"]`,
+		`{"contact":"c","displayLanguage":"` + strings.Repeat("a", maxAccountBodyBytes) + `"}`,
+	} {
+		if _, _, ok := decode(body); ok {
+			t.Fatalf("形式に合うと判定した: %.40s", body)
+		}
+	}
+}

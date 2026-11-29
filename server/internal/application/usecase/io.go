@@ -78,9 +78,13 @@ type UserView struct {
 }
 
 // RequestSignupInput は、「登録を申し込む」の入力である。Source は、送信元である。
+//
+// DisplayLanguage は、要求に添えられた、端末の表示言語の指定である。添えられていない場合は、空の文字列である。
+// 案内の言語を選ぶことにだけ使う。対応する言語でない指定でも、拒否しない(ML-D5)。
 type RequestSignupInput struct {
-	Contact string
-	Source  string
+	Contact         string
+	DisplayLanguage string
+	Source          string
 }
 
 // CompleteSignupInput は、「登録を完了する」の入力である。Credential は、確認のための資格である。

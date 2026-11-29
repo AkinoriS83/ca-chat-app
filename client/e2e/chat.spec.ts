@@ -8,6 +8,11 @@ import { expect, test, type Browser, type BrowserContext, type Page } from '@pla
 // 主要な経路(手順1〜4、7、9)を、互いに状態を共有しない、複数のブラウザのコンテキストで確かめる。
 // 動作検証には、代えない。
 //
+// 既存の3つのテストは、日本語の表示言語で行う(ブラウザの言語の設定を、ja-JP とする)。
+// 既定の言語(英語)でない表示言語で、登録を申し込み、届いた案内の言語を確かめることが、表示言語を表す値の、
+// サーバーとクライアントの食い違いを検出する、ただ1つの手段である(ADR-024、ADR-027)。
+// 最後のテストは、「多言語対応」の仕様「動作検証」の手順のうち、1〜4 と 8 に当たる経路を、英語のブラウザで確かめる。
+//
 // 案内は、ローカルの開発環境の Mailpit が受け取る(ADR-018)。make db-up で、起動しておく。
 // 案内は、Mailpit の API で、宛先を指定して読む。Mailpit は、テストの間で共有されるため、
 // 連絡先は、実行のたびに変える。
@@ -62,8 +67,12 @@ function account(handle: string, displayName: string): Account {
   }
 }
 
-/** 連絡先に届いた、登録を続けるための案内から、アドレスを取り出す。 */
-async function signupLink(contact: string): Promise<string> {
+type Notice = { subject: string; text: string; link: string }
+
+/** 連絡先に届いた、登録を続けるための案内を読み、件名、本文、登録を続けるためのアドレスを返す。 */
+async function signupNotice(contact: string): Promise<Notice> {
+  let subject = ''
+  let text = ''
   let link: string | undefined
   await expect
     .poll(
@@ -75,7 +84,9 @@ async function signupLink(contact: string): Promise<string> {
           return messages.length
         }
         const mail = await fetch(`${mailpitApi}/message/${messages[0].ID}`)
-        const { Text } = (await mail.json()) as { Text: string }
+        const { Subject, Text } = (await mail.json()) as { Subject: string; Text: string }
+        subject = Subject
+        text = Text
         link = /https?:\/\/\S+#signup=\S+/.exec(Text)?.[0]
         return 1
       },
@@ -85,12 +96,15 @@ async function signupLink(contact: string): Promise<string> {
   if (!link) {
     throw new Error('案内に、登録を続けるためのアドレスが、ありません')
   }
-  return link
+  return { subject, text, link }
 }
 
-/** 互いに状態を共有しない、新しいブラウザを開く。 */
-async function newBrowser(browser: Browser): Promise<BrowserContext> {
-  const context = await browser.newContext()
+/**
+ * 互いに状態を共有しない、新しいブラウザを開く。locale は、ブラウザの言語の設定である。
+ * 与えなければ、日本語とする(表示言語は、言語の設定から、日本語に決まる)。
+ */
+async function newBrowser(browser: Browser, locale = 'ja-JP'): Promise<BrowserContext> {
+  const context = await browser.newContext({ locale })
   openContexts.push(context)
   return context
 }
@@ -105,9 +119,14 @@ async function register(context: BrowserContext, user: Account): Promise<Page> {
   await expect(requestPage.getByRole('status')).toHaveText('案内を送りました。届いた案内に従って、登録を続けてください。')
   await requestPage.close()
 
+  // 案内は、申し込んだ端末の表示言語(日本語)で届く(ML-15)。
+  const notice = await signupNotice(user.contact)
+  expect(notice.subject).toBe('登録の確認')
+  expect(notice.text).toContain('登録の申し込みを受け付けました。')
+
   // 案内のアドレスを、開く。
   const page = await context.newPage()
-  await page.goto(await signupLink(user.contact))
+  await page.goto(notice.link)
   await expect(page.getByRole('heading', { name: '登録', exact: true })).toBeVisible()
   // 確認のための資格は、読み取った後、アドレスから除かれている(RL-33)。
   expect(new URL(page.url()).hash).toBe('')
@@ -281,4 +300,57 @@ test('手順9: 別のタブで、別の利用者としてログインし直さ�
   // もう一方のタブを再読み込みすると、ブラウザが保つログイン状態(carol)で、開く。
   await tab2.reload()
   await expect(tab2.getByTestId('current-user')).toHaveText('Carol')
+})
+
+test('多言語対応 手順1〜4、8: 英語のブラウザで、英語の案内から登録を続け、途中で日本語を選んで、登録を完了する', async ({ browser }) => {
+  const dave = account('Dave_e2e', 'Dave')
+  const context = await newBrowser(browser, 'en-US')
+
+  // 手順1: 言語の設定が英語のブラウザでは、英語で示される(ML-01)。選択肢は、2つとも、その言語自身の名前で示される(ML-02)。
+  const tab1 = await context.newPage()
+  await tab1.goto('/')
+  await expect(tab1.getByRole('heading', { name: 'Log in' })).toBeVisible()
+  await expect(tab1.locator('html')).toHaveAttribute('lang', 'en')
+  const switcher = tab1.getByRole('group', { name: 'Display language' })
+  await expect(switcher.getByRole('button')).toHaveText(['日本語', 'English'])
+  await expect(switcher.getByRole('button', { name: 'English' })).toHaveAttribute('aria-pressed', 'true')
+
+  // 手順3: 登録を申し込むと、英語の件名と本文の案内が届く(ML-15)。
+  await tab1.getByRole('button', { name: 'Request sign-up' }).click()
+  await tab1.getByLabel('Email address').fill(dave.contact)
+  await tab1.getByRole('button', { name: 'Send request' }).click()
+  await expect(tab1.getByRole('status')).toHaveText('We sent you an email. Follow the instructions in it to continue signing up.')
+  const notice = await signupNotice(dave.contact)
+  expect(notice.subject).toBe('Confirm your sign-up')
+  expect(notice.text).toContain('We received your sign-up request.')
+
+  // 手順4: 案内のアドレスを、同じブラウザの、別のタブで開くと、英語で示される(ML-08)。
+  const tab2 = await context.newPage()
+  await tab2.goto(notice.link)
+  await expect(tab2.getByRole('heading', { name: 'Sign up', exact: true })).toBeVisible()
+  await tab2.getByLabel('Handle', { exact: true }).fill(dave.handle)
+  await tab2.getByLabel('Display name', { exact: true }).fill(dave.displayName)
+
+  // 日本語を選ぶと、再読み込みなしに、日本語になる。入力は、保たれる(ML-02、ML-04)。
+  await tab2.getByRole('button', { name: '日本語' }).click()
+  await expect(tab2.getByRole('heading', { name: '登録', exact: true })).toBeVisible()
+  await expect(tab2.locator('html')).toHaveAttribute('lang', 'ja')
+  await expect(tab2.getByLabel('識別名', { exact: true })).toHaveValue(dave.handle)
+  await expect(tab2.getByLabel('表示名', { exact: true })).toHaveValue(dave.displayName)
+
+  // 同じ案内のまま、登録を完了できる(ML-19)。
+  await tab2.getByLabel(secretLabel).fill(dave.secret)
+  await tab2.getByRole('button', { name: '登録する' }).click()
+  await expect(tab2.getByRole('status')).toHaveText('登録を完了しました。登録した連絡先と、秘密で、ログインしてください。')
+
+  // 手順8: 既に開いていたタブは、英語のまま、操作を続けられる。再読み込みすると、日本語になる(ML-05、ML-03)。
+  await expect(tab1.getByRole('heading', { name: 'Request sign-up' })).toBeVisible()
+  await tab1.getByRole('button', { name: 'Go to login' }).click()
+  await expect(tab1.getByRole('heading', { name: 'Log in' })).toBeVisible()
+  await tab1.reload()
+  await expect(tab1.getByRole('heading', { name: 'ログイン' })).toBeVisible()
+  await expect(tab1.getByRole('group', { name: '表示言語' }).getByRole('button', { name: '日本語' })).toHaveAttribute('aria-pressed', 'true')
+
+  // 登録した利用者として、ログインできる。
+  await login(tab1, dave)
 })

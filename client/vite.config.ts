@@ -29,5 +29,8 @@ export default defineConfig({
     include: ['src/**/*.test.{ts,tsx}', 'tools/**/*.test.ts'],
     restoreMocks: true,
     unstubGlobals: true,
+    // 日時の表記のテストのために、時刻の基準を固定する。端末の設定に依らず、同じ結果にする。
+    // 協定世界時と、日付が異なる時刻を作れ、夏時間がない基準を使う。
+    env: { TZ: 'Asia/Tokyo' },
   },
 })

@@ -1,49 +1,20 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { ChatApp, SEND_TIMEOUT_MS } from '../application/chatApp'
-import {
-  FakeAuthApi,
-  FakeChatApi,
-  FakeEntryLink,
-  FakeRealtimeChannel,
-  FakeSendIdSource,
-  FakeTimer,
-  alice,
-  bob,
-  carol,
-  delivery,
-  message,
-  sessionOf,
-  settled,
-} from '../application/testPorts'
-import { App } from './App'
+import { SEND_TIMEOUT_MS } from '../application/chatApp'
+import { alice, bob, carol, delivery, message, sessionOf } from '../application/testPorts'
+import { happen, renderApp } from './testSupport'
+import type { AppContext } from './testSupport'
+
+// このファイルのテストは、日本語の表示言語で行う(renderApp は、言語の設定を、既定で、日本語とする)。
+// 両方の表示言語で確かめるテストは、language.test.tsx と、screenTexts.test.tsx にある。
 
 afterEach(cleanup)
 
 const users = { alice, bob, carol }
 
-function renderApp(signupCredential: string | null = null) {
-  const auth = new FakeAuthApi()
-  const api = new FakeChatApi()
-  const realtime = new FakeRealtimeChannel()
-  const timer = new FakeTimer()
-  const entry = new FakeEntryLink(signupCredential)
-  const app = new ChatApp({ auth, api, realtime, timer, sendIds: new FakeSendIdSource(), entry })
-  const view = render(<App app={app} />)
-  return { app, auth, api, realtime, timer, entry, ...view }
-}
-
-type Context = ReturnType<typeof renderApp>
-
-/** application の外(ポート)で起きた出来事を、画面に反映する。 */
-async function happen(event: () => void): Promise<void> {
-  await act(async () => {
-    event()
-    await settled()
-  })
-}
+type Context = AppContext
 
 function click(name: string): void {
   fireEvent.click(screen.getByRole('button', { name }))
@@ -196,7 +167,7 @@ describe('登録(RL-01、RL-03、RL-06、RL-07)', () => {
     click('登録を申し込む')
     fill(contactLabel, 'dave@example.com')
     click('申し込む')
-    expect(auth.signupCalls[0]?.request).toEqual({ contact: 'dave@example.com' })
+    expect(auth.signupCalls[0]?.request).toEqual({ contact: 'dave@example.com', displayLanguage: 'ja' })
     await happen(() => auth.signupCalls[0]?.resolve({ kind: 'completed' }))
 
     expect(screen.getByRole('status').textContent).toBe('案内を送りました。届いた案内に従って、登録を続けてください。')

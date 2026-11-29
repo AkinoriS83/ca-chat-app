@@ -94,13 +94,26 @@ func sourceOf(r *http.Request) string {
 }
 
 // RequestSignup は、「登録を申し込む」を受ける。
+//
+// 端末の表示言語の指定(displayLanguage)は、省いてよい項目として取り出し、入力に、そのまま渡す。
+// 対応する言語であるかは、判定しない。判定は、usecase が、domain の規則で行う(ADR-024、ADR-027)。
+// 指定がない場合と、文字列でない場合も、形式の誤りとしない(ML-18)。
 func (h *Handler) RequestSignup(w http.ResponseWriter, r *http.Request) {
-	fields, ok := decodeStringFields(w, r, maxAccountBodyBytes, "contact")
+	raw, ok := decodeJSONObject(w, r, maxAccountBodyBytes)
 	if !ok {
 		writeError(w, openapi.InvalidInput)
 		return
 	}
-	err := h.uc.SignupRequester.Request(r.Context(), usecase.RequestSignupInput{Contact: fields["contact"], Source: sourceOf(r)})
+	fields, ok := requiredStringFields(raw, "contact")
+	if !ok {
+		writeError(w, openapi.InvalidInput)
+		return
+	}
+	err := h.uc.SignupRequester.Request(r.Context(), usecase.RequestSignupInput{
+		Contact:         fields["contact"],
+		DisplayLanguage: lenientStringField(raw, "displayLanguage"),
+		Source:          sourceOf(r),
+	})
 	if err != nil {
 		writeUsecaseError(w, err)
 		return
@@ -243,22 +256,36 @@ func (h *Handler) SendDirectMessage(w http.ResponseWriter, r *http.Request, peer
 
 // decodeStringFields は、要求の本文(JSON のオブジェクト)から、文字列の項目を復号する。
 // 形式に合わない場合(JSON として壊れている、必須の項目がない、項目が文字列でない、
-// 大きさの上限を超える)は、ok に false を返す。未知の項目は、無視する。
+// 大きさの上限を超える)は、ok に false を返す。未知の項目は、無視する。挙げる項目は、すべて、必須である。
 //
 // 文字列は、どの項目も、置き換えずに復号し、正しくない並びを、正しくないまま返す。
 // 値は、ここでは拒否しない。判定は、domain が行う(ADR-003、ADR-015)。
 func decodeStringFields(w http.ResponseWriter, r *http.Request, maxBytes int64, names ...string) (fields map[string]string, ok bool) {
+	raw, ok := decodeJSONObject(w, r, maxBytes)
+	if !ok {
+		return nil, false
+	}
+	return requiredStringFields(raw, names...)
+}
+
+// decodeJSONObject は、要求の本文を、JSON のオブジェクトとして読む。項目の値は、復号せずに返す。
+// JSON として壊れている場合、オブジェクトでない場合、大きさの上限を超える場合は、ok に false を返す。
+func decodeJSONObject(w http.ResponseWriter, r *http.Request, maxBytes int64) (raw map[string]json.RawMessage, ok bool) {
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBytes))
 	if err != nil {
 		return nil, false
 	}
 
 	// json.Unmarshal は、JSON の値の後ろに余分な内容がある場合も、エラーにする。
-	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil || raw == nil {
 		return nil, false
 	}
+	return raw, true
+}
 
+// requiredStringFields は、必須の、文字列の項目を取り出す。
+// 項目がない場合と、項目が文字列でない場合は、ok に false を返す。
+func requiredStringFields(raw map[string]json.RawMessage, names ...string) (fields map[string]string, ok bool) {
 	fields = make(map[string]string, len(names))
 	for _, name := range names {
 		value, present := raw[name]
@@ -273,6 +300,21 @@ func decodeStringFields(w http.ResponseWriter, r *http.Request, maxBytes int64, 
 		fields[name] = decoded
 	}
 	return fields, true
+}
+
+// lenientStringField は、省いてよい項目を取り出す。項目がない場合と、値が、JSON の文字列でない場合
+// (数値、真偽値、null、配列、オブジェクト)は、空の文字列を返す。形式の誤りとしない(ADR-027)。
+// 文字列は、必須の項目と同じく、置き換えずに復号する。
+func lenientStringField(raw map[string]json.RawMessage, name string) string {
+	value, present := raw[name]
+	if !present {
+		return ""
+	}
+	decoded, ok := decodeJSONString(bytes.TrimSpace(value))
+	if !ok {
+		return ""
+	}
+	return decoded
 }
 
 // writeUsecaseError は、ユースケースが返したエラーを、応答にする。
