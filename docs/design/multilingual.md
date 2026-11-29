@@ -48,7 +48,7 @@
 | DD-24 | 指定を変換する関数の名前を、`ParseDisplayLanguage` とする。失敗は、返さない | ポートを実装する adapter が、規則を確かめる関数を呼んでいないことを確かめる手順(`.claude/rules/server.md`「adapter」の `grep`。`domain.New` と `domain.Parse` で始まる名前を探す)に、手順を変えずに、当たる |
 | DD-25 | `smtpmail.NewSender` は、文言の一式を読めない場合と、キーが欠けている場合に、エラーを返す。`cmd/server` は、起動に失敗する | ADR-023 の Decision の通りである。`NewSender` は、現在、エラーを返さない |
 | DD-26 | 登録を続けるためのアドレスは、文言に差し込まず、文言の次の行に、コードが置く。案内の日時に添える `UTC` は、表記を作る関数が添え、文言には、書かない | アドレスは、文ではなく、1行を占める値である。差し込むと、文言が、改行を表す記述を含む(ADR-023 の Consequences)。`UTC` は、表示言語に依らない表記であり(ML-D8)、2つの言語の文言に、別々に書くと、食い違いうる |
-| DD-27 | 文言が示す値(文字数、有効期限)は、文言に、数字で直接書く。差し込まない | クライアントは、値を持たない(規則は、サーバーが持つ)。サーバーの adapter が、domain の値を読んで差し込む形は、採らない(ポートを実装する adapter は、domain を、型の受け渡しに限って使う)。一致は、テストで確かめる(ML-11、ADR-023 の Consequences) |
+| DD-27 | 文言が示す値(文字数、有効期限)は、文言に、数字で直接書く。差し込まない | クライアントは、値を持たない(規則は、サーバーが持つ)。サーバーの adapter の実装が、domain の値を読んで差し込む形は、採らない(ポートを実装する adapter の実装は、domain を、型の受け渡しに限って使う)。usecase が、ポートの引数で値を渡して、差し込む形も、採らない。ポートの引数が増え、単位(時間)と、数による形の変化を、文言の側で扱うことになる(ADR-023 は、その仕組みを作らない)。一致は、テストで確かめる(ML-11、ADR-023 の Consequences)。案内の有効期限は、`smtpmail` のテストが、domain の定数と比べる。adapter のテストが、domain の定数と比べる形は、`commonsecrets` のテスト(秘密の長さ)と同じである(8.2) |
 | DD-28 | 画面のすべての文字が、端末の表示言語の、文言の一式から出たものであることを、テストで確かめる(8.2「出どころのテスト」) | ML-09 は、すべての文言と、別の言語が混ざらないことを求める。英語で直接書いた文と、差し込む値の渡し忘れは、検査では検出できない(ADR-023、ADR-028 の Consequences)。画面ごとに、文を1つずつ比べるテストでは、加えた文の、比べ忘れを検出できない |
 | DD-29 | 拒否とエラーの文言のキーは、`<まとまり>.error.<種類>` とする。テストが、この形のキーについて、同じ文になる組が、2つの言語で一致することを確かめる | ML-11 は、一方の表示言語で、同じ表示になる組が、他方でも、同じ表示になることを求める。種類から、キーへの対応は、1つであるため(DD-19)、確かめることは、キーの組に帰着する |
 | DD-30 | 実装は、サーバーの内側から始め、加えるものを先に作り、境界要素を、後から切り替える。画面の文の置き換えは、最後に行う | 境界要素(ポート、ユースケースの入力)を変えると、呼ぶ側と、実装する側が、同時に変わる。クライアントが、指定を添えない間も、サーバーは、既定の言語で働くため(ML-D5)、サーバーを先に終えられる |
@@ -60,10 +60,10 @@
 | # | 点 | 本書の読み方 |
 |---|---|---|
 | 1 | 上位の文書は、「連絡先」「認証に用いる秘密」「案内」を、方式に依らない呼び方としている。日本語の画面は、「連絡先(メールアドレス)」「秘密(パスワード)」と、括弧で添えている。英語の用語を、どちらに合わせるかは、定めがない | 英語では、括弧で添えた語を使う(email address、password。案内は、email)。方式に依らない語(contact、secret、notice)は、英語の画面の語として、通じにくいと考えた(確かめていない)。この場合、2つの言語の文言は、同じものを指すが、語の抽象の度合いが、揃わない(6.1) |
-| 2 | 仕様は、用語の対訳の置き場所を、設計に送っている。本書を削除した後も、残る場所が要る | 新しい、置き場所ごとの指示(`.claude/rules/catalogs.md`。文言の一式を読み書きしたときに、読み込まれる)に置く。`docs/` に、新しい文書を加える案と、ユースケース記述「用語」に加える案は、採っていない。前者は、文書が1つ増え、後者は、上位の文書に、英語の語を持ち込む(DD-03) |
+| 2 | 仕様は、用語の対訳の置き場所を、設計に送っている。本書を削除した後も、残る場所が要る | 新しい、置き場所ごとの指示(`.claude/rules/catalogs.md`。文言の一式を読み書きしたときに、読み込まれる)に置く。`docs/` に、新しい文書を加える案と、ユースケース記述「用語」に加える案は、採っていない。前者は、文書が1つ増え、後者は、上位の文書に、英語の語を持ち込む(DD-03)。この指示は、詳細設計を書く時点では、読み込まれない。英語の文言を書く前に読むことを、`.claude/rules/docs.md` に加える(10) |
 | 3 | 仕様「表示言語を選ぶ」は、選べる画面として、ログインしていないときの3つの画面と、ログイン中の画面を挙げる。ログイン状態を確かめている間と、確かめられなかったときの画面は、挙げていない | すべての画面に、同じ部品を置く(DD-01)。挙げていない2つの画面でも、選べる。確かめられなかったことを、読めない言語で示された人が、選び直せる。置く箇所は、1つで済む |
 | 4 | ADR-023 は、ログイン中の利用者の表示で、文と、利用者の表示を分けると定める。分けると、日本語の表示が、「(表示名)(識別名) としてログイン中」から、「ログイン中: (表示名)(識別名)」に変わる | 既存の、日本語の表示を変える(DD-08)。語順を、2つの言語で揃えるためである。既存のテストは、表示名と識別名を、要素の印で確かめており、文を確かめていない |
-| 5 | ADR-028 の「検出できることの確認」は、規則に違反する見本を挙げる。差し込みと、日時の見本(DD-15)の、写しの一致の確認は、挙げていない | `make check-catalogs-selftest` に含める(7.3)。文言の一式の検査(`make check-catalogs`)が失敗する場合(ADR-028 の3つ)は、増やさない。ADR-028 に書き添えるかどうかは、開発者が決める |
+| 5 | ADR-028 の「検出できることの確認」は、規則に違反する見本を挙げる。差し込みと、日時の見本(DD-15)の、写しの一致の確認は、挙げていない | `make check-catalogs-selftest` に含める(7.3)。文言の一式の検査(`make check-catalogs`)が、規則の違反として検出するもの(ADR-028 の3つ)は、増やさない(ファイルを読めない場合の失敗は、7.1)。ADR-028 に書き添えるかどうかは、開発者が決める |
 | 6 | 保っていた値と、サーバーへ伝えた値は、完全な一致で確かめる(ML-06、ADR-027)。言語の設定は、言語を表す部分だけを、大文字と小文字を区別せずに見る(ML-01) | 2つを、別の関数にする(5.1 の `isDisplayLanguage` と、`decideDisplayLanguage` の手順2)。保っていた値が `JA` や `ja-JP` の場合は、選んでいないものとして、言語の設定から決める。アプリが保つ値は、`ja` と `en` だけである |
 
 ## 2. 全体の構成
@@ -330,7 +330,7 @@ export function formatDateTime(language: DisplayLanguage, date: Date): string
 ### 5.5 ui: 表示言語を選ぶ部品と、画面の言語の印(DD-01、DD-20、DD-21)
 
 - `App` は、状態の表示言語を、Context で配り、その中に、`LanguageSwitcher` と、画面(これまでの、ログイン状態による切り替え)を、この順に描画する。配る部品と、`LanguageSwitcher` の位置は、状態に依らない。画面の部品は、表示言語が変わっても、同じ位置に留まり、作り直されない(DD-18)。
-- `LanguageSwitcher` は、2つのボタンの組である。組には、支援技術が読み上げる名前(文言 `language.label`)を付ける。ボタンの名前は、`languageNames.ts` の値(「日本語」「English」)であり、端末の表示言語に依らない。それぞれに、`lang` の印(`ja`、`en`)を付ける。端末の表示言語のボタンは、押された状態(`aria-pressed`)で示す。押すと、`app.selectDisplayLanguage` を呼ぶ。
+- `LanguageSwitcher` は、2つのボタンの組である。選択の欄(`select`)は、採らない。開くまで、もう一方の言語の名前が見えず、読めない言語で示された人が、自分の言語を見つけにくい(ML-D1)。ラジオボタンも、採らない。選ぶと、すぐに切り替わる操作であり、押された状態を示すボタン(`PeerFinder` の「会話を開く」と同じ形)で足りる。組には、支援技術が読み上げる名前(文言 `language.label`)を付ける。ボタンの名前は、`languageNames.ts` の値(「日本語」「English」)であり、端末の表示言語に依らない。それぞれに、`lang` の印(`ja`、`en`)を付ける。端末の表示言語のボタンは、押された状態(`aria-pressed`)で示す。押すと、`app.selectDisplayLanguage` を呼ぶ。
 - `App` は、表示言語が変わるたびに、`document.documentElement.lang` を、表示言語の値(`ja`、`en`)に書き換える(`useLayoutEffect`。ML-13)。
 - `index.html` の `lang` は、`en` に改める(DD-21)。題名(アプリの名前)は、変えない(ML-D7)。
 - スタイル(`style.css`)は、上端の帯の分だけ、直す。スタイルが差し込む文字は、加えない(ADR-028 の Consequences)。
@@ -364,6 +364,8 @@ ui の10のファイルの、日本語の文を、すべて、キーに置き換
 | 表示名 | display name | |
 | 秘密(パスワード) | password | 「レビューで確かめたい事項」1 |
 | 案内 | email | 同上 |
+| 案内に載せるアドレス | link | address は、email address と紛れる |
+| 英字(識別名と、連絡先の規則) | English letters | 使える英字は、ASCII に限る。letters だけでは、ほかの文字の英字を含むと読める |
 | 登録 | sign-up(名詞)、sign up(動詞) | |
 | 登録の申し込み、申し込む | sign-up request、request | |
 | ログイン、ログアウト | log in、log out(動詞)。login(名詞) | |
@@ -380,11 +382,11 @@ ui の10のファイルの、日本語の文を、すべて、キーに置き換
 ### 6.2 キーの名付け方と、書き方(DD-05)
 
 - キーは、`<まとまり>.<名前>` とする。まとまりは、文を示す部品か、案内である。複数の部品が使う文は、`field`、`auth`、`notice`、`signup` に置く。語は、英字で始まる英数字で、2語目からを、大文字で始める。
-- 拒否とエラーの文言は、`<まとまり>.error.<種類>` とする(DD-29)。種類は、通信の形式の `code` を、同じ書き方に直した名前とする。完了できなかったことは `failed`、そのほかの拒否は `rejected` とする。
+- 拒否とエラーの文言は、`<まとまり>.error.<種類>` とする(DD-29)。種類は、通信の形式の `code` を、同じ書き方に直した名前とする。完了できなかったことは `failed`、そのほかの拒否は `rejected` とする。選び分けずに示す、1つだけのエラーの表示(ログイン状態を確かめられなかった、ログアウトできなかった、送信できなかった)も、同じ形とする(`app.error.failed` など)。
 - 1つの文は、文の全体を、1つの文言として持つ。断片をつなげない(ADR-023)。
 - 文言には、差し込みの印のほかに、波括弧を書かない。
 - 文言が示す値(文字数、有効期限)は、数字で書く(DD-27)。値を変えるときは、2つの言語と、8.2 の、値のテストを、同じ変更で直す。
-- 英語の文は、先頭だけを大文字にする。文には、終止符を付け、ボタンと、項目の名前には、付けない。
+- 英語の文は、先頭だけを大文字にする。文には、終止符を付け、ボタンと、項目の名前には、付けない。状態を示す短い表示(`conversation.empty`、`message.sending`、`message.error.failed`)には、日本語の文言に合わせて、付けない。
 - 日本語の文言は、既存の文を、そのまま移す。変えるのは、`header.signedInAs`(DD-08)だけである。
 
 ### 6.3 画面の文言(`client/src/ui/catalog/`)
@@ -394,13 +396,13 @@ ui の10のファイルの、日本語の文を、すべて、キーに置き換
 | キー | 日本語 | 英語 |
 |---|---|---|
 | `app.checkingSession` | ログイン状態を確かめています… | Checking whether you are logged in… |
-| `app.sessionUnknown` | ログイン状態を確かめられませんでした。 | Could not check whether you are logged in. |
+| `app.error.failed` | ログイン状態を確かめられませんでした。 | Could not check whether you are logged in. |
 | `app.retrySessionCheck` | 確かめ直す | Try again |
 | `app.noConversation` | 相手の識別名を入力して、探してください。 | Enter a user's handle to find them. |
 | `language.label` | 表示言語 | Display language |
-| `header.signedInAs` | ログイン中: | Signed in as: |
+| `header.signedInAs` | ログイン中: | Logged in as: |
 | `header.logout` | ログアウト | Log out |
-| `header.logoutFailed` | ログアウトできませんでした。ログインしたままです。もう一度、試してください。 | Could not log out. You are still logged in. Please try again. |
+| `header.error.failed` | ログアウトできませんでした。ログインしたままです。もう一度、試してください。 | Could not log out. You are still logged in. Please try again. |
 
 **入力の項目**
 
@@ -410,8 +412,8 @@ ui の10のファイルの、日本語の文を、すべて、キーに置き換
 | `field.handle.label` | 識別名 | Handle |
 | `field.displayName.label` | 表示名 | Display name |
 | `field.secret.label` | 秘密(パスワード) | Password |
-| `field.contact.rule` | メールアドレスを、半角の英数字と記号で入力してください。 | Enter an email address using only ASCII letters, digits, and symbols. |
-| `field.handle.rule` | 3文字以上、20文字以下。英字、数字、アンダースコア(_)が使えます。他の利用者が、あなたを探すときに使います。 | 3 to 20 characters. Letters, digits, and underscores (_) are allowed. Other users use it to find you. |
+| `field.contact.rule` | メールアドレスを、半角の英数字と記号で入力してください。 | Enter an email address using only English letters, digits, and symbols. |
+| `field.handle.rule` | 3文字以上、20文字以下。英字、数字、アンダースコア(_)が使えます。他の利用者が、あなたを探すときに使います。 | 3 to 20 characters. English letters, digits, and underscores (_) are allowed. Other users use it to find you. |
 | `field.displayName.rule` | 1文字以上、50文字以下。改行は、使えません。 | 1 to 50 characters. Line breaks are not allowed. |
 | `field.secret.rule` | 15文字以上、128文字以下。よく使われるもの、連絡先や識別名と同じものは、使えません。 | 15 to 128 characters. Commonly used passwords, and passwords identical to your email address or handle, are not allowed. |
 
@@ -431,7 +433,7 @@ ui の10のファイルの、日本語の文を、すべて、キーに置き換
 | `notice.signupCompleted` | 登録を完了しました。登録した連絡先と、秘密で、ログインしてください。 | Sign-up is complete. Log in with the email address and password you registered. |
 | `auth.toLogin` | ログインの画面へ | Go to login |
 | `signupRequest.title` | 登録の申し込み | Request sign-up |
-| `signupRequest.lead` | 連絡先に、登録を続けるための案内を送ります。 | We will send you an email with instructions to continue signing up. |
+| `signupRequest.lead` | 連絡先に、登録を続けるための案内を送ります。 | We will send an email to your email address with instructions to continue signing up. |
 | `signupRequest.submit` | 申し込む | Send request |
 | `signupComplete.title` | 登録 | Sign up |
 | `signupComplete.lead` | 識別名、表示名、秘密を決めて、登録を完了してください。 | Choose a handle, a display name, and a password to complete sign-up. |
@@ -455,13 +457,13 @@ ui の10のファイルの、日本語の文を、すべて、キーに置き換
 | `peerFinder.open` | 会話を開く | Open conversation |
 | `peerFinder.error.notFound` | 見つかりませんでした。 | No user was found. |
 | `peerFinder.error.invalidPeer` | 自分自身は、相手にできません。 | You cannot choose yourself. |
-| `peerFinder.error.invalidInput` | 識別名が正しくありません。識別名は、3文字以上、20文字以下の、英字、数字、アンダースコア(_)です。 | The handle is invalid. A handle is 3 to 20 characters long and consists of letters, digits, and underscores (_). |
+| `peerFinder.error.invalidInput` | 識別名が正しくありません。識別名は、3文字以上、20文字以下の、英字、数字、アンダースコア(_)です。 | The handle is invalid. A handle is 3 to 20 characters long and consists of English letters, digits, and underscores (_). |
 | `peerFinder.error.rateLimited` | 新しい相手を探す操作の、回数の上限を超えました。時間をおいて、やり直してください。 | Too many searches for new users. Please wait a while and try again. |
 | `peerFinder.error.failed` | 相手を探す操作を、完了できませんでした。時間をおいて、やり直してください。 | The search could not be completed. Please wait a while and try again. |
 | `peerFinder.error.rejected` | 相手を探す操作が、拒否されました。 | The search was rejected. |
 | `conversation.label` | {name} との会話 | Conversation with {name} |
 | `conversation.loading` | 履歴を取得しています… | Loading message history… |
-| `conversation.historyFailed` | 履歴を取得できませんでした。 | Could not load the message history. |
+| `conversation.error.failed` | 履歴を取得できませんでした。 | Could not load the message history. |
 | `conversation.retryHistory` | 取得し直す | Retry |
 | `conversation.empty` | メッセージはありません | No messages |
 | `conversation.messagesLabel` | メッセージ | Messages |
@@ -470,7 +472,7 @@ ui の10のファイルの、日本語の文を、すべて、キーに置き換
 | `conversation.error.invalidPeer` | この相手との会話は、開けません。 | You cannot open a conversation with this user. |
 | `conversation.error.rejected` | 履歴の取得が、拒否されました。 | Loading the message history was rejected. |
 | `message.sending` | 送信中 | Sending |
-| `message.sendFailed` | 送信できませんでした | Could not send |
+| `message.error.failed` | 送信できませんでした | Could not send |
 | `message.resend` | 送り直す | Resend |
 | `composer.label` | メッセージ | Message |
 | `composer.placeholder` | メッセージを入力(Enter で送信、Shift+Enter で改行) | Type a message (Enter to send, Shift+Enter for a new line) |
@@ -490,8 +492,8 @@ ui の10のファイルの、日本語の文を、すべて、キーに置き換
 |---|---|---|
 | `signupNotice.subject` | 登録の確認 | Confirm your sign-up |
 | `signupNotice.accepted` | 登録の申し込みを受け付けました。 | We received your sign-up request. |
-| `signupNotice.open` | 次のアドレスを開いて、登録を続けてください。 | Open the following address to continue signing up. |
-| `signupNotice.expiry` | このアドレスは、申し込みから24時間、有効です({expiresAt} まで)。 | This address is valid for 24 hours from your request (until {expiresAt}). |
+| `signupNotice.open` | 次のアドレスを開いて、登録を続けてください。 | Open the following link to continue signing up. |
+| `signupNotice.expiry` | このアドレスは、申し込みから24時間、有効です({expiresAt} まで)。 | This link is valid for 24 hours from your request (until {expiresAt}). |
 | `registeredNotice.subject` | 登録の申し込みについて | About your sign-up request |
 | `registeredNotice.requested` | この連絡先で、登録の申し込みがありました。 | A sign-up request was made with this email address. |
 | `registeredNotice.registered` | この連絡先は、既に登録されています。 | This email address is already registered. |
@@ -597,7 +599,7 @@ const noJapaneseText = [
 | `format-samples.json` | `template`、`values`、`expected`、`names` の組の一覧 | `format`(ui のテスト)、`fill`(`smtpmail` のテスト)、検査のスクリプト(7.3) |
 | `date-time-samples.json` | 年、月、日、時、分(`local`)と、2つの言語の表記(`ja`、`en`)の組の一覧 | `formatDateTime`(ui のテスト)、日時の表記(`smtpmail` のテスト) |
 
-- 差し込みの見本は、次を含める。印がない。同じ印が、2回ある。印が、隣り合う。値にない名前(そのまま残る)。印の形でない記述(空の名前、数字で始まる名前、空白や記号を含む名前、閉じていない括弧。どれも、そのまま残り、`names` に含まれない)。値が、印と同じ形の記述、`$&` や `$1`、逆斜線、要素の形の記述(`<b>`)を含む(どれも、入力された通りに現れる。ML-10)。
+- 差し込みの見本は、次を含める。印がない。同じ印が、2回ある。印が、隣り合う。値にない名前(そのまま残る)。値にはないが、オブジェクトが継承している名前(`{toString}`、`{constructor}`。そのまま残る。5.3)。印の形でない記述(空の名前、数字で始まる名前、空白や記号を含む名前、閉じていない括弧。どれも、そのまま残り、`names` に含まれない)。値が、印と同じ形の記述、`$&` や `$1`、逆斜線、要素の形の記述(`<b>`)を含む(どれも、入力された通りに現れる。ML-10)。
 - 日時の見本は、次を含める。仕様の2つの例。午前0時台、正午台、午後。1桁の月、日、時。12の月のすべて。
 - 日時の見本は、時刻の基準に依らない形で使う。ui のテストは、端末の時刻の基準で `Date` を作って(`new Date(年, 月 - 1, 日, 時, 分)`)、表記を比べる。`smtpmail` のテストは、協定世界時で時刻を作り、表記に `UTC` を添えたものと比べる。
 
@@ -626,7 +628,7 @@ const noJapaneseText = [
 **文言の一式のテスト(`src/ui/catalog.test.ts`、`smtpmail` のテスト)**
 
 - 同じ表示になる組(DD-29): `.error.` を含むキーの、すべての組について、日本語で同じ文であることと、英語で同じ文であることが、一致する(ML-11)。
-- 値(DD-27): 次の文言が、2つの言語とも、仕様の値を、数字として含む。本文の上限(4,000)。識別名(3、20)。表示名(1、50)。秘密(15、128)。案内の有効期限(24。`domain.SignupLifetime` と比べる)。
+- 値(DD-27): 次の文言が、2つの言語とも、仕様の値を、数字として含む。本文の上限(4,000)。識別名(3、20)。表示名(1、50)。秘密(15、128)。案内の有効期限(24。`smtpmail` のテストが、`domain.SignupLifetime` と比べる。DD-27)。
 
 **そのほか**
 
@@ -667,7 +669,7 @@ const noJapaneseText = [
 
 ### 8.4 E2Eテスト
 
-- 既存の3つは、日本語で行う(8.1)。登録の補助は、届いた案内の件名が、日本語(6.4)であることを確かめる。
+- 既存の3つは、日本語で行う(8.1)。登録の補助は、届いた案内の件名が、日本語(6.4)であることを確かめる(手順5で加える)。
 - テストを、1つ加える。動作検証の手順1〜4と、8のうち、次を通す。言語の設定が `en-US` のブラウザで開くと、英語で示される。選択肢が、2つとも示される。登録を申し込むと、英語の件名の案内が届く。案内のアドレスを開くと、英語で示される。同じブラウザで、もう1つのタブを開いておく。識別名と表示名を入力した後、日本語を選ぶと、入力が保たれ、日本語になる。登録を完了できる。もう1つのタブは、英語のままであり、再読み込みすると、日本語になる。
 - 日時の表記は、E2Eテストでは、確かめない(ブラウザの時刻の基準を、固定していない)。
 
@@ -682,7 +684,7 @@ const noJapaneseText = [
 | 2 | `smtpmail` の中(4.5)。文言の一式、差し込み、日時の表記、見本(サーバーの側)。2つの操作は、まだ、言語を受けず、日本語の文言の一式を使う。`NewSender` が、エラーを返す(4.6)。検査(7.1 のスクリプトと、サーバーの組。7.2 のサーバーの設定。7.3 の、サーバーとスクリプトの見本。7.4) | `make check` が通る。日本語の案内の、日時の表記が変わる |
 | 3 | サーバーの切り替え。通信の形式(3)と、生成。`httpapi`(4.4)。ユースケースの入力と、ポート(4.2、4.3)。`smtpmail` の操作が、言語を受ける。テスト用の実装と、振る舞いのテスト(ML-15、ML-17、ML-18、ML-21) | `make check` が通る。クライアントは、まだ、指定を添えず、案内は、英語で届く。既存のE2Eテストは、案内の文を確かめておらず、通る |
 | 4 | クライアントの application、ポート、adapter、`main.tsx`(5.1、5.2)。ui は、状態の表示言語を、まだ使わない | `make check` が通る。クライアントが、指定を添える |
-| 5 | クライアントの ui(5.3〜5.6)と、文言(6.3)。見本(クライアントの側)。検査(7.1 に、クライアントの組を加える。7.2 のクライアントの設定。7.3 の、クライアントの見本と、写しの一致)。画面のテスト(8.2)。E2Eテストの補助に、言語の設定(`ja-JP`)を与える | `make check` と、既存の `make e2e` が通る。ブラウザで、表示言語を選べる |
+| 5 | クライアントの ui(5.3〜5.6)と、文言(6.3)。見本(クライアントの側)。検査(7.1 に、クライアントの組を加える。7.2 のクライアントの設定。7.3 の、クライアントの見本と、写しの一致)。画面のテスト(8.2)。E2Eテストの補助に、言語の設定(`ja-JP`)を与え、届いた案内の件名が、日本語であることの確認を加える(8.4) | `make check` と、既存の `make e2e` が通る。ブラウザで、表示言語を選べる |
 | 6 | E2Eテスト(8.4)。`.claude/rules/catalogs.md` | `make e2e` が通る |
 | 7 | 完了時に行うこと(10) | 完了条件を満たす |
 
@@ -716,7 +718,7 @@ const noJapaneseText = [
 - アーキテクチャ概要、手順書、置き場所ごとの指示、取得する個人データの一覧が、9 の各手順で直した通りに、現状と一致していることを確かめる。アーキテクチャ概要の「最終更新」と「現在の範囲」、取得する個人データの一覧の「最終更新」を改める。
 - 手順書の、動作検証の手順を、仕様の手順1〜11に改める。ブラウザの言語の設定を変える手順を、実際に行って確かめたうえで、書く。
 - 動作検証(仕様の手順1〜11)を行う。
-- `.claude/rules/docs.md` に、以後のスライスの仕様で、文言を2つの言語で用意し、両方を確認の対象に含めることを加える(仕様「後続に送る事項」)。
+- `.claude/rules/docs.md` に、以後のスライスの仕様で、文言を2つの言語で用意し、両方を確認の対象に含めることを加える(仕様「後続に送る事項」)。併せて、詳細設計で、英語の文言を書く前に、`.claude/rules/catalogs.md`(用語の対訳と、書き方)を読むことを加える。この指示は、文言の一式を読み書きしたときにだけ、読み込まれるためである。
 - 観察記録に、スライスの記録を追記し、検査の記録と突き合わせる。既存の文の置き換えで、変更が及んだ層と、ファイルの数が、記録されていることを確かめる。
 - ADR-023〜028 を、frozen にする。
 - 仮実装の箇所の一覧と、コードのコメントが、WS-P4 だけを挙げることを確かめる(本スライスは、置き換えない)。
