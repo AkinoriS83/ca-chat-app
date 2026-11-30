@@ -263,7 +263,7 @@ func TestList_Rejections(t *testing.T) {
 	}
 }
 
-// CH-17、CH-18、CH-19: 送信の頻度の上限(DD-22)。
+// CH-17、CH-18、CH-19: 送信の頻度の上限。
 func TestSend_RateLimit(t *testing.T) {
 	ctx := context.Background()
 	send := func(w *world, sendID, peer string) error {

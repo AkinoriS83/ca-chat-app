@@ -126,7 +126,7 @@ describe('WebSocketRealtime', () => {
     socket.receive(JSON.stringify({ type: 'unknown' }))
     socket.receive(JSON.stringify({ type: 'message', message: wireMessage }))
     socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: { ...wireMessage, seq: '3' }, participantProfiles: profiles }))
-    // 参加者の識別名と表示名がない、または、形式に合わない配信(DD-28 を含む)。
+    // 参加者の識別名と表示名がない、または、形式に合わない配信(送信の日時が、日時として読めないものを含む)。
     socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: wireMessage }))
     socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: wireMessage, participantProfiles: ['alice', 'bob'] }))
     socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: wireMessage, participantProfiles: null }))

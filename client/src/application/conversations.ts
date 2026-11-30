@@ -2,7 +2,7 @@ import type { ConversationEntry, UserProfile } from './model'
 
 /**
  * 一覧の並びの順。最後のメッセージの日時の降順とし、同じ日時の間は、相手の識別名の、文字列としての昇順とする
- * (ADR-032、DD-12)。届いた順に、依らない。
+ * (ADR-032)。届いた順に、依らない。
  */
 function compareEntries(a: ConversationEntry, b: ConversationEntry): number {
   if (a.lastMessageAtMicros !== b.lastMessageAtMicros) {

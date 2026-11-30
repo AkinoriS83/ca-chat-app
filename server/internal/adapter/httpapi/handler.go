@@ -78,7 +78,7 @@ const (
 //
 // 取得を始める位置の指定(before、cursor)が、同じ名前で複数ある要求は、ここに来る。ここで拒否すると、
 // ログイン状態の確認より先に、形式の拒否を返すことになる(RL-15)。そこで、形式に合わない印を付けて、
-// ユースケースを呼ぶ(送信の本文と同じ扱い。DD-17)。呼ぶユースケースは、指定の名前と、要求が当たった経路の
+// ユースケースを呼ぶ(送信の本文と同じ扱い)。呼ぶユースケースは、指定の名前と、要求が当たった経路の
 // 組で選ぶ。そのほかは、invalid_input を返す。
 func (h *Handler) handleParamError(w http.ResponseWriter, r *http.Request, err error) {
 	var paramErr *openapi.InvalidParamFormatError

@@ -1,6 +1,6 @@
 # ADR-033 動作検証のために、会話とメッセージを用意する手段
 
-- ステータス: active
+- ステータス: frozen
 - 作成日: 2026-11-30
 - 対象: 会話の一覧と履歴([仕様](../specs/conversation-list-and-history.md)「動作検証」「技術要素の決定」、CH-D2、CH-D4)
 

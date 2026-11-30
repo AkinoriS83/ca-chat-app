@@ -42,7 +42,7 @@ func (l *ConversationLister) List(ctx context.Context, in ListConversationsInput
 		}
 	}
 
-	// 1回分より1件多く読んで、続きの有無を判定する(ADR-029、DD-18)。
+	// 1回分より1件多く読んで、続きの有無を判定する(ADR-029。判定を、ここに置く理由は、HistoryReader.Read と同じ)。
 	summaries, err := l.reader.ListDirectConversations(ctx, actor.ID, position, domain.ConversationListPageSize+1)
 	if err != nil {
 		return ListConversationsOutput{}, err

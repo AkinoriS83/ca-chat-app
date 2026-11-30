@@ -115,7 +115,7 @@ function Screen({ app, state }: ScreenProps) {
       }
   }
 
-  // ログイン中の画面は、左右の2列とする(DD-01)。左に、相手の特定と、会話の一覧を、右に、開いている会話を置く。
+  // ログイン中の画面は、左右の2列とする。左に、相手の特定と、会話の一覧を、右に、開いている会話を置く。
   const opened = conversation?.peer.handle ?? null
   return (
     <div className="app">

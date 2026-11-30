@@ -25,7 +25,7 @@ export function ConversationView({ self, conversation, onResend, onRetryHistory,
   const listRef = useRef<HTMLDivElement>(null)
   const { t } = useCatalog()
 
-  // 表示の位置(DD-26)。描画の直後、表示の前に決める。描画のたびに、先頭のメッセージの連番と、表示の領域の高さを、
+  // 表示の位置(CH-12)。描画の直後、表示の前に決める。描画のたびに、先頭のメッセージの連番と、表示の領域の高さを、
   // 覚えておく(取得している表示の出し入れでも、高さが変わるため、毎回とする)。ブラウザによる補正は、
   // CSS(overflow-anchor: none)で止めてあり、位置は、この計算だけで決まる。
   const itemCount = messages.length + outgoing.length

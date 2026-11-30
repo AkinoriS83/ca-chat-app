@@ -658,7 +658,7 @@ func (s *testServer) historyPageFrom(b *browser, peer, query string) openapi.Mes
 	return out
 }
 
-// mustSendMany は、actor から peer へ、n 通を送る(DD-15。送信の頻度の上限は、当たらない値である)。
+// mustSendMany は、actor から peer へ、n 通を送る(件数を満たすデータは、操作で用意する。ADR-033。送信の頻度の上限は、当たらない値である)。
 func (s *testServer) mustSendMany(actor, peer string, n int) []openapi.Message {
 	s.t.Helper()
 	sent := make([]openapi.Message, 0, n)
@@ -668,7 +668,7 @@ func (s *testServer) mustSendMany(actor, peer string, n int) []openapi.Message {
 	return sent
 }
 
-// mustSeedPeers は、相手になるだけの利用者 n 人の行を、保管先に直接作り、識別名を返す(DD-15)。
+// mustSeedPeers は、相手になるだけの利用者 n 人の行を、保管先に直接作り、識別名を返す(あらかじめ置く利用者と、同じ手段である)。
 // 識別名は、prefix に、2桁の番号を付けたものである。保管する形の秘密は、あらかじめ置く利用者(bob)のものを使う。
 // この利用者では、ログインしない。
 func (s *testServer) mustSeedPeers(prefix string, n int) []string {

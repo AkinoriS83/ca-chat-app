@@ -311,8 +311,9 @@ func readsOf(t *testing.T, pool *pgxpool.Pool, fn func(ctx context.Context, q *s
 	return diff, n
 }
 
-// CH-16(DD-29): 一覧と履歴の問い合わせが読む行の数は、蓄積された会話とメッセージの件数に依らず、
-// 1回分の件数で限られる(詳細設計 4.4「読む量」)。
+// CH-16(ADR-031): 一覧と履歴の問い合わせが読む行の数は、蓄積された会話とメッセージの件数に依らず、
+// 1回分の件数で限られる。上限は、実行計画に依らない値とする。一覧は、2つの索引から、それぞれ、1回分と1件まで、
+// 相手の利用者は、その合計まで。履歴は、1回分と1件まで。
 func TestQueries_ReadBoundedRows(t *testing.T) {
 	_, pool := newTestStore(t)
 	const conversations, messages = 3000, 2000

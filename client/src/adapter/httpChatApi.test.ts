@@ -14,7 +14,7 @@ const message = {
   sender: { handle: 'alice', displayName: 'Alice' },
   body: 'hello',
   sentAt: '2026-11-21T03:04:05.123456Z',
-  // 送信の日時を、マイクロ秒の精度のまま、数値にする(DD-11)。
+  // 送信の日時を、マイクロ秒の精度のまま、数値にする(ADR-032)。
   sentAtMicros: 1795230245123456,
 }
 
@@ -116,7 +116,7 @@ describe('HttpChatApi', () => {
       expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/direct-conversations/bob/messages?before=51')
     })
 
-    it('hasOlder が、真偽の値でない応答と、日時として読めない送信の日時は、形式に合わない(DD-28)', async () => {
+    it('hasOlder が、真偽の値でない応答と、日時として読めない送信の日時は、形式に合わない', async () => {
       for (const body of [
         { messages: [] },
         { messages: [], hasOlder: 'false' },

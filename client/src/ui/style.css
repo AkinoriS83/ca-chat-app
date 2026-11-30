@@ -181,7 +181,7 @@ button[type='submit'] {
   border-inline: 1px solid var(--border);
 }
 
-/* ログイン中の画面の、左右の2列(DD-01)。対応するブラウザは、デスクトップ版に限る(CH-D6)。 */
+/* ログイン中の画面の、左右の2列。対応するブラウザは、デスクトップ版に限る(CH-D6)。 */
 .app-body {
   display: flex;
   flex: 1;
@@ -296,7 +296,7 @@ button[type='submit'] {
   text-align: start;
 }
 
-/* 開いている会話の項目(DD-03)。 */
+/* 開いている会話の項目。 */
 .conversation-list-item[aria-current='true'] {
   background: var(--own);
   box-shadow: inset 3px 0 0 var(--accent);
@@ -351,7 +351,7 @@ button[type='submit'] {
   flex: 1;
   overflow-y: auto;
   padding: 1rem;
-  /* 表示の位置は、ui の計算だけで決める。ブラウザによる補正と、二重に動かないようにする(DD-26)。 */
+  /* 表示の位置は、ui の計算だけで決める。ブラウザによる補正と、二重に動かないようにする(CH-12)。 */
   overflow-anchor: none;
 }
 

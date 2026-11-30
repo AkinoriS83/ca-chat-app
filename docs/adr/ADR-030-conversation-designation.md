@@ -1,6 +1,6 @@
 # ADR-030 一覧から開く会話を、指定する形
 
-- ステータス: active
+- ステータス: frozen
 - 作成日: 2026-11-30
 - 対象: 会話の一覧と履歴([仕様](../specs/conversation-list-and-history.md)「会話を開く、切り替える」、CH-D5、「技術要素の決定」)
 

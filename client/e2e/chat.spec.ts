@@ -386,7 +386,7 @@ test('会話の一覧と履歴: 一覧に操作なしに現れた会話を、一
   await expect(bodies(browser2).first()).toHaveText('e2e 002')
   await expect(bodies(browser2).last()).toHaveText('e2e 051')
 
-  // 遡る手段が見えたまま、表示の位置を、先頭から少し送っておく(表示の位置が、先頭でない場合。DD-26)。
+  // 遡る手段が見えたまま、表示の位置を、先頭から少し送っておく(表示の位置が、先頭でない場合。CH-12)。
   const scroll = conversation.locator('.conversation-scroll')
   await scroll.evaluate((element) => {
     element.scrollTop = 0

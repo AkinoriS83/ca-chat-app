@@ -297,7 +297,7 @@ describe('配信と完了の応答による、一覧の変化(C-4、C-6、C-25)'
     expect(t.list().entries).toHaveLength(1)
   })
 
-  it('CH-04、DD-13: 結果を待つ間に、会話を切り替えても、完了の応答は、送信した時点の相手として、一覧に反映する。会話には、示さない', async () => {
+  it('CH-04、C-11: 結果を待つ間に、会話を切り替えても、完了の応答は、送信した時点の相手として、一覧に反映する。会話には、示さない', async () => {
     const t = setup()
     await t.signInWithList([entry(bob, 1, 0), entry(carol, 1, 1)])
     await t.openFromList(bob, [message(1, bob)], false)

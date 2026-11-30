@@ -44,7 +44,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const wireDateTime = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?Z$/
 
 /**
- * 日時の文字列を、協定世界時の起点からのマイクロ秒にする(DD-11)。読めない文字列は、undefined とする。
+ * 日時の文字列を、協定世界時の起点からのマイクロ秒にする(ADR-032)。読めない文字列は、undefined とする。
  * 小数を含む文字列を、Date に渡さない(ミリ秒までに、丸められる)。秒までを Date.UTC で求め、小数の
  * 先頭の6桁を足す。
  */
@@ -68,7 +68,10 @@ export function toMicros(text: string): number | undefined {
   return Number.isSafeInteger(micros) ? micros : undefined
 }
 
-/** 値が、通信の形式の Message であるかを返す。送信の日時が、日時として読めることも確かめる(DD-28)。 */
+/**
+ * 値が、通信の形式の Message であるかを返す。送信の日時が、日時として読めることも確かめる。
+ * 並びの基準を、数値に直せない項目を、一覧に置けないためである(連番が整数でない場合と、同じ扱い)。
+ */
 export function isWireMessage(value: unknown): value is WireMessage {
   if (!isRecord(value)) {
     return false

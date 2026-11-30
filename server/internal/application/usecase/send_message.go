@@ -72,7 +72,9 @@ func (s *MessageSender) Send(ctx context.Context, in SendMessageInput) (out Send
 	}
 	peer, pair := resolved.user, resolved.pair
 
-	// 送信の頻度を数える(CH-D4、DD-22)。ほかの理由による拒否は、ここより前に返り、数えない。
+	// 送信の頻度を数える(CH-D4)。ほかの理由による拒否は、ここより前に返り、数えない。
+	// 保管済みのメッセージの送り直しであるかは、追記の中でしか分からないため、先に数え、送り直しであれば、
+	// 数えた1回を戻す。
 	limit := s.rules.MessageSendByUser(actor.ID)
 	exceeded, admitted, err := s.limiter.Admit(ctx, s.clock.Now(), limit)
 	if err != nil {

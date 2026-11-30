@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { toMicros } from './wire'
 
-describe('toMicros(DD-11)', () => {
+describe('toMicros(ADR-032)', () => {
   it('日時の文字列を、協定世界時の起点からのマイクロ秒にする。マイクロ秒の桁を、落とさない', () => {
     const base = Date.UTC(2026, 10, 21, 3, 4, 5) * 1000
     expect(toMicros('2026-11-21T03:04:05Z')).toBe(base)

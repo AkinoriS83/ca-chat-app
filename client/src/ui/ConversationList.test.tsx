@@ -101,7 +101,7 @@ describe('会話の一覧(CH-01、CH-05、CH-07)', () => {
   })
 })
 
-describe('一覧から会話を開く(CH-02、CH-09、DD-03)', () => {
+describe('一覧から会話を開く(CH-02、CH-09)', () => {
   it('CH-02: 項目を押すと、識別名を入力せずに、その会話を開く。開いている会話の項目に、印を付ける', async () => {
     const { api } = await withList()
     const bobItem = screen.getAllByTestId('conversation-entry')[1]

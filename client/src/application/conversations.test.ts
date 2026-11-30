@@ -17,7 +17,7 @@ describe('mergeEntry(C-25、ADR-032)', () => {
     expect(handles(mergeEntries([], [...items].reverse()))).toEqual(['carol', 'dave', 'bob'])
   })
 
-  it('日時が同じ会話は、相手の識別名の昇順とする(DD-12)。届いた順に、依らない', () => {
+  it('日時が同じ会話は、相手の識別名の昇順とする。届いた順に、依らない', () => {
     const items = [entry(carol, 1, 10), entry(bob, 1, 10), entry(dave, 1, 10)]
     expect(handles(mergeEntries([], items))).toEqual(['bob', 'carol', 'dave'])
     expect(handles(mergeEntries([], [...items].reverse()))).toEqual(['bob', 'carol', 'dave'])

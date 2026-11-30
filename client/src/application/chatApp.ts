@@ -95,7 +95,7 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  *   送信する。10秒を、改めて待ち始める。
  * - C-10(ADR-011): failed にした後に、完了の応答、配信、拒否の応答が届いた場合も、C-6、C-7 を行う。
  *   その outgoing が既にない場合は、応答を捨てる。送り直しの前の試行の、失敗と時間切れは、捨てる。
- * - C-11(CH-09、DD-13): 別の会話を開いたとき、それまでの会話の状態(outgoing、draft、older を含む)を捨てる。
+ * - C-11(CH-09、CH-04、ADR-032): 別の会話を開いたとき、それまでの会話の状態(outgoing、draft、older を含む)を捨てる。
  *   前の会話に対して、後から届いた結果(履歴、遡る取得、拒否、完了できなかったこと)は、会話に反映しない。
  *   完了の応答だけは、C-25 で、一覧に統合する。認証の拒否は、C-14 による。
  * - C-12(WS-17、CH-09): 開いている会話と同じ相手を、もう一度開いた場合(同じ相手を特定し直して、
@@ -898,7 +898,8 @@ export class ChatApp {
     this.clearAttempt(sendId)
     const attemptId = ++this.lastAttemptId
     const isCurrent = this.currentChecker()
-    // DD-13: その時点の相手を、結果を受ける関数が保持する。
+    // C-11、C-25: その時点の相手を、結果を受ける関数が保持する。会話を切り替えた後に届いた完了の応答を、
+    // 送信した時点の相手として、一覧に統合するためである。
     const peer = conversation.peer
     const session = this.session
 

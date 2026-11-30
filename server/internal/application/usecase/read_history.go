@@ -58,7 +58,8 @@ func (h *HistoryReader) Read(ctx context.Context, in ReadHistoryInput) (out Read
 		return ReadHistoryOutput{Messages: []MessageView{}}, nil
 	}
 
-	// 1回分より1件多く読んで、続きの有無を判定する(ADR-029、DD-18)。
+	// 1回分より1件多く読んで、続きの有無を判定する(ADR-029)。判定を、ポートの実装ではなく、ここに置くのは、
+	// 保管先の adapter と、テスト用の実装の、2箇所に、同じ判定を持たせないためである。
 	messages, err := h.reader.ListMessages(ctx, peer.conversation.ID, position, domain.HistoryPageSize+1)
 	if err != nil {
 		return ReadHistoryOutput{}, err

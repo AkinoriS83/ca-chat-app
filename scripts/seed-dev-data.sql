@@ -1,4 +1,4 @@
--- 動作検証のデータを用意する(ADR-033、詳細設計 7)。scripts/seed-dev-data.sh が、1つのトランザクションで実行する。
+-- 動作検証のデータを用意する(ADR-033。手順は、README.md「動作検証のデータを用意する」)。scripts/seed-dev-data.sh が、1つのトランザクションで実行する。
 -- 指定は、psql の変数(pair_a、pair_b、owner)で受ける。足りない分だけを書く。
 --
 -- 保管先の形(表、項目)と、連番と日時の規則を、保管先の adapter(server/internal/adapter/postgres)とは別に、
