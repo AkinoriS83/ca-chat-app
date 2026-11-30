@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -198,6 +199,7 @@ func unlimited() domain.LimitRules {
 		LoginFailurePerContact:    rule,
 		LoginFailurePerSource:     rule,
 		PeerLookupPerUser:         rule,
+		MessageSendPerUser:        rule,
 	}
 }
 
@@ -599,6 +601,92 @@ func (s *testServer) historyFrom(b *browser, peer string) response {
 	return s.do(http.MethodGet, messagesPath(peer), b.header(), nil)
 }
 
+// conversationsPath は、会話の一覧を取得する操作のパスである。
+const conversationsPath = "/api/direct-conversations"
+
+// listFrom は、b として、会話の一覧を取得する。query は、? から始まるクエリ(空でもよい)である。
+func (s *testServer) listFrom(b *browser, query string) response {
+	s.t.Helper()
+	return s.do(http.MethodGet, conversationsPath+query, b.header(), nil)
+}
+
+// mustListFrom は、一覧の取得が完了することを確かめ、応答を、定めた項目だけを許して読む。
+func (s *testServer) mustListFrom(b *browser, query string) openapi.ConversationList {
+	s.t.Helper()
+	resp := s.listFrom(b, query)
+	if resp.Status != http.StatusOK {
+		s.t.Fatalf("一覧を取得できなかった: %d %s", resp.Status, resp.Body)
+	}
+	var out openapi.ConversationList
+	decodeStrict(s.t, resp.Body, &out)
+	if out.Conversations == nil {
+		s.t.Fatalf("conversations が、配列ではない: %s", resp.Body)
+	}
+	return out
+}
+
+// mustListAll は、一覧を、続きがなくなるまで取得し、取得した順に返す。取得の回数も返す。
+func (s *testServer) mustListAll(b *browser) ([]openapi.ConversationSummary, int) {
+	s.t.Helper()
+	var all []openapi.ConversationSummary
+	query := ""
+	for pages := 1; ; pages++ {
+		page := s.mustListFrom(b, query)
+		all = append(all, page.Conversations...)
+		if page.NextCursor == nil {
+			return all, pages
+		}
+		if *page.NextCursor == "" {
+			s.t.Fatal("nextCursor が、空の文字列である")
+		}
+		query = "?cursor=" + url.QueryEscape(*page.NextCursor)
+	}
+}
+
+// historyPageFrom は、b として、peer との会話の履歴を、クエリを添えて取得し、応答を読む。
+func (s *testServer) historyPageFrom(b *browser, peer, query string) openapi.MessageList {
+	s.t.Helper()
+	resp := s.do(http.MethodGet, messagesPath(peer)+query, b.header(), nil)
+	if resp.Status != http.StatusOK {
+		s.t.Fatalf("履歴を取得できなかった: %d %s", resp.Status, resp.Body)
+	}
+	var out openapi.MessageList
+	decodeStrict(s.t, resp.Body, &out)
+	if out.Messages == nil {
+		s.t.Fatalf("messages が、配列ではない: %s", resp.Body)
+	}
+	return out
+}
+
+// mustSendMany は、actor から peer へ、n 通を送る(件数を満たすデータは、操作で用意する。ADR-033。送信の頻度の上限は、当たらない値である)。
+func (s *testServer) mustSendMany(actor, peer string, n int) []openapi.Message {
+	s.t.Helper()
+	sent := make([]openapi.Message, 0, n)
+	for i := 0; i < n; i++ {
+		sent = append(sent, s.mustSend(actor, peer, fmt.Sprintf("message %03d", i+1)))
+	}
+	return sent
+}
+
+// mustSeedPeers は、相手になるだけの利用者 n 人の行を、保管先に直接作り、識別名を返す(あらかじめ置く利用者と、同じ手段である)。
+// 識別名は、prefix に、2桁の番号を付けたものである。保管する形の秘密は、あらかじめ置く利用者(bob)のものを使う。
+// この利用者では、ログインしない。
+func (s *testServer) mustSeedPeers(prefix string, n int) []string {
+	s.t.Helper()
+	hash := string(presetHash(s.t, "bob"))
+	handles := make([]string, 0, n)
+	for i := 1; i <= n; i++ {
+		handle := fmt.Sprintf("%s%02d", prefix, i)
+		if _, err := s.pool.Exec(context.Background(),
+			"INSERT INTO users (contact, handle, display_name, secret_hash) VALUES ($1, $2, $3, $4)",
+			handle+"@example.com", handle, "Peer "+handle, hash); err != nil {
+			s.t.Fatal(err)
+		}
+		handles = append(handles, handle)
+	}
+	return handles
+}
+
 // sendBodyJSON は、本文の項目を、JSON の表現のまま指定して送る。
 // 対にならないサロゲートのエスケープなど、文字列として正しくない本文を送るために使う。
 func (s *testServer) sendBodyJSON(actor, peer, sendID, bodyJSON string) response {
@@ -718,11 +806,12 @@ type wsClient struct {
 
 // wsEvent は、端末が受け取ったイベントである。
 type wsEvent struct {
-	Type    string
-	SendID  string
-	Message openapi.Message
-	Raw     []byte          // イベントの全体
-	RawMsg  json.RawMessage // message の項目
+	Type     string
+	SendID   string
+	Message  openapi.Message
+	Profiles []openapi.UserProfile // 参加者2人の、識別名と表示名(participantProfiles)
+	Raw      []byte                // イベントの全体
+	RawMsg   json.RawMessage       // message の項目
 }
 
 // realtimeURLOf は、b の、WebSocket の接続先を返す。ログイン状態の識別子を、クエリで添える。
@@ -843,12 +932,14 @@ func (c *wsClient) next() wsEvent {
 	ev := wsEvent{Type: head.Type, Raw: data}
 	if head.Type == "message" {
 		var body struct {
-			Type    string          `json:"type"`
-			Message json.RawMessage `json:"message"`
-			SendID  string          `json:"sendId"`
+			Type     string                `json:"type"`
+			Message  json.RawMessage       `json:"message"`
+			SendID   string                `json:"sendId"`
+			Profiles []openapi.UserProfile `json:"participantProfiles"`
 		}
 		decodeStrict(c.t, data, &body)
 		ev.SendID = body.SendID
+		ev.Profiles = body.Profiles
 		ev.RawMsg = body.Message
 		decodeStrict(c.t, body.Message, &ev.Message)
 	}

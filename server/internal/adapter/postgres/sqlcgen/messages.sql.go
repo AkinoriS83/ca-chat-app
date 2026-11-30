@@ -77,16 +77,64 @@ func (q *Queries) FindMessageBySend(ctx context.Context, arg FindMessageBySendPa
 	return i, err
 }
 
-const listMessages = `-- name: ListMessages :many
+const listLatestMessages = `-- name: ListLatestMessages :many
 SELECT conversation_id, seq, sender_id, send_id, body, sent_at
 FROM messages
 WHERE conversation_id = $1
-ORDER BY seq
+ORDER BY seq DESC
+LIMIT $2
 `
 
-// 仮実装(WS-P4): 会話のすべてのメッセージを、一度に取得する。
-func (q *Queries) ListMessages(ctx context.Context, conversationID pgtype.UUID) ([]Message, error) {
-	rows, err := q.db.Query(ctx, listMessages, conversationID)
+type ListLatestMessagesParams struct {
+	ConversationID pgtype.UUID
+	Limit          int32
+}
+
+// 会話の、最新のメッセージから、新しい順に、件数までを読む。主キーの索引(会話、連番)を、後ろから読む。
+func (q *Queries) ListLatestMessages(ctx context.Context, arg ListLatestMessagesParams) ([]Message, error) {
+	rows, err := q.db.Query(ctx, listLatestMessages, arg.ConversationID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Message
+	for rows.Next() {
+		var i Message
+		if err := rows.Scan(
+			&i.ConversationID,
+			&i.Seq,
+			&i.SenderID,
+			&i.SendID,
+			&i.Body,
+			&i.SentAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMessagesBefore = `-- name: ListMessagesBefore :many
+SELECT conversation_id, seq, sender_id, send_id, body, sent_at
+FROM messages
+WHERE conversation_id = $1 AND seq < $2
+ORDER BY seq DESC
+LIMIT $3
+`
+
+type ListMessagesBeforeParams struct {
+	ConversationID pgtype.UUID
+	Seq            int64
+	Limit          int32
+}
+
+// 会話の、指定した連番より前のメッセージを、新しい順に、件数までを読む。
+func (q *Queries) ListMessagesBefore(ctx context.Context, arg ListMessagesBeforeParams) ([]Message, error) {
+	rows, err := q.db.Query(ctx, listMessagesBefore, arg.ConversationID, arg.Seq, arg.Limit)
 	if err != nil {
 		return nil, err
 	}

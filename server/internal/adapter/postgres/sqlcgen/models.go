@@ -11,9 +11,11 @@ import (
 )
 
 type Conversation struct {
-	ID       pgtype.UUID
-	UserLow  pgtype.UUID
-	UserHigh pgtype.UUID
+	ID             pgtype.UUID
+	UserLow        pgtype.UUID
+	UserHigh       pgtype.UUID
+	LastMessageSeq pgtype.Int8
+	LastMessageAt  pgtype.Timestamptz
 }
 
 type Message struct {

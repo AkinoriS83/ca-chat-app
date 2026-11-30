@@ -12,7 +12,7 @@ import (
 )
 
 // WS-29: 第三者のサイトに置かれたページから、利用者のブラウザを介して、
-// 送信、履歴の取得、リアルタイムの接続を行えない。
+// 送信、履歴の取得、会話の一覧の取得、リアルタイムの接続を行えない(CH-26)。
 func TestOtherOrigin_IsRejected(t *testing.T) {
 	s := startServer(t)
 	const evil = "https://evil.example"
@@ -32,6 +32,10 @@ func TestOtherOrigin_IsRejected(t *testing.T) {
 		history := s.do(http.MethodGet, messagesPath("bob"), headers(origin), nil)
 		requireError(t, history, http.StatusForbidden, "forbidden_origin")
 		requireNoCORS(t, history)
+
+		list := s.do(http.MethodGet, conversationsPath, headers(origin), nil)
+		requireError(t, list, http.StatusForbidden, "forbidden_origin")
+		requireNoCORS(t, list)
 
 		conn, resp, err := s.dial("alice", origin)
 		if err == nil {

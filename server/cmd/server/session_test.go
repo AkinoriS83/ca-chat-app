@@ -237,12 +237,17 @@ func TestInvalidSession_IsRejectedByEveryOperation(t *testing.T) {
 				"ログアウト": s.logout(b),
 				"相手の特定": s.findUser(b, "bob"),
 				"相手の特定(規則を満たさない)": s.findUser(b, "!"),
-				"履歴":            s.historyFrom(b, "bob"),
-				"履歴(自分自身)":      s.historyFrom(b, "alice"),
-				"送信":            s.sendFrom(b, "bob", "hello"),
-				"送信(形式に合わない)":   s.do(http.MethodPost, messagesPath("bob"), b.header(), []byte(`{"sendId":`)),
-				"送信(本文が正しくない)":  s.do(http.MethodPost, messagesPath("bob"), b.header(), []byte(`{"sendId":"x","body":""}`)),
-				"接続先への、通常の GET": s.do(http.MethodGet, strings.TrimPrefix(s.realtimeURLOf(b), "ws"+strings.TrimPrefix(s.url, "http")), b.header(), nil),
+				"履歴":             s.historyFrom(b, "bob"),
+				"履歴(自分自身)":       s.historyFrom(b, "alice"),
+				"履歴(位置が正しくない)":   s.do(http.MethodGet, messagesPath("bob")+"?before=0", b.header(), nil),
+				"履歴(同じ名前の位置が複数)": s.do(http.MethodGet, messagesPath("bob")+"?before=1&before=2", b.header(), nil),
+				"一覧":             s.listFrom(b, ""),
+				"一覧(位置が正しくない)":   s.listFrom(b, "?cursor=x"),
+				"一覧(同じ名前の位置が複数)": s.listFrom(b, "?cursor=x&cursor=y"),
+				"送信":             s.sendFrom(b, "bob", "hello"),
+				"送信(形式に合わない)":    s.do(http.MethodPost, messagesPath("bob"), b.header(), []byte(`{"sendId":`)),
+				"送信(本文が正しくない)":   s.do(http.MethodPost, messagesPath("bob"), b.header(), []byte(`{"sendId":"x","body":""}`)),
+				"接続先への、通常の GET":  s.do(http.MethodGet, strings.TrimPrefix(s.realtimeURLOf(b), "ws"+strings.TrimPrefix(s.url, "http")), b.header(), nil),
 			}
 			for name, resp := range responses {
 				if resp.Status != http.StatusUnauthorized || string(resp.Body) != `{"code":"unauthenticated"}` {

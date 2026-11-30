@@ -1,4 +1,4 @@
-import type { Message } from './model'
+import type { Message, UserProfile } from './model'
 
 /**
  * メッセージを、連番をキーとして加える。同じ連番のものが既にあれば、加えない。
@@ -27,11 +27,11 @@ export function mergeMessages(messages: Message[], incoming: Message[]): Message
   return incoming.reduce(mergeMessage, messages)
 }
 
-/** 配信の participants が、自分と、開いている会話の相手の組に、一致するかを返す。 */
-export function isBetween(participants: string[], self: string, peer: string): boolean {
+/** 配信の参加者が、自分と、開いている会話の相手の組に、一致するかを返す。識別名で比べる。 */
+export function isBetween(participants: UserProfile[], self: string, peer: string): boolean {
   if (participants.length !== 2) {
     return false
   }
-  const [first, second] = participants
+  const [first, second] = participants.map((p) => p.handle)
   return (first === self && second === peer) || (first === peer && second === self)
 }

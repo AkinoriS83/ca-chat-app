@@ -149,17 +149,26 @@ func (h *Hub) Deliver(_ context.Context, now time.Time, participants []domain.Us
 	}
 }
 
-// encodeMessageEvent は、MessageEvent の JSON を組み立てる。
+// encodeMessageEvent は、MessageEvent の JSON を組み立てる。参加者2人の、識別名と表示名を含める(ADR-032)。
 // 送信者が、participants の中に居ない場合は、ok に false を返す。
 func encodeMessageEvent(participants []domain.User, msg domain.Message) (data []byte, ok bool) {
 	message, ok := toMessage(participants, msg)
 	if !ok {
 		return nil, false
 	}
+	// 参加者2人の、識別名と表示名。message.participants と、同じ2人、同じ順(識別名の昇順)とする(ADR-032)。
+	profiles := []openapi.UserProfile{
+		{Handle: participants[0].Handle.String(), DisplayName: participants[0].DisplayName.String()},
+		{Handle: participants[1].Handle.String(), DisplayName: participants[1].DisplayName.String()},
+	}
+	if profiles[0].Handle > profiles[1].Handle {
+		profiles[0], profiles[1] = profiles[1], profiles[0]
+	}
 	data, err := json.Marshal(openapi.MessageEvent{
-		Type:    openapi.MessageEventTypeMessage,
-		Message: message,
-		SendId:  msg.SendID.String(),
+		Type:                openapi.MessageEventTypeMessage,
+		Message:             message,
+		SendId:              msg.SendID.String(),
+		ParticipantProfiles: profiles,
 	})
 	if err != nil {
 		return nil, false

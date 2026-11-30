@@ -5,7 +5,8 @@ import (
 	"time"
 )
 
-// RL-28: 既定値は、仕様「上限」の表の通りである。
+// RL-28、CH-17: 既定値は、「登録とログイン」の仕様「上限」の表と、
+// 「会話の一覧と履歴」の仕様「送信の頻度の上限」の表の通りである。
 func TestDefaultLimitRules(t *testing.T) {
 	want := LimitRules{
 		SignupRequestPerSource:    LimitRule{Count: 10, Window: time.Hour},
@@ -14,6 +15,7 @@ func TestDefaultLimitRules(t *testing.T) {
 		LoginFailurePerContact:    LimitRule{Count: 10, Window: 15 * time.Minute},
 		LoginFailurePerSource:     LimitRule{Count: 30, Window: 15 * time.Minute},
 		PeerLookupPerUser:         LimitRule{Count: 30, Window: time.Hour},
+		MessageSendPerUser:        LimitRule{Count: 30, Window: time.Minute},
 	}
 	if got := DefaultLimitRules(); got != want {
 		t.Fatalf("既定値が違う: %+v", got)
@@ -38,6 +40,7 @@ func TestLimitRules_BuildLimits(t *testing.T) {
 		{rules.LoginFailureByContact(contact), LimitLoginFailurePerContact, "alice@example.com", rules.LoginFailurePerContact, LimitLockout},
 		{rules.LoginFailureBySource("127.0.0.1"), LimitLoginFailurePerSource, "127.0.0.1", rules.LoginFailurePerSource, LimitWindow},
 		{rules.PeerLookupByUser("user-1"), LimitPeerLookupPerUser, "user-1", rules.PeerLookupPerUser, LimitWindow},
+		{rules.MessageSendByUser("user-1"), LimitMessageSendPerUser, "user-1", rules.MessageSendPerUser, LimitWindow},
 	}
 	for _, tt := range tests {
 		t.Run(tt.kind.String(), func(t *testing.T) {

@@ -131,7 +131,7 @@ func TestAppendAndList(t *testing.T) {
 		t.Fatalf("会話が違う: %+v", conv)
 	}
 
-	messages, err := store.ListMessages(ctx, conv.ID)
+	messages, err := store.ListMessages(ctx, conv.ID, domain.HistoryPosition{}, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestListMessages_ReturnsOnlyThatConversation(t *testing.T) {
 	if ac.Seq != 1 {
 		t.Fatalf("連番が、会話ごとではない: %d", ac.Seq)
 	}
-	messages, err := store.ListMessages(ctx, ab.ConversationID)
+	messages, err := store.ListMessages(ctx, ab.ConversationID, domain.HistoryPosition{}, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

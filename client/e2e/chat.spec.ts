@@ -355,3 +355,69 @@ test('多言語対応 手順1〜4、8: 英語のブラウザで、英語の案�
   // 登録した利用者として、ログインできる。
   await login(tab1, dave)
 })
+
+test('会話の一覧と履歴: 一覧に操作なしに現れた会話を、一覧から開き、遡ると、読んでいた位置が保たれる', async ({ browser }) => {
+  const alice = account('Alice_e2e', 'Alice')
+  const bob = account('Bob_e2e', 'Bob')
+  const { page: browser1 } = await registerAndLogin(browser, alice)
+  const { page: browser2 } = await registerAndLogin(browser, bob)
+
+  // bob の一覧には、会話がない(CH-01)。
+  const bobList = browser2.getByRole('navigation', { name: '会話の一覧' })
+  await expect(bobList.getByText('会話はありません')).toBeVisible()
+
+  // alice が、bob を特定して、51通を送る。
+  await openConversation(browser1, bob.handle, bob)
+  for (let i = 1; i <= 51; i++) {
+    await send(browser1, `e2e ${String(i).padStart(3, '0')}`)
+    await expect(bodies(browser1)).toHaveCount(i)
+  }
+
+  // bob の一覧に、操作なしに、alice との会話が現れる(CH-03、CH-04)。
+  const entry = bobList.getByTestId('conversation-entry')
+  await expect(entry).toHaveCount(1)
+  await expect(entry).toContainText(`Alice@${alice.handle}`)
+
+  // 識別名を入力せずに、一覧から開くと、新しい50件が示される(CH-02、CH-10)。
+  await entry.click()
+  await expect(entry).toHaveAttribute('aria-current', 'true')
+  const conversation = browser2.getByRole('region', { name: 'Alice との会話' })
+  await expect(bodies(browser2)).toHaveCount(50)
+  await expect(bodies(browser2).first()).toHaveText('e2e 002')
+  await expect(bodies(browser2).last()).toHaveText('e2e 051')
+
+  // 遡る手段が見えたまま、表示の位置を、先頭から少し送っておく(表示の位置が、先頭でない場合。CH-12)。
+  const scroll = conversation.locator('.conversation-scroll')
+  await scroll.evaluate((element) => {
+    element.scrollTop = 0
+  })
+  const older = conversation.getByRole('button', { name: 'より古いメッセージを取得する' })
+  await expect(older).toBeVisible()
+  await scroll.evaluate((element) => {
+    element.scrollTop = 20
+  })
+  const reading = bodies(browser2).filter({ hasText: 'e2e 003' })
+  const before = await reading.boundingBox()
+
+  // 遡ると、51件が示され、それより古いメッセージがないことが示される。
+  await older.click()
+  await expect(bodies(browser2)).toHaveCount(51)
+  await expect(bodies(browser2).first()).toHaveText('e2e 001')
+  await expect(conversation.getByText('これより古いメッセージはありません')).toBeVisible()
+
+  // 遡る前に見えていたメッセージは、表示の範囲に留まる(CH-12)。
+  const after = await reading.boundingBox()
+  const area = await scroll.boundingBox()
+  if (!before || !after || !area) {
+    throw new Error('表示の位置を、測れない')
+  }
+  expect(Math.abs(after.y - before.y)).toBeLessThan(40)
+  expect(after.y).toBeGreaterThanOrEqual(area.y)
+  expect(after.y + after.height).toBeLessThanOrEqual(area.y + area.height)
+
+  // 再読み込みすると、一覧に、同じ会話が示される(配信から作った項目と、一覧の応答の項目が、食い違わない。ADR-032)。
+  const shown = await entry.textContent()
+  await browser2.reload()
+  await expect(browser2.getByTestId('current-user')).toHaveText('Bob')
+  await expect(bobList.getByTestId('conversation-entry')).toHaveText(shown ?? '')
+})

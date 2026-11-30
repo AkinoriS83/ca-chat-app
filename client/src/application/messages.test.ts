@@ -1,10 +1,20 @@
 import { describe, expect, it } from 'vitest'
 
 import { isBetween, mergeMessage, mergeMessages } from './messages'
-import type { Message } from './model'
+import type { Message, UserProfile } from './model'
+
+function p(...handles: string[]): UserProfile[] {
+  return handles.map((handle) => ({ handle, displayName: handle.toUpperCase() }))
+}
 
 function message(seq: number, body = `m${seq}`): Message {
-  return { seq, sender: { handle: 'alice', displayName: 'Alice' }, body, sentAt: '2026-11-21T03:04:05.123456Z' }
+  return {
+    seq,
+    sender: { handle: 'alice', displayName: 'Alice' },
+    body,
+    sentAt: '2026-11-21T03:04:05.123456Z',
+    sentAtMicros: 1795748645123456,
+  }
 }
 
 function seqs(messages: Message[]): number[] {
@@ -62,16 +72,16 @@ describe('mergeMessages(C-3)', () => {
 
 describe('isBetween(C-4)', () => {
   it('自分と相手の組に、一致する。順は、問わない', () => {
-    expect(isBetween(['alice', 'bob'], 'alice', 'bob')).toBe(true)
-    expect(isBetween(['alice', 'bob'], 'bob', 'alice')).toBe(true)
+    expect(isBetween(p('alice', 'bob'), 'alice', 'bob')).toBe(true)
+    expect(isBetween(p('alice', 'bob'), 'bob', 'alice')).toBe(true)
   })
 
   it('別の組には、一致しない', () => {
-    expect(isBetween(['alice', 'carol'], 'alice', 'bob')).toBe(false)
-    expect(isBetween(['bob', 'carol'], 'alice', 'bob')).toBe(false)
-    expect(isBetween(['alice'], 'alice', 'bob')).toBe(false)
-    expect(isBetween(['alice', 'bob', 'carol'], 'alice', 'bob')).toBe(false)
-    expect(isBetween(['alice', 'alice'], 'alice', 'bob')).toBe(false)
-    expect(isBetween([], 'alice', 'bob')).toBe(false)
+    expect(isBetween(p('alice', 'carol'), 'alice', 'bob')).toBe(false)
+    expect(isBetween(p('bob', 'carol'), 'alice', 'bob')).toBe(false)
+    expect(isBetween(p('alice'), 'alice', 'bob')).toBe(false)
+    expect(isBetween(p('alice', 'bob', 'carol'), 'alice', 'bob')).toBe(false)
+    expect(isBetween(p('alice', 'alice'), 'alice', 'bob')).toBe(false)
+    expect(isBetween(p(), 'alice', 'bob')).toBe(false)
   })
 })

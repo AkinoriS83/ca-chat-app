@@ -103,6 +103,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/direct-conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 会話の一覧を取得する
+         * @description 利用者が参加する、成立した1on1会話を、最後のメッセージの日時が新しい順に、1回分(30件まで)返します。
+         *     最後のメッセージの日時が同じ会話の間は、取得のたびに変わらない順で返します。
+         *     続きがある場合は、`nextCursor` を返します。次の要求の `cursor` に、そのまま添えると、続きの1回分を返します。
+         *     1回に返す件数は、要求では、指定できません。
+         */
+        get: operations["listDirectConversations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/direct-conversations/{peer}/messages": {
         parameters: {
             query?: never;
@@ -115,8 +138,9 @@ export interface paths {
         };
         /**
          * 会話の履歴を読む
-         * @description 相手との1on1会話の、すべてのメッセージを、連番の順に返します。
-         *     仮実装(WS-P4): 分割せずに、一度に返します。
+         * @description 相手との1on1会話の、最新のメッセージから遡って、1回分(50件まで)を、連番の順に返します。
+         *     `before` を添えると、その連番より前のメッセージから、1回分を返します。
+         *     1回に返す件数は、要求では、指定できません。
          *     成立していない会話は、空の一覧を返します。会話は、成立させません。
          */
         get: operations["listDirectMessages"];
@@ -165,6 +189,28 @@ export interface components {
         MessageList: {
             /** @description 連番の順 */
             messages: components["schemas"]["Message"][];
+            /** @description 返したメッセージより古いメッセージが、あるかどうか */
+            hasOlder: boolean;
+        };
+        /** @description 会話の一覧の1件。会話の識別子は、含めない(ADR-030) */
+        ConversationSummary: {
+            peer: components["schemas"]["UserProfile"];
+            /**
+             * Format: int64
+             * @description 最後のメッセージの連番。端末は、会話ごとに、連番が大きい方の情報を採る(ADR-032)
+             */
+            lastMessageSeq: number;
+            /**
+             * Format: date-time
+             * @description 最後のメッセージの、送信の日時(UTC)
+             */
+            lastMessageAt: string;
+        };
+        ConversationList: {
+            /** @description 最後のメッセージの日時が、新しい順 */
+            conversations: components["schemas"]["ConversationSummary"][];
+            /** @description 続きを始める位置。続きがない場合は、含めない。端末は、解釈しない */
+            nextCursor?: string;
         };
         SendMessageRequest: {
             /** @description 送信の識別子。値の検証は、サーバーの内側の層が行う */
@@ -244,6 +290,11 @@ export interface components {
             message: components["schemas"]["Message"];
             /** @description 送信の識別子(ADR-011) */
             sendId: string;
+            /**
+             * @description 会話の参加者2人の、識別名と表示名。順は、`message.participants` と同じ(識別名の昇順)。
+             *     端末は、一覧にない会話の項目を、これから作る(ADR-032)
+             */
+            participantProfiles: components["schemas"]["UserProfile"][];
         };
         /** @description サーバーが、WebSocket で端末に届けるメッセージ */
         ServerEvent: components["schemas"]["ReadyEvent"] | components["schemas"]["MessageEvent"];
@@ -401,9 +452,42 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listDirectConversations: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 取得を始める位置。前の応答の `nextCursor` を、そのまま添える。添えない場合は、先頭から返す。
+                 *     値の検証は、サーバーの内側の層が行う。形式が正しくない値は、`invalid_input` で拒否する。
+                 */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 会話の一覧の1回分 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listDirectMessages: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description この連番より小さい連番のメッセージを、新しい方から、1回分返す。添えない場合は、最新のメッセージから返す。
+                 *     値の検証は、サーバーの内側の層が行う。形式が正しくない値は、`invalid_input` で拒否する。
+                 */
+                before?: string;
+            };
             header?: never;
             path: {
                 /** @description 相手の識別名 */

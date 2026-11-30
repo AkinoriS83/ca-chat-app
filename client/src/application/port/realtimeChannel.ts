@@ -1,9 +1,9 @@
-import type { Message } from '../model'
+import type { Message, UserProfile } from '../model'
 
-/** 配信されたメッセージ。 */
+/** 配信されたメッセージ。一覧の変化を兼ねる(ADR-032)。 */
 export type DeliveredMessage = {
-  /** 会話の参加者2人の識別名。 */
-  participants: string[]
+  /** 会話の参加者2人の、識別名と表示名。識別名の昇順。 */
+  participants: UserProfile[]
   /** 送信の識別子(ADR-011)。 */
   sendId: string
   message: Message

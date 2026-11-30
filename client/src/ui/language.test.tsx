@@ -47,7 +47,7 @@ async function openConversation(context: AppContext, history = [message(1, bob, 
   await happen(() => context.app.findPeer(peer.handle))
   await happen(() => context.api.peerCalls.at(-1)?.resolve({ kind: 'found', peer }))
   await happen(() => context.app.openFoundPeer())
-  await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: history }))
+  await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: history, hasOlder: false }))
 }
 
 /** 選択肢が、2つとも、その言語自身の名前で示され、端末の表示言語が、押された状態であることを確かめる。 */

@@ -1,15 +1,6 @@
-import type { DisplayLanguage, Message, Outgoing } from '../application/model'
-import { formatDateTime } from './dateTime'
+import type { Message, Outgoing } from '../application/model'
+import { formatTimestamp } from './dateTime'
 import { useCatalog } from './useCatalog'
-
-/**
- * 送信の日時を、端末の時刻の基準で、表示言語ごとの表記にする(仕様「日時の表記」)。
- * 日時として読めない値は、そのまま示す。
- */
-function formatSentAt(language: DisplayLanguage, sentAt: string): string {
-  const date = new Date(sentAt)
-  return Number.isNaN(date.getTime()) ? sentAt : formatDateTime(language, date)
-}
 
 type MessageItemProps = {
   message: Message
@@ -31,7 +22,7 @@ export function MessageItem({ message, own }: MessageItemProps) {
     <li className={own ? 'message message-own' : 'message'} data-testid="message">
       <p className="message-meta">
         <span className="message-sender">{message.sender.displayName}</span>
-        <time dateTime={message.sentAt}>{formatSentAt(language, message.sentAt)}</time>
+        <time dateTime={message.sentAt}>{formatTimestamp(language, message.sentAt)}</time>
       </p>
       <p className="message-body">{message.body}</p>
     </li>

@@ -14,6 +14,8 @@ const message = {
   sender: { handle: 'alice', displayName: 'Alice' },
   body: 'hello',
   sentAt: '2026-11-21T03:04:05.123456Z',
+  // 送信の日時を、マイクロ秒の精度のまま、数値にする(ADR-032)。
+  sentAtMicros: 1795230245123456,
 }
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -31,29 +33,29 @@ describe('HttpChatApi', () => {
 
   describe('listMessages', () => {
     it('ログイン状態の識別子を、要求ヘッダーで添えて、履歴を取得する', async () => {
-      fetchMock.mockResolvedValue(jsonResponse(200, { messages: [wireMessage] }))
+      fetchMock.mockResolvedValue(jsonResponse(200, { messages: [wireMessage], hasOlder: true }))
 
-      const result = await api.listMessages('session-1', 'bob')
+      const result = await api.listMessages('session-1', 'bob', null)
 
       expect(fetchMock).toHaveBeenCalledWith('/api/direct-conversations/bob/messages', {
         headers: { 'X-Session-Id': 'session-1' },
       })
       // 通信の形式の Message を、application の Message に詰め替える。
-      expect(result).toEqual({ kind: 'loaded', messages: [message] })
+      expect(result).toEqual({ kind: 'loaded', messages: [message], hasOlder: true })
     })
 
     it('相手の識別名を、パスの1つの要素として符号化する', async () => {
-      fetchMock.mockResolvedValue(jsonResponse(200, { messages: [] }))
+      fetchMock.mockResolvedValue(jsonResponse(200, { messages: [], hasOlder: false }))
 
-      await api.listMessages('session-1', 'a/b?c#d e')
+      await api.listMessages('session-1', 'a/b?c#d e', null)
 
       expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/direct-conversations/a%2Fb%3Fc%23d%20e/messages')
     })
 
     it('空の一覧を、取得できる', async () => {
-      fetchMock.mockResolvedValue(jsonResponse(200, { messages: [] }))
+      fetchMock.mockResolvedValue(jsonResponse(200, { messages: [], hasOlder: false }))
 
-      expect(await api.listMessages('session-1', 'bob')).toEqual({ kind: 'loaded', messages: [] })
+      expect(await api.listMessages('session-1', 'bob', null)).toEqual({ kind: 'loaded', messages: [], hasOlder: false })
     })
 
     it('4xx で、ErrorResponse を得た場合は、「拒否」として、理由を返す(認証の拒否を含む)', async () => {
@@ -67,7 +69,7 @@ describe('HttpChatApi', () => {
       for (const { status, code, want } of cases) {
         fetchMock.mockResolvedValue(jsonResponse(status, { code }))
 
-        expect(await api.listMessages('session-1', 'bob')).toEqual({ kind: 'rejected', code: want })
+        expect(await api.listMessages('session-1', 'bob', null)).toEqual({ kind: 'rejected', code: want })
       }
     })
 
@@ -75,15 +77,15 @@ describe('HttpChatApi', () => {
       for (const status of [500, 502]) {
         fetchMock.mockResolvedValue(jsonResponse(status, { code: 'internal' }))
 
-        expect(await api.listMessages('session-1', 'bob')).toEqual({ kind: 'failed' })
+        expect(await api.listMessages('session-1', 'bob', null)).toEqual({ kind: 'failed' })
       }
       fetchMock.mockResolvedValue(new Response('<html>proxy error</html>', { status: 404 }))
-      expect(await api.listMessages('session-1', 'bob')).toEqual({ kind: 'failed' })
+      expect(await api.listMessages('session-1', 'bob', null)).toEqual({ kind: 'failed' })
     })
 
     it('要求が失敗した場合と、応答が形式に合わない場合は、「取得できなかった」として返す', async () => {
       fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
-      expect(await api.listMessages('session-1', 'bob')).toEqual({ kind: 'failed' })
+      expect(await api.listMessages('session-1', 'bob', null)).toEqual({ kind: 'failed' })
 
       const malformed: unknown[] = [
         null,
@@ -97,11 +99,90 @@ describe('HttpChatApi', () => {
       ]
       for (const body of malformed) {
         fetchMock.mockResolvedValue(jsonResponse(200, body))
-        expect(await api.listMessages('session-1', 'bob')).toEqual({ kind: 'failed' })
+        expect(await api.listMessages('session-1', 'bob', null)).toEqual({ kind: 'failed' })
       }
 
       fetchMock.mockResolvedValue(new Response('<html>proxy error</html>', { status: 200 }))
-      expect(await api.listMessages('session-1', 'bob')).toEqual({ kind: 'failed' })
+      expect(await api.listMessages('session-1', 'bob', null)).toEqual({ kind: 'failed' })
+    })
+  })
+
+  describe('listMessages(位置と、続きの有無)', () => {
+    it('位置を、10進の文字列で、クエリに添える(ADR-029)', async () => {
+      fetchMock.mockResolvedValue(jsonResponse(200, { messages: [], hasOlder: false }))
+
+      await api.listMessages('session-1', 'bob', 51)
+
+      expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/direct-conversations/bob/messages?before=51')
+    })
+
+    it('hasOlder が、真偽の値でない応答と、日時として読めない送信の日時は、形式に合わない', async () => {
+      for (const body of [
+        { messages: [] },
+        { messages: [], hasOlder: 'false' },
+        { messages: [{ ...wireMessage, sentAt: '2026-11-21 03:04:05' }], hasOlder: false },
+        { messages: [{ ...wireMessage, sentAt: '2026-11-21T12:04:05+09:00' }], hasOlder: false },
+      ]) {
+        fetchMock.mockResolvedValue(jsonResponse(200, body))
+        expect(await api.listMessages('session-1', 'bob', null)).toEqual({ kind: 'failed' })
+      }
+    })
+  })
+
+  describe('listConversations', () => {
+    const wireSummary = { peer: { handle: 'bob', displayName: 'Bob' }, lastMessageSeq: 7, lastMessageAt: '2026-11-21T03:04:05.1Z' }
+
+    it('一覧を取得し、項目に詰め替える。位置は、解釈せずに、そのまま返す', async () => {
+      fetchMock.mockResolvedValue(jsonResponse(200, { conversations: [wireSummary], nextCursor: '123_abc' }))
+
+      const result = await api.listConversations('session-1', null)
+
+      expect(fetchMock).toHaveBeenCalledWith('/api/direct-conversations', { headers: { 'X-Session-Id': 'session-1' } })
+      expect(result).toEqual({
+        kind: 'loaded',
+        entries: [
+          {
+            peer: { handle: 'bob', displayName: 'Bob' },
+            lastMessageSeq: 7,
+            lastMessageAt: '2026-11-21T03:04:05.1Z',
+            lastMessageAtMicros: 1795230245100000,
+          },
+        ],
+        nextCursor: '123_abc',
+      })
+    })
+
+    it('続きの位置を、符号化して、クエリに添える。続きがない応答では、null を返す', async () => {
+      fetchMock.mockResolvedValue(jsonResponse(200, { conversations: [] }))
+
+      const result = await api.listConversations('session-1', 'a&b=c d')
+
+      expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/direct-conversations?cursor=a%26b%3Dc%20d')
+      expect(result).toEqual({ kind: 'loaded', entries: [], nextCursor: null })
+    })
+
+    it('4xx で、ErrorResponse を得た場合は、拒否として返す', async () => {
+      fetchMock.mockResolvedValue(jsonResponse(401, { code: 'unauthenticated' }))
+      expect(await api.listConversations('session-1', null)).toEqual({ kind: 'rejected', code: 'unauthenticated' })
+    })
+
+    it('形式に合わない応答と、要求の失敗は、完了できなかったこととして返す', async () => {
+      for (const body of [
+        {},
+        { conversations: null },
+        { conversations: [{ ...wireSummary, lastMessageSeq: '7' }] },
+        { conversations: [{ ...wireSummary, lastMessageAt: 'not-a-date' }] },
+        { conversations: [{ ...wireSummary, peer: { handle: 'bob' } }] },
+        { conversations: [], nextCursor: '' },
+        { conversations: [], nextCursor: 1 },
+      ]) {
+        fetchMock.mockResolvedValue(jsonResponse(200, body))
+        expect(await api.listConversations('session-1', null)).toEqual({ kind: 'failed' })
+      }
+      fetchMock.mockResolvedValue(jsonResponse(500, { code: 'internal' }))
+      expect(await api.listConversations('session-1', null)).toEqual({ kind: 'failed' })
+      fetchMock.mockRejectedValue(new TypeError('network'))
+      expect(await api.listConversations('session-1', null)).toEqual({ kind: 'failed' })
     })
   })
 

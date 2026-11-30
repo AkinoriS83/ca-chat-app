@@ -1,6 +1,13 @@
 // 通信の形式(生成した型)の値を、検査して、application の型に詰め替える。
 // 応答とイベントは、形式に合わないことがありうる(中継の応答、版の食い違いなど)ため、形を確かめる。
-import type { DisplayLanguage, InputField, Message, RejectionCode, UserProfile } from '../application/model'
+import type {
+  ConversationEntry,
+  DisplayLanguage,
+  InputField,
+  Message,
+  RejectionCode,
+  UserProfile,
+} from '../application/model'
 import type { SessionInfo } from '../application/port/authApi'
 import type { components } from './generated/openapi'
 
@@ -9,6 +16,7 @@ type WireErrorCode = components['schemas']['ErrorCode']
 type WireInputField = components['schemas']['InputField']
 type WireUserProfile = components['schemas']['UserProfile']
 type WireSession = components['schemas']['Session']
+type WireConversationSummary = components['schemas']['ConversationSummary']
 
 /** ログイン状態の識別子を添える、要求ヘッダーの名前(ADR-014)。サーバー(httpapi)と、同じ値を持つ。 */
 export const sessionIdHeader = 'X-Session-Id'
@@ -31,7 +39,39 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** 値が、通信の形式の Message であるかを返す。 */
+// 受け付ける日時の形: YYYY-MM-DDThh:mm:ss、省いてよい小数(1〜9桁)、Z。サーバーは、協定世界時(Z)で返す。
+// 時刻の基準との差(±hh:mm)を伴う形は、受け付けない(サーバーが返さない形のための、計算を持たない)。
+const wireDateTime = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?Z$/
+
+/**
+ * 日時の文字列を、協定世界時の起点からのマイクロ秒にする(ADR-032)。読めない文字列は、undefined とする。
+ * 小数を含む文字列を、Date に渡さない(ミリ秒までに、丸められる)。秒までを Date.UTC で求め、小数の
+ * 先頭の6桁を足す。
+ */
+export function toMicros(text: string): number | undefined {
+  const match = wireDateTime.exec(text)
+  if (!match) {
+    return undefined
+  }
+  const [, year, month, day, hour, minute, second, fraction = ''] = match.map((part) => part ?? '')
+  const fields = [year, month, day, hour, minute, second].map(Number)
+  const [y = 0, mo = 0, d = 0, h = 0, mi = 0, se = 0] = fields
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 59) {
+    return undefined
+  }
+  const millis = Date.UTC(y, mo - 1, d, h, mi, se)
+  // 日付の繰り上がり(2月30日など)は、読めない日時とする。
+  if (new Date(millis).getUTCDate() !== d) {
+    return undefined
+  }
+  const micros = millis * 1000 + Number(fraction.padEnd(6, '0').slice(0, 6))
+  return Number.isSafeInteger(micros) ? micros : undefined
+}
+
+/**
+ * 値が、通信の形式の Message であるかを返す。送信の日時が、日時として読めることも確かめる。
+ * 並びの基準を、数値に直せない項目を、一覧に置けないためである(連番が整数でない場合と、同じ扱い)。
+ */
 export function isWireMessage(value: unknown): value is WireMessage {
   if (!isRecord(value)) {
     return false
@@ -46,7 +86,8 @@ export function isWireMessage(value: unknown): value is WireMessage {
     typeof sender.handle === 'string' &&
     typeof sender.displayName === 'string' &&
     typeof body === 'string' &&
-    typeof sentAt === 'string'
+    typeof sentAt === 'string' &&
+    toMicros(sentAt) !== undefined
   )
 }
 
@@ -57,6 +98,7 @@ export function toMessage(wire: WireMessage): Message {
     sender: { handle: wire.sender.handle, displayName: wire.sender.displayName },
     body: wire.body,
     sentAt: wire.sentAt,
+    sentAtMicros: toMicros(wire.sentAt) ?? 0,
   }
 }
 
@@ -68,6 +110,31 @@ export function isWireUserProfile(value: unknown): value is WireUserProfile {
 /** 通信の形式の UserProfile を、application の UserProfile に詰め替える。識別名と表示名だけを写す。 */
 export function toUserProfile(wire: WireUserProfile): UserProfile {
   return { handle: wire.handle, displayName: wire.displayName }
+}
+
+/** 値が、通信の形式の ConversationSummary であるかを返す。 */
+export function isWireConversationSummary(value: unknown): value is WireConversationSummary {
+  if (!isRecord(value)) {
+    return false
+  }
+  const { peer, lastMessageSeq, lastMessageAt } = value
+  return (
+    isWireUserProfile(peer) &&
+    typeof lastMessageSeq === 'number' &&
+    Number.isSafeInteger(lastMessageSeq) &&
+    typeof lastMessageAt === 'string' &&
+    toMicros(lastMessageAt) !== undefined
+  )
+}
+
+/** 通信の形式の ConversationSummary を、application の ConversationEntry に詰め替える。 */
+export function toConversationEntry(wire: WireConversationSummary): ConversationEntry {
+  return {
+    peer: toUserProfile(wire.peer),
+    lastMessageSeq: wire.lastMessageSeq,
+    lastMessageAt: wire.lastMessageAt,
+    lastMessageAtMicros: toMicros(wire.lastMessageAt) ?? 0,
+  }
 }
 
 /** 値が、通信の形式の Session であるかを返す。 */

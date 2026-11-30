@@ -107,7 +107,7 @@ func TestDeliver_EncodesMessageEvent(t *testing.T) {
 	s := newRecordingSink()
 	hub.Register(ctx, sessionOf(bob), s)
 
-	// 参加者の順は、識別子の順(bob、alice)で渡す。participants は、識別名の昇順になる。
+	// 参加者の順は、識別子の順(bob、alice)で渡す。participants と participantProfiles は、識別名の昇順になる。
 	hub.Deliver(ctx, testNow, []domain.User{bob, alice}, testMessage(alice, "line1\nline2 <b>"))
 
 	var got map[string]any
@@ -123,6 +123,11 @@ func TestDeliver_EncodesMessageEvent(t *testing.T) {
 			"sender":       map[string]any{"handle": "alice", "displayName": "Alice"},
 			"body":         "line1\nline2 <b>",
 			"sentAt":       "2026-11-20T18:04:05.123456Z", // UTC にして表す
+		},
+		// 参加者2人の、識別名と表示名(ADR-032)。
+		"participantProfiles": []any{
+			map[string]any{"handle": "alice", "displayName": "Alice"},
+			map[string]any{"handle": "bob", "displayName": "Bob"},
 		},
 	}
 	gotJSON, _ := json.Marshal(got)

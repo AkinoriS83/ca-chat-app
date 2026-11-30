@@ -37,3 +37,12 @@ export function formatDateTime(language: DisplayLanguage, date: Date): string {
     }
   }
 }
+
+/**
+ * 通信で受けた日時の文字列を、端末の時刻の基準で、表示言語ごとの表記にする。
+ * 日時として読めない値は、そのまま示す。メッセージの送信の日時と、一覧の、最後のメッセージの日時が使う。
+ */
+export function formatTimestamp(language: DisplayLanguage, text: string): string {
+  const date = new Date(text)
+  return Number.isNaN(date.getTime()) ? text : formatDateTime(language, date)
+}

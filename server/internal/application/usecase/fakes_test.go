@@ -1,8 +1,10 @@
 package usecase
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -104,9 +106,16 @@ type fakeStore struct {
 
 	findDirectErr error // FindDirect が返すエラー
 	listErr       error // ListMessages が返すエラー
-	appendErr     error // AppendMessage が返すエラー
-	commitErr     error // fn が成功した後に、InTransaction が返すエラー(確定の失敗)
-	findErr       error // FindMessageBySend が返すエラー
+	listConvErr   error // ListDirectConversations が返すエラー
+
+	// 会話ごとの、最後のメッセージ(ADR-031)。AppendMessage が改める。
+	lastMessages map[domain.ConversationID]domain.Message
+	// 読み取りに渡された、位置と件数。
+	historyReads []historyRead
+	listReads    []listRead
+	appendErr    error // AppendMessage が返すエラー
+	commitErr    error // fn が成功した後に、InTransaction が返すエラー(確定の失敗)
+	findErr      error // FindMessageBySend が返すエラー
 
 	inTx  bool
 	calls []string // トランザクションの中で呼ばれた操作
@@ -118,8 +127,22 @@ type fakeStore struct {
 	createUserErr error // CreateUser が返すエラー
 }
 
+type historyRead struct {
+	position domain.HistoryPosition
+	limit    int
+}
+
+type listRead struct {
+	user     domain.UserID
+	position domain.ConversationListPosition
+	limit    int
+}
+
 func newFakeStore() *fakeStore {
-	return &fakeStore{now: time.Date(2026, 11, 21, 3, 4, 5, 123456000, time.UTC)}
+	return &fakeStore{
+		now:          time.Date(2026, 11, 21, 3, 4, 5, 123456000, time.UTC),
+		lastMessages: map[domain.ConversationID]domain.Message{},
+	}
 }
 
 func (f *fakeStore) FindDirect(_ context.Context, pair domain.DirectPair) (domain.Conversation, bool, error) {
@@ -134,15 +157,68 @@ func (f *fakeStore) FindDirect(_ context.Context, pair domain.DirectPair) (domai
 	return domain.Conversation{}, false, nil
 }
 
-func (f *fakeStore) ListMessages(_ context.Context, id domain.ConversationID) ([]domain.Message, error) {
+func (f *fakeStore) ListMessages(_ context.Context, id domain.ConversationID, position domain.HistoryPosition, limit int) ([]domain.Message, error) {
+	f.historyReads = append(f.historyReads, historyRead{position: position, limit: limit})
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
 	var out []domain.Message
 	for _, m := range f.messages {
-		if m.ConversationID == id {
+		if m.ConversationID == id && (position.Before == 0 || m.Seq < position.Before) {
 			out = append(out, m)
 		}
+	}
+	slices.SortFunc(out, func(a, b domain.Message) int { return cmp.Compare(a.Seq, b.Seq) })
+	if len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out, nil
+}
+
+// ListDirectConversations は、ポートのコメントの通りに並べる(日時の降順、会話の識別子の降順)。
+func (f *fakeStore) ListDirectConversations(_ context.Context, user domain.UserID, position domain.ConversationListPosition, limit int) ([]domain.ConversationSummary, error) {
+	f.listReads = append(f.listReads, listRead{user: user, position: position, limit: limit})
+	if f.listConvErr != nil {
+		return nil, f.listConvErr
+	}
+	var out []domain.ConversationSummary
+	for _, c := range f.conversations {
+		last, ok := f.lastMessages[c.ID]
+		if !ok {
+			continue
+		}
+		var peerID domain.UserID
+		switch user {
+		case c.Pair.Low():
+			peerID = c.Pair.High()
+		case c.Pair.High():
+			peerID = c.Pair.Low()
+		default:
+			continue
+		}
+		var peer domain.User
+		for _, u := range f.accounts.users {
+			if u.ID == peerID {
+				peer = u
+			}
+		}
+		out = append(out, domain.ConversationSummary{ID: c.ID, Peer: peer, LastMessageSeq: last.Seq, LastMessageAt: last.SentAt})
+	}
+	order := func(at time.Time, id domain.ConversationID) func(o domain.ConversationSummary) int {
+		return func(o domain.ConversationSummary) int {
+			if c := o.LastMessageAt.Compare(at); c != 0 {
+				return -c
+			}
+			return -cmp.Compare(o.ID, id)
+		}
+	}
+	slices.SortFunc(out, func(a, b domain.ConversationSummary) int { return order(b.LastMessageAt, b.ID)(a) })
+	if position.ID != "" {
+		after := order(position.LastMessageAt, position.ID)
+		out = slices.DeleteFunc(out, func(o domain.ConversationSummary) bool { return after(o) <= 0 })
+	}
+	if len(out) > limit {
+		out = out[:limit]
 	}
 	return out, nil
 }
@@ -201,6 +277,7 @@ func (f *fakeStore) AppendMessage(_ context.Context, id domain.ConversationID, s
 	}
 	msg := domain.Message{ConversationID: id, Seq: seq, SenderID: sender, SendID: sendID, Body: body, SentAt: f.now}
 	f.messages = append(f.messages, msg)
+	f.lastMessages[id] = msg
 	return msg, nil
 }
 
@@ -387,8 +464,9 @@ func (f *fakeEvents) count(kind domain.EventKind) int {
 // fakeLimiter は、port.AttemptLimiter の、テスト用の実装である。
 // 結果は、テストが指定する。数え方は、ratelimit のテストで確かめる。
 type fakeLimiter struct {
-	exceeded map[domain.LimitKind]bool // 上限に達している種類
-	err      error
+	exceeded   map[domain.LimitKind]bool // 上限に達している種類
+	err        error
+	forgiveErr error // Forgive だけが返すエラー
 
 	admitted []domain.Limit // 数えたもの
 	forgiven []domain.Limit
@@ -414,9 +492,23 @@ func (f *fakeLimiter) Admit(_ context.Context, now time.Time, limits ...domain.L
 	return domain.Limit{}, true, nil
 }
 
+// admittedOf は、数えたもののうち、指定した種類のものを、数えた順に返す。
+func (f *fakeLimiter) admittedOf(kind domain.LimitKind) []domain.Limit {
+	var out []domain.Limit
+	for _, l := range f.admitted {
+		if l.Kind == kind {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
 func (f *fakeLimiter) Forgive(_ context.Context, limit domain.Limit) error {
 	if f.err != nil {
 		return f.err
+	}
+	if f.forgiveErr != nil {
+		return f.forgiveErr
 	}
 	f.forgiven = append(f.forgiven, limit)
 	return nil
@@ -799,6 +891,10 @@ func (w *world) messageSender() *MessageSender {
 
 func (w *world) historyReader() *HistoryReader {
 	return NewHistoryReader(w.gate, w.users, w.store, w.limiter, w.rules, w.clock, w.events)
+}
+
+func (w *world) conversationLister() *ConversationLister {
+	return NewConversationLister(w.gate, w.store, w.events)
 }
 
 func (w *world) peerFinder() *PeerFinder {

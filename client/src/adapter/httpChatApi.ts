@@ -1,6 +1,23 @@
-import type { ChatApi, FindPeerResult, HistoryResult, SendRequest, SendResult } from '../application/port/chatApi'
+import type {
+  ChatApi,
+  ConversationListResult,
+  FindPeerResult,
+  HistoryResult,
+  SendRequest,
+  SendResult,
+} from '../application/port/chatApi'
 import type { components } from './generated/openapi'
-import { isRecord, isWireMessage, isWireUserProfile, sessionIdHeader, toMessage, toRejection, toUserProfile } from './wire'
+import {
+  isRecord,
+  isWireConversationSummary,
+  isWireMessage,
+  isWireUserProfile,
+  sessionIdHeader,
+  toConversationEntry,
+  toMessage,
+  toRejection,
+  toUserProfile,
+} from './wire'
 
 type SendMessageRequest = components['schemas']['SendMessageRequest']
 
@@ -37,18 +54,53 @@ export class HttpChatApi implements ChatApi {
     }
   }
 
-  /** 仮実装(WS-P4): 会話のすべてのメッセージを、一度に取得する。 */
-  async listMessages(sessionId: string, peer: string): Promise<HistoryResult> {
+  /** 会話の一覧を、1回分取得する(ADR-029)。位置は、解釈せずに、そのまま添える。 */
+  async listConversations(sessionId: string, cursor: string | null): Promise<ConversationListResult> {
+    const query = cursor === null ? '' : `?cursor=${encodeURIComponent(cursor)}`
     try {
-      const response = await fetch(messagesUrl(peer), {
+      const response = await fetch(`/api/direct-conversations${query}`, {
         headers: { [sessionIdHeader]: sessionId },
       })
       if (response.status === 200) {
         const body: unknown = await response.json()
-        if (!isRecord(body) || !Array.isArray(body.messages) || !body.messages.every(isWireMessage)) {
+        if (!isRecord(body) || !Array.isArray(body.conversations) || !body.conversations.every(isWireConversationSummary)) {
           return { kind: 'failed' }
         }
-        return { kind: 'loaded', messages: body.messages.map(toMessage) }
+        const { nextCursor } = body
+        if (nextCursor !== undefined && (typeof nextCursor !== 'string' || nextCursor === '')) {
+          return { kind: 'failed' }
+        }
+        return {
+          kind: 'loaded',
+          entries: body.conversations.map(toConversationEntry),
+          nextCursor: nextCursor ?? null,
+        }
+      }
+      const rejection = await toRejection(response)
+      return rejection ? { kind: 'rejected', code: rejection.code } : { kind: 'failed' }
+    } catch {
+      return { kind: 'failed' }
+    }
+  }
+
+  /** 履歴を、1回分取得する(ADR-029)。before は、この連番より前から読む指定である。 */
+  async listMessages(sessionId: string, peer: string, before: number | null): Promise<HistoryResult> {
+    const query = before === null ? '' : `?before=${String(before)}`
+    try {
+      const response = await fetch(`${messagesUrl(peer)}${query}`, {
+        headers: { [sessionIdHeader]: sessionId },
+      })
+      if (response.status === 200) {
+        const body: unknown = await response.json()
+        if (
+          !isRecord(body) ||
+          !Array.isArray(body.messages) ||
+          !body.messages.every(isWireMessage) ||
+          typeof body.hasOlder !== 'boolean'
+        ) {
+          return { kind: 'failed' }
+        }
+        return { kind: 'loaded', messages: body.messages.map(toMessage), hasOlder: body.hasOlder }
       }
       const rejection = await toRejection(response)
       return rejection ? { kind: 'rejected', code: rejection.code } : { kind: 'failed' }

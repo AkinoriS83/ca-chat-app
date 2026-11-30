@@ -82,6 +82,19 @@ func failureCases() []failureCase {
 		_, err := w.historyReader().Read(ctx, ReadHistoryInput{Actor: as("alice"), Source: source, Peer: "bob"})
 		return err
 	}
+	listConversations := func(_ *testing.T, w *world) error {
+		w.loginAll()
+		_, err := w.conversationLister().List(ctx, ListConversationsInput{Actor: as("alice"), Source: source})
+		return err
+	}
+	resend := func(_ *testing.T, w *world) error {
+		w.loginAll()
+		// 保管済みのメッセージの送り直し。数えた1回を戻す手順(Forgive)まで進む。
+		w.store.conversations = append(w.store.conversations, domain.Conversation{ID: "c0000000-0000-4000-8000-000000000001", Pair: mustPair(alice.ID, bob.ID)})
+		w.store.messages = append(w.store.messages, domain.Message{ConversationID: "c0000000-0000-4000-8000-000000000001", Seq: 1, SenderID: alice.ID, SendID: domain.RestoreSendID(sendID1), Body: domain.RestoreBody("hello")})
+		_, err := w.messageSender().Send(ctx, SendMessageInput{Actor: as("alice"), Source: source, Peer: "bob", SendID: sendID1, Body: "hello"})
+		return err
+	}
 	send := func(_ *testing.T, w *world) error {
 		w.loginAll()
 		_, err := w.messageSender().Send(ctx, SendMessageInput{Actor: as("alice"), Source: source, Peer: "bob", SendID: sendID1, Body: "hello"})
@@ -128,6 +141,10 @@ func failureCases() []failureCase {
 		{"履歴/会話", "read history", func(w *world) { w.store.findDirectErr = errBoom }, readHistory},
 		{"履歴/メッセージ", "read history", func(w *world) { w.store.listErr = errBoom }, readHistory},
 
+		{"一覧/確認", "list conversations", func(w *world) { w.sessions.findErr = errBoom }, listConversations},
+		{"一覧/会話", "list conversations", func(w *world) { w.store.listConvErr = errBoom }, listConversations},
+
+		{"送信/送り直しで、数えた1回を戻す", "send message", func(w *world) { w.limiter.forgiveErr = errBoom }, resend},
 		{"送信/確認", "send message", func(w *world) { w.sessions.findErr = errBoom }, send},
 		{"送信/利用者", "send message", func(w *world) { w.users.err = errBoom }, send},
 		{"送信/上限", "send message", func(w *world) { w.limiter.err = errBoom }, send},

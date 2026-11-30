@@ -54,7 +54,7 @@ func TestSend_CompletesWithStoredMessage(t *testing.T) {
 	s.requireStored(1, 1)
 }
 
-// WS-04、WS-20: 接続のない bob が、後から、履歴として読める。
+// WS-04: 接続のない bob が、後から、履歴として読める(WS-20 は、CH-10 が代わる。conversation_list_test.go)。
 // 履歴は、連番の順で、送信者の表示名と日時を持つ。
 func TestHistory_ReturnsAllMessagesInOrder(t *testing.T) {
 	s := startServer(t)
@@ -93,7 +93,7 @@ func TestHistory_UnestablishedConversation(t *testing.T) {
 
 	resp := s.history("alice", "bob")
 
-	if resp.Status != http.StatusOK || string(resp.Body) != `{"messages":[]}` {
+	if resp.Status != http.StatusOK || string(resp.Body) != `{"hasOlder":false,"messages":[]}` {
 		t.Fatalf("空の一覧ではない: %d %s", resp.Status, resp.Body)
 	}
 	s.requireStored(0, 0)
