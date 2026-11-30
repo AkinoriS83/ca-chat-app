@@ -92,8 +92,9 @@ func TestPeerLookup_IsCountedByAllThreeOperations(t *testing.T) {
 	_, err := w.historyReader().Read(ctx, ReadHistoryInput{Actor: as("alice"), Source: source, Peer: "nobody"})
 	requireRejection(t, err, NotFound)
 
-	if !reflect.DeepEqual(w.limiter.admitted, []domain.Limit{want, want, want, want}) {
-		t.Fatalf("数えたものが違う: %+v", w.limiter.admitted)
+	// 送信は、送信の頻度の上限にも数えられる。ここでは、相手の特定の上限だけを見る。
+	if got := w.limiter.admittedOf(domain.LimitPeerLookupPerUser); !reflect.DeepEqual(got, []domain.Limit{want, want, want, want}) {
+		t.Fatalf("数えたものが違う: %+v", got)
 	}
 
 	// 会話が成立した後は、その相手を指定した要求を、数えない。
@@ -111,8 +112,8 @@ func TestPeerLookup_IsCountedByAllThreeOperations(t *testing.T) {
 	if _, err := w.historyReader().Read(ctx, ReadHistoryInput{Actor: as("bob"), Source: source, Peer: "alice"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(w.limiter.admitted) != 0 {
-		t.Fatalf("成立した会話がある相手を指定した要求を、数えた: %+v", w.limiter.admitted)
+	if got := w.limiter.admittedOf(domain.LimitPeerLookupPerUser); len(got) != 0 {
+		t.Fatalf("成立した会話がある相手を指定した要求を、数えた: %+v", got)
 	}
 }
 

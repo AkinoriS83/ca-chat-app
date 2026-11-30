@@ -8,3 +8,13 @@
 - 検査の道具が、違反のほかの理由(設定の誤り、型検査の失敗など)で失敗した場合も、記録される。違反として数えるかどうかは、出力で判断する。
 
 ## 記録
+
+## 2026-11-30T21:12:09+09:00 サーバー(depguard)
+
+```
+internal/application/usecase/paging_test.go:6:2: import 'fmt' is not allowed from list 'application-usecase' (depguard)
+	"fmt"
+	^
+1 issues:
+* depguard: 1
+```

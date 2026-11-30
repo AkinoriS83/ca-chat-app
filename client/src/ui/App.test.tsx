@@ -70,7 +70,7 @@ async function openConversation(history = [] as ReturnType<typeof message>[]) {
   const context = await signedIn()
   await happen(() => context.realtime.latest.listener.onReady())
   await findAndOpen(context, 'bob')
-  await happen(() => context.api.historyCalls[0]?.resolve({ kind: 'loaded', messages: history }))
+  await happen(() => context.api.historyCalls[0]?.resolve({ kind: 'loaded', messages: history, hasOlder: false }))
   return context
 }
 
@@ -129,7 +129,7 @@ describe('ログイン(RL-12、RL-13)', () => {
 
     expect(screen.getByTestId('current-user').textContent).toBe('Alice')
     expect(screen.queryByLabelText(secretLabel)).toBeNull()
-    expect(screen.getByText('相手の識別名を入力して、探してください。')).toBeTruthy()
+    expect(screen.getByText('会話を選ぶか、相手の識別名を入力して、探してください。')).toBeTruthy()
   })
 
   it('失敗の理由は、区別せずに示す。入力は、保つ', async () => {
@@ -386,7 +386,7 @@ describe('相手の特定(RL-24〜RL-26、RL-31)', () => {
 
     click('会話を開く')
     expect(screen.getByRole('region', { name: 'Bob S. との会話' })).toBeTruthy()
-    expect(api.historyCalls[0]?.request).toEqual({ sessionId: 'session-alice', peer: 'Bob_Smith' })
+    expect(api.historyCalls[0]?.request).toEqual({ sessionId: 'session-alice', peer: 'Bob_Smith', before: null })
   })
 
   it('見つからない場合、自分自身の場合、上限の場合の、理由を示す。候補は、示さない', async () => {
@@ -437,7 +437,7 @@ describe('画面の構造やプログラムとして解釈されうる表示名�
 
     click('会話を開く')
     await happen(() =>
-      api.historyCalls[0]?.resolve({ kind: 'loaded', messages: [message(1, { handle: 'peer', displayName: markup }, 'hello')] }),
+      api.historyCalls[0]?.resolve({ kind: 'loaded', messages: [message(1, { handle: 'peer', displayName: markup }, 'hello')], hasOlder: false }),
     )
 
     expect(screen.getByTestId('conversation-peer').textContent).toContain(markup)
@@ -520,7 +520,7 @@ describe('会話', () => {
 
     click('取得し直す')
     expect(screen.getByText('履歴を取得しています…')).toBeTruthy()
-    await happen(() => api.historyCalls[1]?.resolve({ kind: 'loaded', messages: [message(1, bob, '取得できた')] }))
+    await happen(() => api.historyCalls[1]?.resolve({ kind: 'loaded', messages: [message(1, bob, '取得できた')], hasOlder: false }))
 
     expect(screen.getByText('取得できた')).toBeTruthy()
     expect(screen.queryByText('履歴を取得できませんでした。')).toBeNull()
@@ -699,7 +699,8 @@ describe('拒否(WS-40)', () => {
       { code: 'invalid_input', text: '入力が正しくないため、送信できませんでした。' },
       { code: 'invalid_peer', text: 'この相手には、送信できません。' },
       { code: 'not_found', text: '相手が見つからないため、送信できませんでした。' },
-      { code: 'rate_limited', text: '新しい相手への操作の、回数の上限を超えました。時間をおいて、やり直してください。' },
+      // DD-27: 相手の特定の上限と、送信の頻度の上限の、どちらにも当たる文(CH-19)。
+      { code: 'rate_limited', text: '操作の回数の上限を超えたため、送信できませんでした。時間をおいて、やり直してください。' },
       { code: 'other', text: '送信が拒否されました。' },
     ] as const
     const { api } = await openConversation()

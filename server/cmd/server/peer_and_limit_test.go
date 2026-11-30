@@ -30,7 +30,7 @@ func TestFindUser_ReturnsHandleAsRegistered(t *testing.T) {
 	s.requireStored(0, 0)
 
 	// 大文字と小文字を違えた指定でも、同じ会話を開き、送信できる。
-	if got := s.historyFrom(alice, "dave_01"); got.Status != http.StatusOK || string(got.Body) != `{"messages":[]}` {
+	if got := s.historyFrom(alice, "dave_01"); got.Status != http.StatusOK || string(got.Body) != `{"hasOlder":false,"messages":[]}` {
 		t.Fatalf("履歴の応答が違う: %d %s", got.Status, got.Body)
 	}
 	sent := s.sendFrom(alice, "DAVE_01", "hello dave")
@@ -369,6 +369,14 @@ func TestLimit_PeerLookupPerUser(t *testing.T) {
 	if resp := s.sendFrom(alice, "bob", "still talking"); resp.Status != http.StatusOK {
 		t.Fatalf("成立した会話への送信が、拒否された: %d", resp.Status)
 	}
+	// CH-02: 一覧の取得と、一覧から開いた会話(相手の識別名で指定する)の履歴の取得は、数えられず、上限に達している間も行える。
+	list := s.mustListFrom(alice, "")
+	if len(list.Conversations) != 1 || list.Conversations[0].Peer.Handle != "bob" {
+		t.Fatalf("一覧が違う: %+v", list)
+	}
+	if resp := s.historyFrom(alice, list.Conversations[0].Peer.Handle); resp.Status != http.StatusOK {
+		t.Fatalf("一覧から開いた会話の履歴が、拒否された: %d", resp.Status)
+	}
 	// 上限は、利用者ごとである。別の利用者は、受け付けられる。
 	if resp := s.findUser(s.as("bob"), "carol"); resp.Status != http.StatusOK {
 		t.Fatalf("別の利用者の特定が、拒否された: %d", resp.Status)
@@ -386,7 +394,8 @@ func TestLimit_PeerLookupPerUser(t *testing.T) {
 	}
 }
 
-// RL-28: 設定がない上限は、既定値で働く。登録の申し込みの、宛先の連絡先ごとの既定値(1時間に3回)で確かめる。
+// RL-28、CH-17: 設定がない上限は、既定値で働く。登録の申し込みの、宛先の連絡先ごとの既定値(1時間に3回)と、
+// 送信の頻度の既定値で確かめる。
 func TestLimit_Defaults(t *testing.T) {
 	s := startServer(t, withLimits(func(r *domain.LimitRules) { *r = domain.DefaultLimitRules() }))
 
@@ -394,4 +403,10 @@ func TestLimit_Defaults(t *testing.T) {
 		requireNoContent(t, s.requestSignup(dave.Contact))
 	}
 	requireRateLimited(t, s.requestSignup(dave.Contact))
+
+	// CH-17: 送信の頻度の上限の既定値(1分に30回)。
+	s.mustSendMany("alice", "bob", 30)
+	requireRateLimited(t, s.send("alice", "bob", newSendID(t), "31st"))
+	s.clock.advance(time.Minute)
+	s.mustSend("alice", "bob", "after a minute")
 }

@@ -4,7 +4,7 @@ import type {
   RealtimeListener,
 } from '../application/port/realtimeChannel'
 import type { components } from './generated/openapi'
-import { isRecord, isWireMessage, toMessage } from './wire'
+import { isRecord, isWireMessage, isWireUserProfile, toMessage, toUserProfile } from './wire'
 
 type ReadyEvent = components['schemas']['ReadyEvent']
 type MessageEvent = components['schemas']['MessageEvent']
@@ -64,9 +64,17 @@ export class WebSocketRealtime implements RealtimeChannel {
         listener.onReady()
         return
       }
-      if (data.type === messageType && typeof data.sendId === 'string' && isWireMessage(data.message)) {
+      // 参加者の識別名と表示名(participantProfiles)が、UserProfile の並びでなければ、その配信を捨てる。
+      const profiles = data.participantProfiles
+      if (
+        data.type === messageType &&
+        typeof data.sendId === 'string' &&
+        isWireMessage(data.message) &&
+        Array.isArray(profiles) &&
+        profiles.every(isWireUserProfile)
+      ) {
         listener.onMessage({
-          participants: [...data.message.participants],
+          participants: profiles.map(toUserProfile),
           sendId: data.sendId,
           message: toMessage(data.message),
         })

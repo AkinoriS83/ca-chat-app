@@ -21,9 +21,12 @@ type UserDirectory interface {
 // ConversationReader は、保管先の読み取りである。トランザクションの外で使う。
 type ConversationReader interface {
 	FindDirect(ctx context.Context, pair domain.DirectPair) (conv domain.Conversation, found bool, err error)
-	// ListMessages は、会話のすべてのメッセージを、連番の順に返す。
-	// 仮実装(WS-P4): 分割せずに、一度に取得する。フェーズ1で、分割しての取得に置き換える。
-	ListMessages(ctx context.Context, id domain.ConversationID) ([]domain.Message, error)
+	// ListMessages は、会話の、position より前のメッセージのうち、新しい方から、limit 件までを、連番の順に返す。
+	ListMessages(ctx context.Context, id domain.ConversationID, position domain.HistoryPosition, limit int) ([]domain.Message, error)
+	// ListDirectConversations は、user が参加する、成立した1on1会話のうち、position より後ろのものを、
+	// 最後のメッセージの日時が新しい順に、limit 件まで返す。同じ日時の間は、会話の識別子の降順とする。
+	// メッセージのない会話は、含めない(D-3)。
+	ListDirectConversations(ctx context.Context, user domain.UserID, position domain.ConversationListPosition, limit int) ([]domain.ConversationSummary, error)
 	FindMessageBySend(ctx context.Context, sender domain.UserID, sendID domain.SendID) (msg domain.Message, found bool, err error)
 }
 
@@ -63,6 +66,7 @@ type ConversationWriter interface {
 	SerializeAppends(ctx context.Context, id domain.ConversationID) error
 	// AppendMessage は、メッセージを追記する。連番と送信の日時を付けて返す。
 	// 同じ送信者の、同じ送信の識別子のメッセージが保管済みであれば、ErrDuplicateSend を返す。
+	// その会話の、最後のメッセージの連番と日時を、追記したメッセージのものに改める(ADR-031)。
 	AppendMessage(ctx context.Context, id domain.ConversationID, sender domain.UserID, sendID domain.SendID, body domain.Body) (domain.Message, error)
 }
 

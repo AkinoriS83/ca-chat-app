@@ -7,6 +7,7 @@ package sqlcgen
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -45,6 +46,148 @@ func (q *Queries) InsertConversationIfAbsent(ctx context.Context, arg InsertConv
 	return err
 }
 
+const listConversationsAfter = `-- name: ListConversationsAfter :many
+SELECT m.id, u.id AS peer_id, u.handle AS peer_handle, u.display_name AS peer_display_name,
+       m.last_message_seq, m.last_message_at
+FROM (
+    (SELECT c.id, c.user_high AS peer_id, c.last_message_seq, c.last_message_at
+     FROM conversations c
+     WHERE c.user_low = $1::uuid
+       AND c.last_message_at IS NOT NULL
+       AND (c.last_message_at, c.id) < ($2::timestamptz, $3::uuid)
+     ORDER BY c.last_message_at DESC, c.id DESC
+     LIMIT $4)
+    UNION ALL
+    (SELECT c.id, c.user_low AS peer_id, c.last_message_seq, c.last_message_at
+     FROM conversations c
+     WHERE c.user_high = $1::uuid
+       AND c.last_message_at IS NOT NULL
+       AND (c.last_message_at, c.id) < ($2::timestamptz, $3::uuid)
+     ORDER BY c.last_message_at DESC, c.id DESC
+     LIMIT $4)
+) AS m
+JOIN users u ON u.id = m.peer_id
+ORDER BY m.last_message_at DESC, m.id DESC
+LIMIT $4
+`
+
+type ListConversationsAfterParams struct {
+	UserID   pgtype.UUID
+	AfterAt  time.Time
+	AfterID  pgtype.UUID
+	RowLimit int32
+}
+
+type ListConversationsAfterRow struct {
+	ID              pgtype.UUID
+	PeerID          pgtype.UUID
+	PeerHandle      string
+	PeerDisplayName string
+	LastMessageSeq  pgtype.Int8
+	LastMessageAt   pgtype.Timestamptz
+}
+
+// ListConversationsFromStart に、位置(最後のメッセージの日時と、会話の識別子の組)より後ろの条件を加えたもの。
+// 位置の有無で、問い合わせを分けるのは、値に依らない実行計画でも、位置の条件を、索引の範囲にするためである。
+func (q *Queries) ListConversationsAfter(ctx context.Context, arg ListConversationsAfterParams) ([]ListConversationsAfterRow, error) {
+	rows, err := q.db.Query(ctx, listConversationsAfter,
+		arg.UserID,
+		arg.AfterAt,
+		arg.AfterID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListConversationsAfterRow
+	for rows.Next() {
+		var i ListConversationsAfterRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PeerID,
+			&i.PeerHandle,
+			&i.PeerDisplayName,
+			&i.LastMessageSeq,
+			&i.LastMessageAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listConversationsFromStart = `-- name: ListConversationsFromStart :many
+SELECT m.id, u.id AS peer_id, u.handle AS peer_handle, u.display_name AS peer_display_name,
+       m.last_message_seq, m.last_message_at
+FROM (
+    (SELECT c.id, c.user_high AS peer_id, c.last_message_seq, c.last_message_at
+     FROM conversations c
+     WHERE c.user_low = $1::uuid
+       AND c.last_message_at IS NOT NULL
+     ORDER BY c.last_message_at DESC, c.id DESC
+     LIMIT $2)
+    UNION ALL
+    (SELECT c.id, c.user_low AS peer_id, c.last_message_seq, c.last_message_at
+     FROM conversations c
+     WHERE c.user_high = $1::uuid
+       AND c.last_message_at IS NOT NULL
+     ORDER BY c.last_message_at DESC, c.id DESC
+     LIMIT $2)
+) AS m
+JOIN users u ON u.id = m.peer_id
+ORDER BY m.last_message_at DESC, m.id DESC
+LIMIT $2
+`
+
+type ListConversationsFromStartParams struct {
+	UserID   pgtype.UUID
+	RowLimit int32
+}
+
+type ListConversationsFromStartRow struct {
+	ID              pgtype.UUID
+	PeerID          pgtype.UUID
+	PeerHandle      string
+	PeerDisplayName string
+	LastMessageSeq  pgtype.Int8
+	LastMessageAt   pgtype.Timestamptz
+}
+
+// 利用者が参加する、成立した会話を、最後のメッセージの日時が新しい順に、先頭から読む(ADR-031)。
+// 2つの読み取りの、それぞれを、索引の順に、打ち切ってから、合わせる。打ち切りを、合わせた後にだけ置くと、
+// 同じ結果を返すが、利用者が参加する会話の件数に比例する量を読む。
+func (q *Queries) ListConversationsFromStart(ctx context.Context, arg ListConversationsFromStartParams) ([]ListConversationsFromStartRow, error) {
+	rows, err := q.db.Query(ctx, listConversationsFromStart, arg.UserID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListConversationsFromStartRow
+	for rows.Next() {
+		var i ListConversationsFromStartRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PeerID,
+			&i.PeerHandle,
+			&i.PeerDisplayName,
+			&i.LastMessageSeq,
+			&i.LastMessageAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockConversation = `-- name: LockConversation :one
 SELECT id
 FROM conversations
@@ -57,4 +200,23 @@ func (q *Queries) LockConversation(ctx context.Context, id pgtype.UUID) (pgtype.
 	var id_2 pgtype.UUID
 	err := row.Scan(&id_2)
 	return id_2, err
+}
+
+const touchConversation = `-- name: TouchConversation :execrows
+UPDATE conversations SET last_message_seq = $2, last_message_at = $3 WHERE id = $1
+`
+
+type TouchConversationParams struct {
+	ID             pgtype.UUID
+	LastMessageSeq pgtype.Int8
+	LastMessageAt  pgtype.Timestamptz
+}
+
+// 追記したメッセージの連番と日時を、会話の行に写す(ADR-031)。AppendMessage と、同じトランザクションで呼ぶ。
+func (q *Queries) TouchConversation(ctx context.Context, arg TouchConversationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, touchConversation, arg.ID, arg.LastMessageSeq, arg.LastMessageAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

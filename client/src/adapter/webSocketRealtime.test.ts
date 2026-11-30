@@ -57,6 +57,11 @@ const wireMessage = {
   sentAt: '2026-11-21T03:04:05.123456Z',
 }
 
+const profiles = [
+  { handle: 'alice', displayName: 'Alice', extra: 'ignored' },
+  { handle: 'bob', displayName: 'Bob' },
+]
+
 describe('WebSocketRealtime', () => {
   beforeEach(() => {
     FakeWebSocket.instances = []
@@ -91,18 +96,23 @@ describe('WebSocketRealtime', () => {
     const { events, socket } = connect()
 
     socket.receive(JSON.stringify({ type: 'ready' }))
-    socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: wireMessage }))
+    socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: wireMessage, participantProfiles: profiles }))
 
     expect(events).toEqual([
       'ready',
       {
-        participants: ['alice', 'bob'],
+        // 参加者は、識別名と表示名の組で運ぶ(ADR-032)。
+        participants: [
+          { handle: 'alice', displayName: 'Alice' },
+          { handle: 'bob', displayName: 'Bob' },
+        ],
         sendId: 'send-1',
         message: {
           seq: 3,
           sender: { handle: 'bob', displayName: 'Bob' },
           body: 'hello',
           sentAt: '2026-11-21T03:04:05.123456Z',
+          sentAtMicros: 1795230245123456,
         },
       },
     ])
@@ -115,7 +125,14 @@ describe('WebSocketRealtime', () => {
     socket.receive(JSON.stringify(null))
     socket.receive(JSON.stringify({ type: 'unknown' }))
     socket.receive(JSON.stringify({ type: 'message', message: wireMessage }))
-    socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: { ...wireMessage, seq: '3' } }))
+    socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: { ...wireMessage, seq: '3' }, participantProfiles: profiles }))
+    // 参加者の識別名と表示名がない、または、形式に合わない配信(DD-28 を含む)。
+    socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: wireMessage }))
+    socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: wireMessage, participantProfiles: ['alice', 'bob'] }))
+    socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: wireMessage, participantProfiles: null }))
+    socket.receive(
+      JSON.stringify({ type: 'message', sendId: 'send-1', message: { ...wireMessage, sentAt: 'not-a-date' }, participantProfiles: profiles }),
+    )
     socket.receive(new ArrayBuffer(4))
 
     expect(events).toEqual([])

@@ -9,6 +9,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -41,25 +42,105 @@ func (s *Store) FindDirect(ctx context.Context, pair domain.DirectPair) (domain.
 	return findDirect(ctx, sqlcgen.New(s.pool), pair)
 }
 
-// ListMessages は、会話のすべてのメッセージを、連番の順に返す。
-// 仮実装(WS-P4): 分割せずに、一度に取得する。
-func (s *Store) ListMessages(ctx context.Context, id domain.ConversationID) ([]domain.Message, error) {
+// ListMessages は、会話の、position より前のメッセージのうち、新しい方から、limit 件までを、連番の順に返す。
+// 位置がゼロ値であれば、最新のメッセージから読む。位置の有無で、問い合わせを分ける(値に依らない実行計画でも、
+// 位置の条件を、索引の範囲にするためである)。
+func (s *Store) ListMessages(ctx context.Context, id domain.ConversationID, position domain.HistoryPosition, limit int) ([]domain.Message, error) {
 	const op = "list messages"
 
 	convID, err := toUUID(string(id))
 	if err != nil {
 		return nil, newOpError(op, err)
 	}
-	rows, err := sqlcgen.New(s.pool).ListMessages(ctx, convID)
+	rowLimit, err := toRowLimit(limit)
+	if err != nil {
+		return nil, newOpError(op, err)
+	}
+	queries := sqlcgen.New(s.pool)
+	var rows []sqlcgen.Message
+	if position == (domain.HistoryPosition{}) {
+		rows, err = queries.ListLatestMessages(ctx, sqlcgen.ListLatestMessagesParams{ConversationID: convID, Limit: rowLimit})
+	} else {
+		rows, err = queries.ListMessagesBefore(ctx, sqlcgen.ListMessagesBeforeParams{ConversationID: convID, Seq: position.Before, Limit: rowLimit})
+	}
 	if err != nil {
 		return nil, newOpError(op, err)
 	}
 
-	messages := make([]domain.Message, 0, len(rows))
-	for _, row := range rows {
-		messages = append(messages, toMessage(row))
+	// 問い合わせは、新しい順に返す。連番の順に、並べ直す。
+	messages := make([]domain.Message, len(rows))
+	for i, row := range rows {
+		messages[len(rows)-1-i] = toMessage(row)
 	}
 	return messages, nil
+}
+
+// errMissingLastMessage は、一覧の問い合わせが、最後のメッセージを持たない会話を返したことを示す。
+// 問い合わせが除くため、起こらない。
+var errMissingLastMessage = errors.New("conversation without last message")
+
+// ListDirectConversations は、user が参加する、成立した1on1会話のうち、position より後ろのものを、
+// 最後のメッセージの日時が新しい順に、limit 件まで返す。同じ日時の間は、会話の識別子の降順とする。
+// 位置がゼロ値(ID が空)であれば、先頭から読む。
+func (s *Store) ListDirectConversations(ctx context.Context, user domain.UserID, position domain.ConversationListPosition, limit int) ([]domain.ConversationSummary, error) {
+	const op = "list conversations"
+
+	userID, err := toUUID(string(user))
+	if err != nil {
+		return nil, newOpError(op, err)
+	}
+	rowLimit, err := toRowLimit(limit)
+	if err != nil {
+		return nil, newOpError(op, err)
+	}
+
+	queries := sqlcgen.New(s.pool)
+	var rows []sqlcgen.ListConversationsFromStartRow
+	if position.ID == "" {
+		rows, err = queries.ListConversationsFromStart(ctx, sqlcgen.ListConversationsFromStartParams{UserID: userID, RowLimit: rowLimit})
+	} else {
+		var afterID pgtype.UUID
+		afterID, err = toUUID(string(position.ID))
+		if err != nil {
+			return nil, newOpError(op, err)
+		}
+		var after []sqlcgen.ListConversationsAfterRow
+		after, err = queries.ListConversationsAfter(ctx, sqlcgen.ListConversationsAfterParams{
+			UserID: userID, AfterAt: position.LastMessageAt, AfterID: afterID, RowLimit: rowLimit,
+		})
+		for _, row := range after {
+			rows = append(rows, sqlcgen.ListConversationsFromStartRow(row))
+		}
+	}
+	if err != nil {
+		return nil, newOpError(op, err)
+	}
+
+	summaries := make([]domain.ConversationSummary, 0, len(rows))
+	for _, row := range rows {
+		// 値がない行は、問い合わせが除く。現れた場合は、保管先の内容が、想定と違う。
+		if !row.LastMessageSeq.Valid || !row.LastMessageAt.Valid {
+			return nil, newOpError(op, errMissingLastMessage)
+		}
+		summaries = append(summaries, domain.ConversationSummary{
+			ID:             domain.ConversationID(row.ID.String()),
+			Peer:           toUser(row.PeerID, row.PeerHandle, row.PeerDisplayName),
+			LastMessageSeq: row.LastMessageSeq.Int64,
+			LastMessageAt:  row.LastMessageAt.Time.UTC(),
+		})
+	}
+	return summaries, nil
+}
+
+// errInvalidLimit は、読む件数が、問い合わせに渡せる値でないことを示す。
+var errInvalidLimit = errors.New("invalid row limit")
+
+// toRowLimit は、読む件数を、問い合わせのパラメータの型にする。
+func toRowLimit(limit int) (int32, error) {
+	if limit <= 0 || limit > math.MaxInt32 {
+		return 0, errInvalidLimit
+	}
+	return int32(limit), nil
 }
 
 // FindMessageBySend は、送信者と、送信の識別子が一致する、保管済みのメッセージを探す。
@@ -160,8 +241,12 @@ func (w *writer) SerializeAppends(ctx context.Context, id domain.ConversationID)
 	return nil
 }
 
+// errConversationNotTouched は、最後のメッセージを改めた会話の行が、1行でなかったことを示す。
+var errConversationNotTouched = errors.New("conversation row not touched")
+
 // AppendMessage は、メッセージを追記する。連番と送信の日時は、保管先が付ける。
 // 同じ送信者の、同じ送信の識別子のメッセージが保管済みであれば、port.ErrDuplicateSend を返す。
+// 会話の行の、最後のメッセージの連番と日時を、追記したメッセージのものに改める(ADR-031)。
 func (w *writer) AppendMessage(ctx context.Context, id domain.ConversationID, sender domain.UserID, sendID domain.SendID, body domain.Body) (domain.Message, error) {
 	const op = "append message"
 
@@ -189,6 +274,20 @@ func (w *writer) AppendMessage(ctx context.Context, id domain.ConversationID, se
 	}
 	if err != nil {
 		return domain.Message{}, newOpError(op, err)
+	}
+
+	// 会話の行の、最後のメッセージの連番と日時を、同じトランザクションで改める(ADR-031)。
+	// 会話の行は、SerializeAppends が、既にロックしている(ADR-010)。
+	touched, err := w.queries.TouchConversation(ctx, sqlcgen.TouchConversationParams{
+		ID:             convID,
+		LastMessageSeq: pgtype.Int8{Int64: row.Seq, Valid: true},
+		LastMessageAt:  pgtype.Timestamptz{Time: row.SentAt, Valid: true},
+	})
+	if err != nil {
+		return domain.Message{}, newOpError(op, err)
+	}
+	if touched != 1 {
+		return domain.Message{}, newOpError(op, errConversationNotTouched)
 	}
 
 	return domain.Message{

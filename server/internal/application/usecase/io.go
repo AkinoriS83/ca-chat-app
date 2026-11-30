@@ -41,11 +41,43 @@ type ReadHistoryInput struct {
 	Actor  Actor  // 操作を行う利用者
 	Source string // 送信元
 	Peer   string // 相手
+	// Before は、取得を始める位置の指定(この連番より前)である。HasBefore が偽の場合は、最新のメッセージから読む。
+	Before    string
+	HasBefore bool
+	// Malformed は、位置の指定が、形式に合わないことを示す(同じ名前の指定が、複数ある)。
+	// adapter は拒否せずに、ユースケースを呼ぶ(SendMessageInput と同じ扱い)。
+	Malformed bool
 }
 
 // ReadHistoryOutput は、「会話の履歴を読む」の出力である。
 type ReadHistoryOutput struct {
 	Messages []MessageView // 連番の順
+	HasOlder bool          // 返したものより古いメッセージがあるか
+}
+
+// ConversationView は、ユースケースが出力する、会話の一覧の1件である。
+// 連絡先、利用者の識別子、会話の識別子は、含めない(CH-08、ADR-030)。
+type ConversationView struct {
+	Peer           UserView
+	LastMessageSeq int64
+	LastMessageAt  time.Time
+}
+
+// ListConversationsInput は、「会話の一覧を取得する」の入力である。
+type ListConversationsInput struct {
+	Actor  Actor  // 操作を行う利用者
+	Source string // 送信元
+	// Cursor は、取得を始める位置の指定である。HasCursor が偽の場合は、先頭から読む。
+	Cursor    string
+	HasCursor bool
+	// Malformed は、位置の指定が、形式に合わないことを示す(ReadHistoryInput と同じ扱い)。
+	Malformed bool
+}
+
+// ListConversationsOutput は、「会話の一覧を取得する」の出力である。
+type ListConversationsOutput struct {
+	Conversations []ConversationView // 最後のメッセージの日時が、新しい順
+	NextCursor    string             // 続きを始める位置。続きがない場合は、空
 }
 
 // AcceptConnectionInput は、「リアルタイムの接続を受け付ける」の入力である。

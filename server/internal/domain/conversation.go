@@ -1,6 +1,9 @@
 package domain
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
 // ErrSelfConversation は、自分自身を相手とする1on1会話を、作ろうとしたことを示す。
 var ErrSelfConversation = errors.New("domain: conversation with oneself")
@@ -37,4 +40,12 @@ type ConversationID string
 type Conversation struct {
 	ID   ConversationID
 	Pair DirectPair
+}
+
+// ConversationSummary は、会話の一覧の1件である。利用者から見た、成立した1on1会話を表す。
+type ConversationSummary struct {
+	ID             ConversationID
+	Peer           User      // 相手
+	LastMessageSeq int64     // 最後のメッセージの連番
+	LastMessageAt  time.Time // 最後のメッセージの、送信の日時(UTC)
 }

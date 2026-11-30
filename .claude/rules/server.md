@@ -29,7 +29,8 @@ paths:
 ## domain
 
 - 規則を通してしか作れない型(`Body`、`SendID`、`DirectPair`、`Contact`、`Handle`、`DisplayName`、`Secret`)は、中の値を、パッケージの外から直接には作れない形にする。
-- 作る関数は、2種類ある。規則を確かめる関数(`NewBody`、`ParseSendID`、`NewDirectPair`、`NewContact`、`NewHandle`、`NewDisplayName`、`NewSecret`、`ParseDisplayLanguage`)と、保管した値から、検証せずに組み立てる復元用の関数(`RestoreBody`、`RestoreSendID`、`RestoreContact`、`RestoreHandle`、`RestoreDisplayName`)である。復元用の関数は、ポートを実装する adapter が、保管した値から組み立てる必要が、現にある型にだけ置く。テストのためだけには、加えない(OBS-016)。`Secret` には、置かない(保管するのは、`SecretHash` である)。
+- 作る関数は、2種類ある。規則を確かめる関数(`NewBody`、`ParseSendID`、`NewDirectPair`、`NewContact`、`NewHandle`、`NewDisplayName`、`NewSecret`、`ParseDisplayLanguage`、`ParseHistoryPosition`、`ParseConversationListPosition`)と、保管した値から、検証せずに組み立てる復元用の関数(`RestoreBody`、`RestoreSendID`、`RestoreContact`、`RestoreHandle`、`RestoreDisplayName`)である。復元用の関数は、ポートを実装する adapter が、保管した値から組み立てる必要が、現にある型にだけ置く。テストのためだけには、加えない(OBS-016)。`Secret` には、置かない(保管するのは、`SecretHash` である)。
+- 取得を始める位置(`HistoryPosition`、`ConversationListPosition`)は、中の値を、そのまま持つ型とする。規則は、要求の文字列を読む関数(`ParseHistoryPosition`、`ParseConversationListPosition`)だけが持ち、呼ぶのは、usecase だけである。ポートを実装する adapter と、そのテストは、位置の値を、そのまま組み立てる(読んだ後の値は、どの値でも、取得の範囲を狭めるだけであるため。詳細設計の DD-19)。
 - 対応する言語(`DisplayLanguage`)は、ゼロ値を、対応する言語にしない。`ParseDisplayLanguage` は、失敗を返さず、対応する言語でない指定を、既定の言語にする(ML-D5)。文字列にする操作と、復元用の関数は、置かない(記録にも、保管先にも、出力しないためである。ML-20、ML-21)。
 - 秘密の型(`Secret`)は、文字列にする操作(`String`、`GoString`)で、伏せた文字列を返す。値は、`Expose` でだけ取り出す。呼ぶのは、秘密を計算に渡す箇所と、一覧と照合する箇所に限る。
 - 使える標準ライブラリは、設定に列挙したものに限る。`fmt`、`log/slog`、`os`、`net/http`、`database/sql` などは、import できない(application も同じ)。列挙にないものが要る場合は、開発者に確かめてから、設定に加える(入出力を行わないものに限る)。
@@ -41,6 +42,7 @@ paths:
 - **拒否**は、`*RejectedError`(種類は、`Rejection`)で返す。完了できなかったことは、そのほかの `error` で返す。domain が返した規則の違反は、usecase が、拒否の種類に置き換える。
 - ユースケースを呼ぶ側には、インターフェイスを置かない。adapter は、usecase の具体的な型を呼ぶ。
 - **ログイン状態の確認**は、usecase が行う(ADR-019)。認証を要するユースケースの、公開するメソッドは、最初の手順として、`SessionGate` の確認を呼び、ほかの検証と認可より先に行う。確認の手順を持たないメソッドは、認証なしに、操作を受け付ける。検査では検出できないため、操作を加えたときは、`cmd/server` の `TestInvalidSession_IsRejectedByEveryOperation` に加える。
+  - 生成したコードが、ハンドラーを呼ぶ前に、要求の指定の復号に失敗する場合(同じ名前のクエリが複数ある、など)、`httpapi` は、そこで拒否せずに、形式に合わない印(`Malformed`)を付けて、ユースケースを呼ぶ(`handleParamError`。呼ぶユースケースは、要求が当たった経路と、指定の名前の組で選ぶ)。クエリの指定を持つ操作を加えたときは、ここに加える。
 - **資格**(ログイン状態を示す資格、確認のための資格)は、ログイン状態と、登録の申し込みを保持するポートと、案内を送るポートに渡すほかには、使わない。ユースケースの出力(新しく与えた資格を含む、`LoginOutput` を除く)、拒否、エラー、出来事の記録に、資格と秘密を含めない(ADR-019)。
 - **出来事の記録**は、usecase が、記録のポート(`EventRecorder`)を呼んで行う(ADR-021)。出来事は、すべて、`attempt`(`usecase/attempt.go`)を通して記録する。エラーを返す、公開するメソッドは、最初に `begin` で `attempt` を作り、戻るときに、`finish` を `defer` で呼ぶ。`finish` を通さないメソッドが返したエラーは、どこにも記録されない。公開するメソッドを加えたときは、`usecase/recording_test.go` の一覧に加える。
 - 時刻は、`Clock` のポートから得て、ほかのポートに、引数で渡す。期限と上限の判定を、保管先の時刻や、adapter が読んだ時刻に、頼らない。

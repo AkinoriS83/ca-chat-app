@@ -58,6 +58,8 @@ func assemble(p ports, limits domain.LimitRules, appOrigin string, logger *slog.
 		PeerFinder:      usecase.NewPeerFinder(gate, p.Users, p.Reader, p.Limiter, limits, p.Clock, p.Events),
 		MessageSender:   usecase.NewMessageSender(gate, p.Users, p.Reader, p.Tx, p.Delivery, p.Limiter, limits, p.Clock, p.Events),
 		HistoryReader:   usecase.NewHistoryReader(gate, p.Users, p.Reader, p.Limiter, limits, p.Clock, p.Events),
+
+		ConversationLister: usecase.NewConversationLister(gate, p.Reader, p.Events),
 	}
 	keeper := usecase.NewConnectionKeeper(gate, p.Registry, p.Events)
 	housekeeper := usecase.NewHousekeeper(p.Connections, p.Sessions, p.Signups, p.Clock, p.Events)

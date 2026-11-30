@@ -1,11 +1,19 @@
-import type { Message, RejectionCode, UserProfile } from '../model'
+import type { ConversationEntry, Message, RejectionCode, UserProfile } from '../model'
 
 /** 履歴の取得の結果。 */
 export type HistoryResult =
-  | { kind: 'loaded'; messages: Message[] }
+  /** messages は、連番の順。hasOlder は、返したものより古いメッセージがあるか。 */
+  | { kind: 'loaded'; messages: Message[]; hasOlder: boolean }
   /** サーバーが拒否した(認証の拒否を含む)。 */
   | { kind: 'rejected'; code: RejectionCode }
   /** 取得できなかった(要求が失敗した、サーバーが完了できなかった、応答が形式に合わない)。 */
+  | { kind: 'failed' }
+
+/** 会話の一覧の取得の結果。 */
+export type ConversationListResult =
+  /** entries は、最後のメッセージの日時が新しい順。nextCursor は、続きを始める位置(解釈しない値)。続きがなければ、null。 */
+  | { kind: 'loaded'; entries: ConversationEntry[]; nextCursor: string | null }
+  | { kind: 'rejected'; code: RejectionCode }
   | { kind: 'failed' }
 
 /** 送信の結果。 */
@@ -33,12 +41,18 @@ export type SendRequest = {
 }
 
 /**
- * サーバーへの操作(相手の特定、履歴の取得、送信)。認証を要する。
+ * サーバーへの操作(相手の特定、会話の一覧の取得、履歴の取得、送信)。認証を要する。
  * ログイン状態の識別子を、受け取って添える。資格は、ブラウザが付ける(ADR-014)。
  */
 export interface ChatApi {
   findPeer(sessionId: string, handle: string): Promise<FindPeerResult>
-  /** 仮実装(WS-P4): 会話のすべてのメッセージを、一度に取得する。フェーズ1で、分割しての取得に置き換える。 */
-  listMessages(sessionId: string, peer: string): Promise<HistoryResult>
+  /**
+   * 会話の一覧を、1回分取得する(ADR-029)。cursor は、前の結果の nextCursor。null は、先頭から。
+   */
+  listConversations(sessionId: string, cursor: string | null): Promise<ConversationListResult>
+  /**
+   * 履歴を、1回分取得する(ADR-029)。before は、この連番より前から読む指定。null は、最新のメッセージから。
+   */
+  listMessages(sessionId: string, peer: string, before: number | null): Promise<HistoryResult>
   sendMessage(request: SendRequest): Promise<SendResult>
 }

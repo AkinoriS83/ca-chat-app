@@ -72,7 +72,7 @@ func TestMalformedRequests_GetCodeOnlyResponses(t *testing.T) {
 		// 定義されていないパスと方法
 		{"定義されていないパス", "GET", "/", ``, 404, "not_found"},
 		{"定義されていないパス(/api)", "GET", "/api", ``, 404, "not_found"},
-		{"定義されていないパス(会話の一覧)", "GET", "/api/direct-conversations", ``, 404, "not_found"},
+		{"定義されていないパス(会話の一覧への POST)", "POST", "/api/direct-conversations", ``, 404, "not_found"},
 		{"定義されていないパス(相手まで)", "GET", "/api/direct-conversations/bob", ``, 404, "not_found"},
 		{"定義されていないパス(メッセージの指定)", "GET", messagesPath("bob") + "/1", ``, 404, "not_found"},
 		{"定義されていない方法(PUT)", "PUT", messagesPath("bob"), valid, 404, "not_found"},
@@ -88,6 +88,11 @@ func TestMalformedRequests_GetCodeOnlyResponses(t *testing.T) {
 		{".. を含むパス", "GET", "/api/x/../direct-conversations/bob/messages", ``, 404, "not_found"},
 		{"相手が空のパス", "GET", "/api/direct-conversations//messages", ``, 404, "not_found"},
 		{"POST で、// があるパス", "POST", "//api/direct-conversations/bob/messages", valid, 404, "not_found"},
+		// 取得を始める位置の指定が、形式に合わない(CH-14、CH-26)
+		{"履歴の位置が正しくない", "GET", messagesPath("bob") + "?before=0", ``, 400, "invalid_input"},
+		{"履歴の位置が、同じ名前で複数", "GET", messagesPath("bob") + "?before=2&before=3", ``, 400, "invalid_input"},
+		{"一覧の位置が正しくない", "GET", conversationsPath + "?cursor=x", ``, 400, "invalid_input"},
+		{"一覧の位置が、同じ名前で複数", "GET", conversationsPath + "?cursor=x&cursor=y", ``, 400, "invalid_input"},
 		// WebSocket の接続を確立する要求でない、接続先への GET
 		{"接続先への、通常の GET", "GET", realtimePath, ``, 400, "invalid_input"},
 	}

@@ -13,12 +13,21 @@ FROM messages
 WHERE conversation_id = sqlc.arg(conversation_id)::uuid
 RETURNING seq, sent_at;
 
--- name: ListMessages :many
--- 仮実装(WS-P4): 会話のすべてのメッセージを、一度に取得する。
+-- name: ListLatestMessages :many
+-- 会話の、最新のメッセージから、新しい順に、件数までを読む。主キーの索引(会話、連番)を、後ろから読む。
 SELECT conversation_id, seq, sender_id, send_id, body, sent_at
 FROM messages
 WHERE conversation_id = $1
-ORDER BY seq;
+ORDER BY seq DESC
+LIMIT $2;
+
+-- name: ListMessagesBefore :many
+-- 会話の、指定した連番より前のメッセージを、新しい順に、件数までを読む。
+SELECT conversation_id, seq, sender_id, send_id, body, sent_at
+FROM messages
+WHERE conversation_id = $1 AND seq < $2
+ORDER BY seq DESC
+LIMIT $3;
 
 -- name: FindMessageBySend :one
 SELECT conversation_id, seq, sender_id, send_id, body, sent_at

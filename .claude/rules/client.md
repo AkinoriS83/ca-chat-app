@@ -11,9 +11,9 @@ paths:
 
 | 層 | 置き場所 | 置くもの |
 |---|---|---|
-| application | `src/application`、`src/application/port` | クライアントの振る舞いと状態(`chatApp.ts`)、型(`model.ts`)、表示言語を決める規則(`displayLanguage.ts`)、ポート(`authApi.ts`、`chatApi.ts`、`realtimeChannel.ts`、`entryLink.ts`、`timer.ts`、`sendIdSource.ts`、`languagePreferences.ts`、`displayLanguageStore.ts`) |
+| application | `src/application`、`src/application/port` | クライアントの振る舞いと状態(`chatApp.ts`)、型(`model.ts`)、履歴と配信の統合(`messages.ts`)、会話の一覧の統合と並べ替え(`conversations.ts`)、表示言語を決める規則(`displayLanguage.ts`)、ポート(`authApi.ts`、`chatApi.ts`、`realtimeChannel.ts`、`entryLink.ts`、`timer.ts`、`sendIdSource.ts`、`languagePreferences.ts`、`displayLanguageStore.ts`) |
 | adapter | `src/adapter` | ポートの実装。通信の形式(生成した型)と、application の型の間の変換(`wire.ts`) |
-| ui | `src/ui` | React の部品。application の状態を表示し、利用者の操作を application に伝える。画面の文言の一式(`catalog/ja.json`、`en.json`)、文を引く関数(`catalog.ts`、`useCatalog.ts`)、種類からキーを選ぶ関数(`catalogKeys.ts`)、日時の表記(`dateTime.ts`)、表示言語を選ぶ部品(`LanguageSwitcher.tsx`、`languageNames.ts`) |
+| ui | `src/ui` | React の部品(会話の一覧 `ConversationList.tsx` など)。application の状態を表示し、利用者の操作を application に伝える。画面の文言の一式(`catalog/ja.json`、`en.json`)、文を引く関数(`catalog.ts`、`useCatalog.ts`)、種類からキーを選ぶ関数(`catalogKeys.ts`)、日時の表記(`dateTime.ts`)、表示言語を選ぶ部品(`LanguageSwitcher.tsx`、`languageNames.ts`) |
 | main | `src/main.tsx` | 組み立てと、起動 |
 
 `client/tools/` は、開発用のサーバーの設定(`vite.config.ts`)が使う関数の置き場所である。層には、当たらない。`src` を import しない。Vitest と、型の検査の対象である。
@@ -47,7 +47,9 @@ paths:
   - ソースコードの文字列には、日本語の文字(漢字、ひらがな、カタカナ)を書かない。`make lint`(ESLint)が検出する(ADR-028)。コメントは、対象にならない。対象から除く置き場所は、テストのファイル(`*.test.ts`、`*.test.tsx`)、`src/main.tsx`、`src/application/testPorts.ts`、`src/ui/languageNames.ts` であり、`client/eslint.config.js` の `japaneseTextAllowed` に列挙してある。除いた置き場所に、画面の文を、置かない。検出されることは、見本(`src/ui/__catalogcheck__/`。1つのファイルに、違反を1つ)と、`make check-catalogs-selftest` で確かめる。`languageNames.ts` には、表示言語の選択肢の名前のほかのものを、置かない。テストの補助(`ui/testSupport.tsx`)は、検査の対象であり、日本語の文を持つ定数は、テストのファイルに置く。
   - `no-restricted-syntax` は、後に書いた設定が、前の設定を置き換える。禁じる構文を加えるときは、`eslint.config.js` の、対象のファイルごとの一覧(`noInnerHtml`、`noJapaneseText`)に加え、別の設定として、書き足さない。
 - 表示言語を選び直したときに、画面の部品を、作り直さない(`App` の中で、表示言語に依る `key` を付けない、表示言語によって、部品の種類や位置を変えない)。作り直すと、部品が持つ、入力欄の内容が、失われる(ML-04)。import の検査では、検出できない。画面のテスト(`ui/language.test.tsx`)が、要素が同じままであることを確かめる。
-- 日時は、`ui/dateTime.ts` の `formatDateTime` で、表示言語ごとの、固定の表記にする(ADR-025)。Intl と、ブラウザの言語の設定に、任せない。表記を変えるときは、サーバーの `smtpmail/datetime.go` と、2つの見本(`ui/testdata/`、`smtpmail/testdata/`)を、同じ変更で直す。
+- 日時を比べる・並べるときは、application の型が持つ、マイクロ秒の値(`sentAtMicros`、`lastMessageAtMicros`)を使う。文字列を `Date` に渡して比べない(ミリ秒に丸められる)。値は、adapter(`wire.ts` の `toMicros`)が作る(ADR-032)。
+- 会話の一覧の、続きを始める位置(`cursor`)は、解釈しない値であり、`ChatApp` が、状態の外に持ち、ui には渡さない。
+- 日時は、`ui/dateTime.ts` の `formatDateTime`(通信で受けた文字列は、`formatTimestamp`)で、表示言語ごとの、固定の表記にする(ADR-025)。Intl と、ブラウザの言語の設定に、任せない。表記を変えるときは、サーバーの `smtpmail/datetime.go` と、2つの見本(`ui/testdata/`、`smtpmail/testdata/`)を、同じ変更で直す。
 - 利用者が入力した内容は、文字として示す。HTML として差し込まない(`dangerouslySetInnerHTML` を、使わない。SEC-4、WS-27)。
 - 実行時の依存物は、react と react-dom だけである。実行時に、外部から、コード、スタイル、フォントを読み込まない(ADR-001)。依存物を加える場合は、開発者に相談する。版は、`package.json` に、1つに指定して書く(WS-32)。
 - メッセージの本文と、認証に関わる秘密や資格を、コンソールに出力しない。

@@ -2,7 +2,8 @@ package domain
 
 import "time"
 
-// LimitKind は、上限の種類(数える操作と、数える単位)である。仕様「上限」の表の6行に当たる。
+// LimitKind は、上限の種類(数える操作と、数える単位)である。「登録とログイン」の仕様「上限」の表の6行と、
+// 「会話の一覧と履歴」の仕様「送信の頻度の上限」の表の1行に当たる。
 type LimitKind int
 
 const (
@@ -18,6 +19,8 @@ const (
 	LimitLoginFailurePerSource
 	// LimitPeerLookupPerUser は、相手の特定の、利用者ごとの上限である。
 	LimitPeerLookupPerUser
+	// LimitMessageSendPerUser は、メッセージの送信の、利用者ごとの上限である。
+	LimitMessageSendPerUser
 )
 
 // String は、種類の名前を返す。出来事の記録に使う。
@@ -35,6 +38,8 @@ func (k LimitKind) String() string {
 		return "login_failure_per_source"
 	case LimitPeerLookupPerUser:
 		return "peer_lookup_per_user"
+	case LimitMessageSendPerUser:
+		return "message_send_per_user"
 	default:
 		return "unknown"
 	}
@@ -78,9 +83,11 @@ type LimitRules struct {
 	LoginFailurePerContact    LimitRule
 	LoginFailurePerSource     LimitRule
 	PeerLookupPerUser         LimitRule
+	MessageSendPerUser        LimitRule
 }
 
-// DefaultLimitRules は、既定値を返す(仕様「上限」の表)。
+// DefaultLimitRules は、既定値を返す(「登録とログイン」の仕様「上限」の表と、
+// 「会話の一覧と履歴」の仕様「送信の頻度の上限」の表)。
 func DefaultLimitRules() LimitRules {
 	return LimitRules{
 		SignupRequestPerSource:    LimitRule{Count: 10, Window: time.Hour},
@@ -89,6 +96,7 @@ func DefaultLimitRules() LimitRules {
 		LoginFailurePerContact:    LimitRule{Count: 10, Window: 15 * time.Minute},
 		LoginFailurePerSource:     LimitRule{Count: 30, Window: 15 * time.Minute},
 		PeerLookupPerUser:         LimitRule{Count: 30, Window: time.Hour},
+		MessageSendPerUser:        LimitRule{Count: 30, Window: time.Minute},
 	}
 }
 
@@ -120,4 +128,9 @@ func (r LimitRules) LoginFailureBySource(source string) Limit {
 // PeerLookupByUser は、相手の特定の、利用者ごとの上限を返す。
 func (r LimitRules) PeerLookupByUser(user UserID) Limit {
 	return Limit{Kind: LimitPeerLookupPerUser, Subject: string(user), Rule: r.PeerLookupPerUser, Mode: LimitWindow}
+}
+
+// MessageSendByUser は、メッセージの送信の、利用者ごとの上限を返す。
+func (r LimitRules) MessageSendByUser(user UserID) Limit {
+	return Limit{Kind: LimitMessageSendPerUser, Subject: string(user), Rule: r.MessageSendPerUser, Mode: LimitWindow}
 }

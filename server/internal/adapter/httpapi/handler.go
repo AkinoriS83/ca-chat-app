@@ -43,6 +43,8 @@ type Usecases struct {
 	PeerFinder      *usecase.PeerFinder
 	MessageSender   *usecase.MessageSender
 	HistoryReader   *usecase.HistoryReader
+	// ConversationLister は、会話の一覧を取得する。
+	ConversationLister *usecase.ConversationLister
 }
 
 // Handler は、生成した openapi.ServerInterface を実装する。
@@ -62,10 +64,36 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	openapi.HandlerWithOptions(h, openapi.StdHTTPServerOptions{
 		BaseRouter: mux,
 		// 生成したコードの既定の処理は、エラーの文言を、そのまま応答に書く。置き換える(WS-30)。
-		ErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			writeError(w, openapi.InvalidInput)
-		},
+		ErrorHandlerFunc: h.handleParamError,
 	})
+}
+
+// 生成したコードが登録する経路(要求が当たった経路の、パターン)。
+const (
+	listMessagesPattern      = http.MethodGet + " /api/direct-conversations/{peer}/messages"
+	listConversationsPattern = http.MethodGet + " /api/direct-conversations"
+)
+
+// handleParamError は、生成したコードが、要求の指定を復号できなかった場合に呼ばれる。
+//
+// 取得を始める位置の指定(before、cursor)が、同じ名前で複数ある要求は、ここに来る。ここで拒否すると、
+// ログイン状態の確認より先に、形式の拒否を返すことになる(RL-15)。そこで、形式に合わない印を付けて、
+// ユースケースを呼ぶ(送信の本文と同じ扱い。DD-17)。呼ぶユースケースは、指定の名前と、要求が当たった経路の
+// 組で選ぶ。そのほかは、invalid_input を返す。
+func (h *Handler) handleParamError(w http.ResponseWriter, r *http.Request, err error) {
+	var paramErr *openapi.InvalidParamFormatError
+	if errors.As(err, &paramErr) {
+		switch {
+		case r.Pattern == listMessagesPattern && paramErr.ParamName == "before":
+			// 相手の指定は、渡さない。Malformed の拒否は、相手の指定を読む前に返る。
+			h.readHistory(w, r, usecase.ReadHistoryInput{Actor: actorOf(r), Source: sourceOf(r), Malformed: true})
+			return
+		case r.Pattern == listConversationsPattern && paramErr.ParamName == "cursor":
+			h.listConversations(w, r, usecase.ListConversationsInput{Actor: actorOf(r), Source: sourceOf(r), Malformed: true})
+			return
+		}
+	}
+	writeError(w, openapi.InvalidInput)
 }
 
 // actorOf は、操作を行う利用者(資格と、ログイン状態の識別子)を、要求から取り出す。
@@ -218,19 +246,58 @@ func (h *Handler) FindUser(w http.ResponseWriter, r *http.Request, handle string
 }
 
 // ListDirectMessages は、「会話の履歴を読む」を受ける。
-func (h *Handler) ListDirectMessages(w http.ResponseWriter, r *http.Request, peer string) {
-	out, err := h.uc.HistoryReader.Read(r.Context(), usecase.ReadHistoryInput{Actor: actorOf(r), Source: sourceOf(r), Peer: peer})
+// 位置の指定(before)は、値を確かめずに、そのまま渡す。空の文字列も、指定があるものとして渡す(usecase が、形式で拒否する)。
+// 件数を指定する項目は、読まない。定めのないクエリは、無視する(CH-14)。
+func (h *Handler) ListDirectMessages(w http.ResponseWriter, r *http.Request, peer string, params openapi.ListDirectMessagesParams) {
+	in := usecase.ReadHistoryInput{Actor: actorOf(r), Source: sourceOf(r), Peer: peer}
+	if params.Before != nil {
+		in.Before, in.HasBefore = *params.Before, true
+	}
+	h.readHistory(w, r, in)
+}
+
+func (h *Handler) readHistory(w http.ResponseWriter, r *http.Request, in usecase.ReadHistoryInput) {
+	out, err := h.uc.HistoryReader.Read(r.Context(), in)
 	if err != nil {
 		writeUsecaseError(w, err)
 		return
 	}
 
-	// 仮実装(WS-P4): 会話のすべてのメッセージを、一度に返す。
 	messages := make([]openapi.Message, 0, len(out.Messages))
 	for _, m := range out.Messages {
 		messages = append(messages, toMessage(m))
 	}
-	writeJSON(w, http.StatusOK, openapi.MessageList{Messages: messages})
+	writeJSON(w, http.StatusOK, openapi.MessageList{Messages: messages, HasOlder: out.HasOlder})
+}
+
+// ListDirectConversations は、「会話の一覧を取得する」を受ける。
+// 位置の指定(cursor)の扱いは、ListDirectMessages の before と同じである。
+func (h *Handler) ListDirectConversations(w http.ResponseWriter, r *http.Request, params openapi.ListDirectConversationsParams) {
+	in := usecase.ListConversationsInput{Actor: actorOf(r), Source: sourceOf(r)}
+	if params.Cursor != nil {
+		in.Cursor, in.HasCursor = *params.Cursor, true
+	}
+	h.listConversations(w, r, in)
+}
+
+func (h *Handler) listConversations(w http.ResponseWriter, r *http.Request, in usecase.ListConversationsInput) {
+	out, err := h.uc.ConversationLister.List(r.Context(), in)
+	if err != nil {
+		writeUsecaseError(w, err)
+		return
+	}
+
+	// 一覧が空の場合も、conversations は、空の並びとして返す(null にしない)。
+	conversations := make([]openapi.ConversationSummary, 0, len(out.Conversations))
+	for _, c := range out.Conversations {
+		conversations = append(conversations, toConversationSummary(c))
+	}
+	list := openapi.ConversationList{Conversations: conversations}
+	if out.NextCursor != "" {
+		next := out.NextCursor
+		list.NextCursor = &next
+	}
+	writeJSON(w, http.StatusOK, list)
 }
 
 // SendDirectMessage は、「メッセージを送る」を受ける。
@@ -393,5 +460,14 @@ func toMessage(m usecase.MessageView) openapi.Message {
 		Sender:       openapi.UserProfile{Handle: m.SenderHandle, DisplayName: m.SenderDisplayName},
 		Body:         m.Body,
 		SentAt:       m.SentAt.UTC(),
+	}
+}
+
+// toConversationSummary は、ユースケースの出力を、通信の形式に詰め替える。会話の識別子は、含めない(ADR-030)。
+func toConversationSummary(c usecase.ConversationView) openapi.ConversationSummary {
+	return openapi.ConversationSummary{
+		Peer:           toUserProfile(c.Peer),
+		LastMessageSeq: c.LastMessageSeq,
+		LastMessageAt:  c.LastMessageAt.UTC(),
 	}
 }

@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react'
 import type { ChatApp } from '../application/chatApp'
 import type { ChatState } from '../application/model'
 import { Composer } from './Composer'
+import { ConversationList } from './ConversationList'
 import { ConversationView } from './ConversationView'
 import { Header } from './Header'
 import { LanguageSwitcher } from './LanguageSwitcher'
@@ -57,7 +58,7 @@ type ScreenProps = {
 
 /** 1つの画面を、ログイン状態によって切り替える(ログイン、登録の申し込み、登録の完了、チャット)。 */
 function Screen({ app, state }: ScreenProps) {
-  const { session, peerSearch, conversation } = state
+  const { session, peerSearch, conversation, conversations } = state
   const { t } = useCatalog()
 
   switch (session.kind) {
@@ -114,35 +115,44 @@ function Screen({ app, state }: ScreenProps) {
       }
   }
 
+  // ログイン中の画面は、左右の2列とする(DD-01)。左に、相手の特定と、会話の一覧を、右に、開いている会話を置く。
+  const opened = conversation?.peer.handle ?? null
   return (
     <div className="app">
       <Header user={session.user} logout={session.logout} onLogout={app.logout} />
-      <PeerFinder
-        search={peerSearch}
-        opened={conversation?.peer.handle ?? null}
-        onFind={app.findPeer}
-        onOpen={app.openFoundPeer}
-      />
-      {conversation ? (
-        <main className="chat">
-          <ConversationView
-            self={session.user}
-            conversation={conversation}
-            onResend={app.resend}
-            onRetryHistory={app.retryHistory}
+      <div className="app-body">
+        <div className="sidebar">
+          <PeerFinder search={peerSearch} opened={opened} onFind={app.findPeer} onOpen={app.openFoundPeer} />
+          <ConversationList
+            list={conversations}
+            opened={opened}
+            onOpen={app.openConversation}
+            onLoadMore={app.loadMoreConversations}
+            onRetry={app.retryConversationList}
           />
-          <Composer
-            draft={conversation.draft}
-            rejection={conversation.rejection}
-            onChange={app.setDraft}
-            onSend={app.send}
-          />
-        </main>
-      ) : (
-        <main className="chat chat-empty">
-          <p className="conversation-note">{t('app.noConversation')}</p>
-        </main>
-      )}
+        </div>
+        {conversation ? (
+          <main className="chat">
+            <ConversationView
+              self={session.user}
+              conversation={conversation}
+              onResend={app.resend}
+              onRetryHistory={app.retryHistory}
+              onLoadOlder={app.loadOlderMessages}
+            />
+            <Composer
+              draft={conversation.draft}
+              rejection={conversation.rejection}
+              onChange={app.setDraft}
+              onSend={app.send}
+            />
+          </main>
+        ) : (
+          <main className="chat chat-empty">
+            <p className="conversation-note">{t('app.noConversation')}</p>
+          </main>
+        )}
+      </div>
     </div>
   )
 }

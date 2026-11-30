@@ -18,6 +18,8 @@ type MessageSender struct {
 	reader   port.ConversationReader
 	tx       port.Transactor
 	delivery port.MessageDelivery
+	limiter  port.AttemptLimiter
+	rules    domain.LimitRules
 	clock    port.Clock
 	events   port.EventRecorder
 }
@@ -30,14 +32,16 @@ func NewMessageSender(gate *SessionGate, users port.UserDirectory, reader port.C
 		reader:   reader,
 		tx:       tx,
 		delivery: delivery,
+		limiter:  limiter,
+		rules:    rules,
 		clock:    clock,
 		events:   events,
 	}
 }
 
 // Send は、メッセージを保管し、配信する。
-// 拒否は、次の順に判定する。ログイン状態 → 形式 → 本文 → 送信の識別子の形式 → 自分自身 → 上限 →
-// 相手が居ない → 別の会話との一致(仕様「メッセージを送る」「上限」)。
+// 拒否は、次の順に判定する。ログイン状態 → 形式 → 本文 → 送信の識別子の形式 → 自分自身 → 上限(相手の特定) →
+// 相手が居ない → 別の会話との一致 → 上限(送信の頻度)(仕様「メッセージを送る」「上限」「送信の頻度の上限」)。
 // 相手の指定が、識別名の規則を満たさない場合は、相手が居ない場合として扱う。
 func (s *MessageSender) Send(ctx context.Context, in SendMessageInput) (out SendMessageOutput, err error) {
 	a := begin(s.events, "send message", in.Source)
@@ -68,6 +72,26 @@ func (s *MessageSender) Send(ctx context.Context, in SendMessageInput) (out Send
 	}
 	peer, pair := resolved.user, resolved.pair
 
+	// 送信の頻度を数える(CH-D4、DD-22)。ほかの理由による拒否は、ここより前に返り、数えない。
+	limit := s.rules.MessageSendByUser(actor.ID)
+	exceeded, admitted, err := s.limiter.Admit(ctx, s.clock.Now(), limit)
+	if err != nil {
+		return SendMessageOutput{}, err
+	}
+	if !admitted {
+		// 保管済みのメッセージの送り直しは、上限に達している間も、完了を示す(拒否すると、上限が解けた後に、
+		// 同じメッセージが、新しい送信として、2通保管される)。別の会話との一致は、その理由で拒否する。
+		existing, found, err := s.reader.FindMessageBySend(ctx, actor.ID, sendID)
+		if err != nil {
+			return SendMessageOutput{}, err
+		}
+		if found {
+			return s.settleDuplicate(ctx, actor, peer, pair, existing)
+		}
+		a.limitExceeded(ctx, exceeded)
+		return SendMessageOutput{}, rejected(RateLimited)
+	}
+
 	// 会話の成立、追記の直列化、メッセージの追記を、一体として行う(ADR-012)。
 	// 関数の中では、渡された操作のほかに、ポートを呼ばない。
 	var stored domain.Message
@@ -83,10 +107,14 @@ func (s *MessageSender) Send(ctx context.Context, in SendMessageInput) (out Send
 		return err
 	})
 	if errors.Is(err, port.ErrDuplicateSend) {
+		// 保管済みのメッセージの送り直しは、数えない。数えた1回を戻す。
+		if err := s.limiter.Forgive(ctx, limit); err != nil {
+			return SendMessageOutput{}, err
+		}
 		return s.completeDuplicate(ctx, actor, peer, pair, sendID)
 	}
 	if err != nil {
-		// 保管に失敗した送信は、完了として示さず、配信しない(WS-31)。
+		// 保管に失敗した送信は、完了として示さず、配信しない(WS-31)。数えた1回は、戻さない(CH-18)。
 		return SendMessageOutput{}, err
 	}
 
@@ -102,7 +130,6 @@ func (s *MessageSender) Send(ctx context.Context, in SendMessageInput) (out Send
 
 // completeDuplicate は、重複した送信を扱う(ADR-009、ADR-012)。
 // トランザクションが取り消された後に、その外で、保管済みのメッセージを取得する。
-// 指定した会話のものであれば、配信せずに、完了を示す。別の会話のものであれば、拒否する。
 func (s *MessageSender) completeDuplicate(ctx context.Context, actor, peer domain.User, pair domain.DirectPair, sendID domain.SendID) (SendMessageOutput, error) {
 	existing, found, err := s.reader.FindMessageBySend(ctx, actor.ID, sendID)
 	if err != nil {
@@ -111,7 +138,12 @@ func (s *MessageSender) completeDuplicate(ctx context.Context, actor, peer domai
 	if !found {
 		return SendMessageOutput{}, errStoredMessageMissing
 	}
+	return s.settleDuplicate(ctx, actor, peer, pair, existing)
+}
 
+// settleDuplicate は、保管済みのメッセージが、指定した会話のものであれば、配信せずに、完了を示す。
+// 別の会話のものであれば、拒否する。
+func (s *MessageSender) settleDuplicate(ctx context.Context, actor, peer domain.User, pair domain.DirectPair, existing domain.Message) (SendMessageOutput, error) {
 	conv, found, err := s.reader.FindDirect(ctx, pair)
 	if err != nil {
 		return SendMessageOutput{}, err

@@ -1,5 +1,5 @@
 // テスト用の、ポートの実装。application と ui のテストが使う。
-import type { DisplayLanguage, Message, UserProfile } from './model'
+import type { ConversationEntry, DisplayLanguage, Message, UserProfile } from './model'
 import type {
   AuthApi,
   CommandResult,
@@ -8,7 +8,14 @@ import type {
   SessionCheck,
   SessionInfo,
 } from './port/authApi'
-import type { ChatApi, FindPeerResult, HistoryResult, SendRequest, SendResult } from './port/chatApi'
+import type {
+  ChatApi,
+  ConversationListResult,
+  FindPeerResult,
+  HistoryResult,
+  SendRequest,
+  SendResult,
+} from './port/chatApi'
 import type { DisplayLanguageStore } from './port/displayLanguageStore'
 import type { EntryLink } from './port/entryLink'
 import type { LanguagePreferences } from './port/languagePreferences'
@@ -64,15 +71,20 @@ export class FakeAuthApi implements AuthApi {
 
 export class FakeChatApi implements ChatApi {
   readonly peerCalls: Pending<{ sessionId: string; handle: string }, FindPeerResult>[] = []
-  readonly historyCalls: Pending<{ sessionId: string; peer: string }, HistoryResult>[] = []
+  readonly historyCalls: Pending<{ sessionId: string; peer: string; before: number | null }, HistoryResult>[] = []
+  readonly conversationCalls: Pending<{ sessionId: string; cursor: string | null }, ConversationListResult>[] = []
   readonly sendCalls: Pending<SendRequest, SendResult>[] = []
 
   findPeer(sessionId: string, handle: string): Promise<FindPeerResult> {
     return pend(this.peerCalls, { sessionId, handle })
   }
 
-  listMessages(sessionId: string, peer: string): Promise<HistoryResult> {
-    return pend(this.historyCalls, { sessionId, peer })
+  listConversations(sessionId: string, cursor: string | null): Promise<ConversationListResult> {
+    return pend(this.conversationCalls, { sessionId, cursor })
+  }
+
+  listMessages(sessionId: string, peer: string, before: number | null): Promise<HistoryResult> {
+    return pend(this.historyCalls, { sessionId, peer, before })
   }
 
   sendMessage(request: SendRequest): Promise<SendResult> {
@@ -215,17 +227,38 @@ export function sessionOf(user: UserProfile): SessionInfo {
   return { sessionId: `session-${user.handle}`, user }
 }
 
+/** テストの日時の基準(2026-11-21T03:00:00Z)の、マイクロ秒。 */
+const baseMicros = Date.UTC(2026, 10, 21, 3, 0, 0) * 1000
+
+/** マイクロ秒を、サーバーが返す形の日時の文字列にする。 */
+export function microsToText(micros: number): string {
+  const seconds = Math.floor(micros / 1_000_000)
+  const fraction = String(micros % 1_000_000).padStart(6, '0')
+  return `${new Date(seconds * 1000).toISOString().slice(0, 19)}.${fraction}Z`
+}
+
+/** メッセージ。送信の日時は、2026-11-21T03:04 の、連番(60で割った余り)の秒とする。sentAt と sentAtMicros は、揃える。 */
 export function message(seq: number, sender: UserProfile, body = `message ${seq}`): Message {
+  const second = seq % 60
   return {
     seq,
     sender: { handle: sender.handle, displayName: sender.displayName },
     body,
-    sentAt: `2026-11-21T03:04:${String(seq % 60).padStart(2, '0')}.000000Z`,
+    sentAt: `2026-11-21T03:04:${String(second).padStart(2, '0')}.000000Z`,
+    sentAtMicros: Date.UTC(2026, 10, 21, 3, 4, second) * 1000,
   }
 }
 
+/** 一覧の1件。micros は、最後のメッセージの日時の、基準からのマイクロ秒である。 */
+export function entry(peer: UserProfile, seq: number, micros: number): ConversationEntry {
+  const at = baseMicros + micros
+  return { peer, lastMessageSeq: seq, lastMessageAt: microsToText(at), lastMessageAtMicros: at }
+}
+
+/** 配信。参加者は、識別名の昇順に並べる。 */
 export function delivery(participants: [UserProfile, UserProfile], msg: Message, sendId = `other-${msg.seq}`): DeliveredMessage {
-  return { participants: participants.map((p) => p.handle).sort(), sendId, message: msg }
+  const sorted = [...participants].sort((a, b) => (a.handle < b.handle ? -1 : a.handle > b.handle ? 1 : 0))
+  return { participants: sorted, sendId, message: msg }
 }
 
 /** 約束(Promise)の結果が、application に届くまで待つ。 */

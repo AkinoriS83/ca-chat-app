@@ -25,12 +25,12 @@ func NewHistoryReader(gate *SessionGate, users port.UserDirectory, reader port.C
 	}
 }
 
-// Read は、相手との1on1会話の、すべてのメッセージを、連番の順に返す。
+// Read は、相手との1on1会話の、位置より前のメッセージを、新しい方から1回分(HistoryPageSize 件まで)、
+// 連番の順に返す(UC-11、ADR-029)。位置の指定がなければ、最新のメッセージから読む。
 // 成立していない会話は、空の一覧を返す。会話は、成立させない(WS-06)。
+// 拒否は、次の順に判定する。ログイン状態 → 位置の形式 → 相手の指定(自分自身、上限、相手が居ない)。
+// 位置の形式による拒否は、相手の指定より先であり、相手の特定の上限に、数えない(CH-14)。
 // 相手の指定が、識別名の規則を満たさない場合は、相手が居ない場合として扱う。
-//
-// 仮実装(WS-P4): 分割せずに、一度に返す。フェーズ1で、入力(ReadHistoryInput)に位置と件数を加え、
-// 出力(ReadHistoryOutput)を、分割して返す形に改める。
 func (h *HistoryReader) Read(ctx context.Context, in ReadHistoryInput) (out ReadHistoryOutput, err error) {
 	a := begin(h.events, "read history", in.Source)
 	defer a.finish(ctx, &err)
@@ -39,6 +39,17 @@ func (h *HistoryReader) Read(ctx context.Context, in ReadHistoryInput) (out Read
 	if err != nil {
 		return ReadHistoryOutput{}, err
 	}
+	if in.Malformed {
+		return ReadHistoryOutput{}, rejected(InvalidInput)
+	}
+	var position domain.HistoryPosition
+	if in.HasBefore {
+		position, err = domain.ParseHistoryPosition(in.Before)
+		if err != nil {
+			return ReadHistoryOutput{}, rejected(InvalidInput)
+		}
+	}
+
 	peer, err := h.resolver.resolve(ctx, a, actor, in.Peer, NotFound)
 	if err != nil {
 		return ReadHistoryOutput{}, err
@@ -47,9 +58,15 @@ func (h *HistoryReader) Read(ctx context.Context, in ReadHistoryInput) (out Read
 		return ReadHistoryOutput{Messages: []MessageView{}}, nil
 	}
 
-	messages, err := h.reader.ListMessages(ctx, peer.conversation.ID)
+	// 1回分より1件多く読んで、続きの有無を判定する(ADR-029、DD-18)。
+	messages, err := h.reader.ListMessages(ctx, peer.conversation.ID, position, domain.HistoryPageSize+1)
 	if err != nil {
 		return ReadHistoryOutput{}, err
+	}
+	hasOlder := len(messages) > domain.HistoryPageSize
+	if hasOlder {
+		// 連番の順であり、先頭が、最も古い。
+		messages = messages[len(messages)-domain.HistoryPageSize:]
 	}
 
 	views := make([]MessageView, 0, len(messages))
@@ -60,5 +77,5 @@ func (h *HistoryReader) Read(ctx context.Context, in ReadHistoryInput) (out Read
 		}
 		views = append(views, view)
 	}
-	return ReadHistoryOutput{Messages: views}, nil
+	return ReadHistoryOutput{Messages: views, HasOlder: hasOlder}, nil
 }

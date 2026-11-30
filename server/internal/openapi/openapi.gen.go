@@ -132,6 +132,27 @@ type CompleteSignupRequest struct {
 	SignupCredential string `json:"signupCredential"`
 }
 
+// ConversationList defines model for ConversationList.
+type ConversationList struct {
+	// Conversations 最後のメッセージの日時が、新しい順
+	Conversations []ConversationSummary `json:"conversations"`
+
+	// NextCursor 続きを始める位置。続きがない場合は、含めない。端末は、解釈しない
+	NextCursor *string `json:"nextCursor,omitempty"`
+}
+
+// ConversationSummary 会話の一覧の1件。会話の識別子は、含めない(ADR-030)
+type ConversationSummary struct {
+	// LastMessageAt 最後のメッセージの、送信の日時(UTC)
+	LastMessageAt time.Time `json:"lastMessageAt"`
+
+	// LastMessageSeq 最後のメッセージの連番。端末は、会話ごとに、連番が大きい方の情報を採る(ADR-032)
+	LastMessageSeq int64 `json:"lastMessageSeq"`
+
+	// Peer 利用者。識別名と表示名だけを持つ。連絡先は、どの応答にも含めない
+	Peer UserProfile `json:"peer"`
+}
+
 // ErrorCode 拒否とエラーの種類
 type ErrorCode string
 
@@ -178,6 +199,10 @@ type Message struct {
 type MessageEvent struct {
 	Message Message `json:"message"`
 
+	// ParticipantProfiles 会話の参加者2人の、識別名と表示名。順は、`message.participants` と同じ(識別名の昇順)。
+	// 端末は、一覧にない会話の項目を、これから作る(ADR-032)
+	ParticipantProfiles []UserProfile `json:"participantProfiles"`
+
 	// SendId 送信の識別子(ADR-011)
 	SendId string           `json:"sendId"`
 	Type   MessageEventType `json:"type"`
@@ -188,6 +213,9 @@ type MessageEventType string
 
 // MessageList defines model for MessageList.
 type MessageList struct {
+	// HasOlder 返したメッセージより古いメッセージが、あるかどうか
+	HasOlder bool `json:"hasOlder"`
+
 	// Messages 連番の順
 	Messages []Message `json:"messages"`
 }
@@ -258,6 +286,20 @@ type UserProfile struct {
 
 // Error defines model for Error.
 type Error = ErrorResponse
+
+// ListDirectConversationsParams defines parameters for ListDirectConversations.
+type ListDirectConversationsParams struct {
+	// Cursor 取得を始める位置。前の応答の `nextCursor` を、そのまま添える。添えない場合は、先頭から返す。
+	// 値の検証は、サーバーの内側の層が行う。形式が正しくない値は、`invalid_input` で拒否する。
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// ListDirectMessagesParams defines parameters for ListDirectMessages.
+type ListDirectMessagesParams struct {
+	// Before この連番より小さい連番のメッセージを、新しい方から、1回分返す。添えない場合は、最新のメッセージから返す。
+	// 値の検証は、サーバーの内側の層が行う。形式が正しくない値は、`invalid_input` で拒否する。
+	Before *string `form:"before,omitempty" json:"before,omitempty"`
+}
 
 // SendDirectMessageJSONRequestBody defines body for SendDirectMessage for application/json ContentType.
 type SendDirectMessageJSONRequestBody = SendMessageRequest
@@ -374,9 +416,12 @@ func (t *ServerEvent) UnmarshalJSON(b []byte) error {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// ListDirectConversations 会話の一覧を取得する
+	// (GET /api/direct-conversations)
+	ListDirectConversations(w http.ResponseWriter, r *http.Request, params ListDirectConversationsParams)
 	// ListDirectMessages 会話の履歴を読む
 	// (GET /api/direct-conversations/{peer}/messages)
-	ListDirectMessages(w http.ResponseWriter, r *http.Request, peer string)
+	ListDirectMessages(w http.ResponseWriter, r *http.Request, peer string, params ListDirectMessagesParams)
 	// SendDirectMessage メッセージを送る
 	// (POST /api/direct-conversations/{peer}/messages)
 	SendDirectMessage(w http.ResponseWriter, r *http.Request, peer string)
@@ -409,6 +454,39 @@ type ServerInterfaceWrapper struct {
 
 type MiddlewareFunc func(http.Handler) http.Handler
 
+// ListDirectConversations operation middleware
+func (siw *ServerInterfaceWrapper) ListDirectConversations(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListDirectConversationsParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListDirectConversations(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListDirectMessages operation middleware
 func (siw *ServerInterfaceWrapper) ListDirectMessages(w http.ResponseWriter, r *http.Request) {
 
@@ -424,8 +502,24 @@ func (siw *ServerInterfaceWrapper) ListDirectMessages(w http.ResponseWriter, r *
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListDirectMessagesParams
+
+	// ------------- Optional query parameter "before" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "before", r.URL.Query(), &params.Before, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "before"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "before", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListDirectMessages(w, r, peer)
+		siw.Handler.ListDirectMessages(w, r, peer, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -683,6 +777,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/session", wrapper.Logout)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/session", wrapper.GetSession)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/session", wrapper.Login)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/direct-conversations", wrapper.ListDirectConversations)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/direct-conversations/{peer}/messages", wrapper.ListDirectMessages)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/direct-conversations/{peer}/messages", wrapper.SendDirectMessage)
 

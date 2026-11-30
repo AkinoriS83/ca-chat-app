@@ -3,7 +3,7 @@ import { cleanup } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { DisplayLanguage, RejectionCode } from '../application/model'
-import { alice, bob, carol, message, sessionOf } from '../application/testPorts'
+import { alice, bob, carol, entry, message, sessionOf } from '../application/testPorts'
 import type { CatalogKey } from './catalog'
 import en from './catalog/en.json'
 import ja from './catalog/ja.json'
@@ -97,10 +97,29 @@ async function openBob(context: AppContext): Promise<void> {
 
 async function conversationWith(context: AppContext, messages = [sent, own]): Promise<void> {
   await openBob(context)
-  await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages }))
+  await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages, hasOlder: false }))
 }
 
 const signedInGiven = (): string[] => [alice.displayName, `@${alice.handle}`]
+
+const listed = [entry(bob, 3, 2_000_000), entry(carol, 1, 1_000_000)]
+const listGiven = (language: DisplayLanguage): string[] => [
+  ...signedInGiven(),
+  ...listed.flatMap((e) => [e.peer.displayName, `@${e.peer.handle}`, formatDateTime(language, new Date(e.lastMessageAt))]),
+]
+
+/** 一覧の先頭の取得を、与えた結果で終える。 */
+async function listLoaded(context: AppContext, entries = listed, nextCursor: string | null = 'cursor-1'): Promise<void> {
+  await signedIn(context)
+  await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries, nextCursor }))
+}
+
+/** 一覧から bob との会話を開き、より古いメッセージがある1回分を取得し終える。 */
+async function olderAvailable(context: AppContext): Promise<void> {
+  await listLoaded(context, listed, null)
+  await happen(() => context.app.openConversation('bob'))
+  await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(3, bob, 'latest')], hasOlder: true }))
+}
 const foundGiven = (): string[] => [...signedInGiven(), bob.displayName, `@${bob.handle}`]
 
 /** 相手の特定が拒否された状態。 */
@@ -325,6 +344,50 @@ const scenarios: Scenario[] = [
   sendRejection('not_found'),
   sendRejection('rate_limited'),
   sendRejection('other'),
+  // 会話の一覧(CH-20)。ログイン中の状態は、どれも、一覧の先頭を取得している表示を含む。
+  {
+    name: '一覧(取得できなかった)',
+    given: signedInGiven,
+    arrange: async (context) => {
+      await signedIn(context)
+      await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'failed' }))
+    },
+  },
+  { name: '一覧(会話がない)', given: signedInGiven, arrange: (context) => listLoaded(context, [], null) },
+  { name: '一覧(項目があり、続きがある)', given: listGiven, arrange: (context) => listLoaded(context) },
+  {
+    name: '一覧(続きを取得できなかった)',
+    given: listGiven,
+    arrange: async (context) => {
+      await listLoaded(context)
+      await happen(() => context.app.loadMoreConversations())
+      await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'failed' }))
+    },
+  },
+  // 遡る取得(CH-20)。
+  {
+    name: '会話(遡れる)',
+    given: (language) => [...listGiven(language), 'latest', formatDateTime(language, new Date(message(3, bob).sentAt))],
+    arrange: olderAvailable,
+  },
+  {
+    name: '会話(遡る取得を完了できなかった)',
+    given: (language) => [...listGiven(language), 'latest', formatDateTime(language, new Date(message(3, bob).sentAt))],
+    arrange: async (context) => {
+      await olderAvailable(context)
+      await happen(() => context.app.loadOlderMessages())
+      await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'failed' }))
+    },
+  },
+  {
+    name: '会話(それより古いメッセージがない)',
+    given: (language) => [...listGiven(language), 'latest', 'oldest', formatDateTime(language, new Date(message(3, bob).sentAt))],
+    arrange: async (context) => {
+      await olderAvailable(context)
+      await happen(() => context.app.loadOlderMessages())
+      await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(1, bob, 'oldest')], hasOlder: false }))
+    },
+  },
   {
     name: '別の相手を特定している間も、開いている会話を示す',
     given: () => [...foundGiven(), carol.displayName, `@${carol.handle}`],

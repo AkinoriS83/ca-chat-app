@@ -192,7 +192,7 @@ func TestLoadConfig_MailFrom(t *testing.T) {
 	}
 }
 
-// RL-28: 設定で変えた上限は、その値で働く。設定がない値は、既定値で働く。
+// RL-28、CH-17: 設定で変えた上限は、その値で働く。設定がない値は、既定値で働く。
 func TestLoadConfig_Limits(t *testing.T) {
 	env := validEnv()
 	env["LIMIT_SIGNUP_REQUEST_PER_SOURCE"] = "1000/1h"
@@ -200,6 +200,7 @@ func TestLoadConfig_Limits(t *testing.T) {
 	env["LIMIT_SIGNUP_COMPLETION_PER_SOURCE"] = "7/2h"
 	env["LIMIT_LOGIN_FAILURE_PER_CONTACT"] = "3/90s"
 	env["LIMIT_LOGIN_FAILURE_PER_SOURCE"] = "4/1h30m"
+	env["LIMIT_MESSAGE_SEND_PER_USER"] = "3/1m"
 
 	cfg, err := loadConfig(envOf(env))
 	if err != nil {
@@ -213,13 +214,14 @@ func TestLoadConfig_Limits(t *testing.T) {
 		LoginFailurePerContact:    domain.LimitRule{Count: 3, Window: 90 * time.Second},
 		LoginFailurePerSource:     domain.LimitRule{Count: 4, Window: 90 * time.Minute},
 		PeerLookupPerUser:         domain.DefaultLimitRules().PeerLookupPerUser,
+		MessageSendPerUser:        domain.LimitRule{Count: 3, Window: time.Minute},
 	}
 	if cfg.Limits != want {
 		t.Fatalf("上限が違う: %+v", cfg.Limits)
 	}
 }
 
-// RL-28: 読めない設定と、正の値でない設定では、サーバーは起動しない。
+// RL-28、CH-17: 読めない設定と、正の値でない設定では、サーバーは起動しない。
 func TestLoadConfig_InvalidLimits(t *testing.T) {
 	names := []string{
 		"LIMIT_SIGNUP_REQUEST_PER_SOURCE",
@@ -228,6 +230,7 @@ func TestLoadConfig_InvalidLimits(t *testing.T) {
 		"LIMIT_LOGIN_FAILURE_PER_CONTACT",
 		"LIMIT_LOGIN_FAILURE_PER_SOURCE",
 		"LIMIT_PEER_LOOKUP_PER_USER",
+		"LIMIT_MESSAGE_SEND_PER_USER",
 	}
 	values := []string{"0/1h", "-1/1h", "10/0s", "10/-1h", "10", "10/", "/1h", "ten/1h", "10/1", "10/hour", "1.5/1h", "10/1h/2"}
 

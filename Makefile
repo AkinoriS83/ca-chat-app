@@ -20,7 +20,7 @@ GOOSE_TAGS := no_clickhouse no_libsql no_mssql no_mysql no_sqlite3 no_vertica no
 # 文言の一式(ja.json と en.json の組)を置いたディレクトリ(ADR-023)。組が増える場合は、ここに加える。
 CATALOG_DIRS := client/src/ui/catalog server/internal/adapter/smtpmail/catalog
 
-.PHONY: help setup tools db-up db-down db-migrate dev-server dev-client \
+.PHONY: help setup tools db-up db-down db-migrate db-seed db-seed-clean dev-server dev-client \
 	generate generate-check lint check-deps check-deps-selftest \
 	check-catalogs check-catalogs-selftest \
 	test-server test-client e2e secrets-scan check common-secrets
@@ -58,6 +58,14 @@ db-down:
 
 db-migrate:
 	$(WITH_ENV) bash -c '$(ROOT)/scripts/migrate.sh "$$PGDATABASE"'
+
+# 動作検証のデータ(ADR-033)。開発用のデータベースに、直接書く。自動テストは、使わない。
+#   make db-seed PAIR=<識別名>,<識別名> OWNER=<識別名>
+db-seed:
+	$(WITH_ENV) scripts/seed-dev-data.sh seed '$(PAIR)' '$(OWNER)'
+
+db-seed-clean:
+	$(WITH_ENV) scripts/seed-dev-data.sh clean
 
 ## よく使われる秘密の一覧(ADR-017)
 

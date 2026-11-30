@@ -22,6 +22,32 @@ export type Message = {
   body: string
   /** 送信の日時(サーバーが保管した日時。UTC の文字列)。 */
   sentAt: string
+  /** 送信の日時を、協定世界時の起点からのマイクロ秒で表した値。保管先の精度のまま、比べるために持つ(ADR-032)。 */
+  sentAtMicros: number
+}
+
+/** 会話の一覧の1件。会話は、相手の識別名で見分ける(ADR-030)。 */
+export type ConversationEntry = {
+  peer: UserProfile
+  /** 最後のメッセージの連番。届いた情報のうち、連番が大きい方を採る(ADR-032)。 */
+  lastMessageSeq: number
+  /** 最後のメッセージの、送信の日時(UTC の文字列)。 */
+  lastMessageAt: string
+  /** lastMessageAt を、協定世界時の起点からのマイクロ秒で表した値。並べ替えに使う。 */
+  lastMessageAtMicros: number
+}
+
+/** 取得の続き(一覧の続き、より古いメッセージ)の状態。unknown は、最初の1回分を、取得し終えていないことを表す。 */
+export type MoreState = 'unknown' | 'available' | 'loading' | 'failed' | 'none'
+
+/** 会話の一覧の状態。 */
+export type ConversationListState = {
+  /** 先頭の1回分の取得。loaded になるまでは、「会話がない」と示さない。 */
+  status: 'loading' | 'loaded' | 'failed'
+  /** 最後のメッセージの日時が、新しい順。 */
+  entries: ConversationEntry[]
+  /** 一覧の続き。 */
+  more: MoreState
 }
 
 /** 送信中のメッセージと、送信できなかったメッセージ。送信の識別子をキーとして保持する(ADR-011)。 */
@@ -99,12 +125,16 @@ export type Conversation = {
   draft: string
   /** 直前の送信が拒否された理由。 */
   rejection: RejectionCode | null
+  /** より古いメッセージ。 */
+  older: MoreState
 }
 
 export type ChatState = {
   /** 端末の表示言語。ログイン状態に依らない(D-13)。 */
   displayLanguage: DisplayLanguage
   session: SessionState
+  /** 会話の一覧。ログインしていない間は、最初の値を持ち、ui は、示さない。 */
+  conversations: ConversationListState
   peerSearch: PeerSearch
   conversation: Conversation | null
 }
