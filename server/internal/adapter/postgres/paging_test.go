@@ -114,6 +114,27 @@ func TestListMessages_Paging(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireSeqs(beyond, 8, 12)
+
+	// RC-08: 位置より後のメッセージを、古い方から、件数まで、連番の順に返す(DD-08)。
+	first, err := store.ListMessagesAfter(ctx, conv, domain.HistoryAfterPosition{}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireSeqs(first, 1, 5)
+	newer, err := store.ListMessagesAfter(ctx, conv, domain.HistoryAfterPosition{After: 5}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireSeqs(newer, 6, 10)
+	newest, err := store.ListMessagesAfter(ctx, conv, domain.HistoryAfterPosition{After: 10}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireSeqs(newest, 11, 12)
+	after, err := store.ListMessagesAfter(ctx, conv, domain.HistoryAfterPosition{After: 12}, 5)
+	if err != nil || len(after) != 0 {
+		t.Fatalf("最も新しいメッセージより後に、メッセージを返した: %+v, %v", after, err)
+	}
 }
 
 func sendIDOf(i int) string {
@@ -364,6 +385,11 @@ func TestQueries_ReadBoundedRows(t *testing.T) {
 		}, map[string]int64{"messages": domain.HistoryPageSize + 1}},
 		{"履歴の途中", func(ctx context.Context, q *sqlcgen.Queries) (int, error) {
 			rows, err := q.ListMessagesBefore(ctx, sqlcgen.ListMessagesBeforeParams{ConversationID: convUUID, Seq: 1000, Limit: domain.HistoryPageSize + 1})
+			return len(rows), err
+		}, map[string]int64{"messages": domain.HistoryPageSize + 1}},
+		// RC-08: 復帰の取得(DD-08)。
+		{"履歴の、位置より後", func(ctx context.Context, q *sqlcgen.Queries) (int, error) {
+			rows, err := q.ListMessagesAfter(ctx, sqlcgen.ListMessagesAfterParams{ConversationID: convUUID, Seq: 10, Limit: domain.HistoryPageSize + 1})
 			return len(rows), err
 		}, map[string]int64{"messages": domain.HistoryPageSize + 1}},
 	}

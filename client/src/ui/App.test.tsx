@@ -762,3 +762,74 @@ describe('送信できなかった場合(WS-17)', () => {
     expect(items.map((item) => item.getAttribute('data-testid'))).toEqual(['message', 'message', 'outgoing', 'outgoing'])
   })
 })
+
+const disconnectedText = '接続が切れています。再接続を試みています…'
+
+/** 切断の表示。示していなければ、null。 */
+function disconnectedBanner(): HTMLElement | null {
+  return screen.queryByText(disconnectedText)
+}
+
+describe('切断からの復帰(RC-01、RC-05、RC-11、RC-15)', () => {
+  it('RC-01、RC-05: 接続が切れると、見出しの直下に、切断の表示を示す。示していた会話は、変わらない。復帰すると、除く', async () => {
+    const context = await openConversation([message(1, bob, 'hello')])
+    type('書きかけ')
+
+    await happen(() => context.realtime.latest.listener.onClosed(false))
+
+    const banner = disconnectedBanner()
+    expect(banner?.getAttribute('role')).toBe('status')
+    // 見出しの直下に置く。
+    expect(banner?.previousElementSibling?.tagName).toBe('HEADER')
+    expect(screen.getByText('hello')).toBeTruthy()
+    expect(composer().value).toBe('書きかけ')
+    // 切断中も、入力と操作の部品を、使えなくしない(RC-14)。
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '送信' }).disabled).toBe(false)
+
+    // 受信を開始しても、復帰の取得を終えるまでは、除かない(RC-05)。
+    await happen(() => context.realtime.latest.listener.onReady())
+    expect(disconnectedBanner()).not.toBeNull()
+    await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: [], nextCursor: null }))
+    expect(disconnectedBanner()).not.toBeNull()
+    await happen(() =>
+      context.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(2, bob, 'missed')], hasNewer: false }),
+    )
+
+    expect(disconnectedBanner()).toBeNull()
+    expect(screen.getByText('missed')).toBeTruthy()
+  })
+
+  it('RC-01: 会話を開いていない場合も、切断の表示を示す', async () => {
+    const context = await signedIn()
+    await happen(() => context.realtime.latest.listener.onClosed(false))
+
+    expect(disconnectedBanner()?.getAttribute('role')).toBe('status')
+  })
+
+  it('RC-11: 復帰の取得が、認証の拒否のほかの拒否を受けると、メッセージの並びの後ろに、理由を示す', async () => {
+    const context = await openConversation([message(1, bob, 'hello')])
+    await happen(() => context.realtime.latest.listener.onClosed(false))
+    await happen(() => context.realtime.latest.listener.onReady())
+    await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: [], nextCursor: null }))
+    await happen(() => context.api.afterCalls.at(-1)?.resolve({ kind: 'rejected', code: 'rate_limited' }))
+
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toBe(
+      '新しい相手との会話を開く操作の、回数の上限を超えました。時間をおいて、やり直してください。',
+    )
+    expect(alert.previousElementSibling?.tagName).toBe('OL')
+    // 切断の表示は、除かれる。
+    expect(disconnectedBanner()).toBeNull()
+  })
+
+  it('RC-15: 本文を入力したまま、別の会話に切り替えて戻ると、入力欄に示す。切り替えた先には、示さない', async () => {
+    const context = await openConversation()
+    type('bob への書きかけ')
+
+    await findAndOpen(context, 'carol')
+    expect(composer().value).toBe('')
+
+    await findAndOpen(context, 'bob')
+    expect(composer().value).toBe('bob への書きかけ')
+  })
+})

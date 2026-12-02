@@ -76,7 +76,7 @@ const (
 
 // handleParamError は、生成したコードが、要求の指定を復号できなかった場合に呼ばれる。
 //
-// 取得を始める位置の指定(before、cursor)が、同じ名前で複数ある要求は、ここに来る。ここで拒否すると、
+// 取得を始める位置の指定(before、after、cursor)が、同じ名前で複数ある要求は、ここに来る。ここで拒否すると、
 // ログイン状態の確認より先に、形式の拒否を返すことになる(RL-15)。そこで、形式に合わない印を付けて、
 // ユースケースを呼ぶ(送信の本文と同じ扱い)。呼ぶユースケースは、指定の名前と、要求が当たった経路の
 // 組で選ぶ。そのほかは、invalid_input を返す。
@@ -84,7 +84,7 @@ func (h *Handler) handleParamError(w http.ResponseWriter, r *http.Request, err e
 	var paramErr *openapi.InvalidParamFormatError
 	if errors.As(err, &paramErr) {
 		switch {
-		case r.Pattern == listMessagesPattern && paramErr.ParamName == "before":
+		case r.Pattern == listMessagesPattern && (paramErr.ParamName == "before" || paramErr.ParamName == "after"):
 			// 相手の指定は、渡さない。Malformed の拒否は、相手の指定を読む前に返る。
 			h.readHistory(w, r, usecase.ReadHistoryInput{Actor: actorOf(r), Source: sourceOf(r), Malformed: true})
 			return
@@ -246,12 +246,16 @@ func (h *Handler) FindUser(w http.ResponseWriter, r *http.Request, handle string
 }
 
 // ListDirectMessages は、「会話の履歴を読む」を受ける。
-// 位置の指定(before)は、値を確かめずに、そのまま渡す。空の文字列も、指定があるものとして渡す(usecase が、形式で拒否する)。
+// 位置の指定(before、after)は、値を確かめずに、そのまま渡す。空の文字列も、指定があるものとして渡す
+// (usecase が、形式で拒否する。両方がある指定も、usecase が拒否する)。
 // 件数を指定する項目は、読まない。定めのないクエリは、無視する(CH-14)。
 func (h *Handler) ListDirectMessages(w http.ResponseWriter, r *http.Request, peer string, params openapi.ListDirectMessagesParams) {
 	in := usecase.ReadHistoryInput{Actor: actorOf(r), Source: sourceOf(r), Peer: peer}
 	if params.Before != nil {
 		in.Before, in.HasBefore = *params.Before, true
+	}
+	if params.After != nil {
+		in.After, in.HasAfter = *params.After, true
 	}
 	h.readHistory(w, r, in)
 }
@@ -267,7 +271,14 @@ func (h *Handler) readHistory(w http.ResponseWriter, r *http.Request, in usecase
 	for _, m := range out.Messages {
 		messages = append(messages, toMessage(m))
 	}
-	writeJSON(w, http.StatusOK, openapi.MessageList{Messages: messages, HasOlder: out.HasOlder})
+	// 応答は、求めた向きの有無だけを含む。求めていない向きは、判定していないためである(DD-25)。
+	list := openapi.MessageList{Messages: messages}
+	if in.HasAfter {
+		list.HasNewer = &out.HasNewer
+	} else {
+		list.HasOlder = &out.HasOlder
+	}
+	writeJSON(w, http.StatusOK, list)
 }
 
 // ListDirectConversations は、「会話の一覧を取得する」を受ける。
@@ -458,6 +469,7 @@ func toMessage(m usecase.MessageView) openapi.Message {
 		Participants: m.Participants,
 		Seq:          m.Seq,
 		Sender:       openapi.UserProfile{Handle: m.SenderHandle, DisplayName: m.SenderDisplayName},
+		SendId:       m.SendID,
 		Body:         m.Body,
 		SentAt:       m.SentAt.UTC(),
 	}

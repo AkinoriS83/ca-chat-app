@@ -118,6 +118,49 @@ func (q *Queries) ListLatestMessages(ctx context.Context, arg ListLatestMessages
 	return items, nil
 }
 
+const listMessagesAfter = `-- name: ListMessagesAfter :many
+SELECT conversation_id, seq, sender_id, send_id, body, sent_at
+FROM messages
+WHERE conversation_id = $1 AND seq > $2
+ORDER BY seq ASC
+LIMIT $3
+`
+
+type ListMessagesAfterParams struct {
+	ConversationID pgtype.UUID
+	Seq            int64
+	Limit          int32
+}
+
+// 会話の、指定した連番より後のメッセージを、古い順に、件数までを読む(切断からの復帰)。
+// 主キーの索引(会話、連番)を、前から読む。
+func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterParams) ([]Message, error) {
+	rows, err := q.db.Query(ctx, listMessagesAfter, arg.ConversationID, arg.Seq, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Message
+	for rows.Next() {
+		var i Message
+		if err := rows.Scan(
+			&i.ConversationID,
+			&i.Seq,
+			&i.SenderID,
+			&i.SendID,
+			&i.Body,
+			&i.SentAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMessagesBefore = `-- name: ListMessagesBefore :many
 SELECT conversation_id, seq, sender_id, send_id, body, sent_at
 FROM messages

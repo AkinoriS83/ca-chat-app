@@ -167,7 +167,6 @@ func encodeMessageEvent(participants []domain.User, msg domain.Message) (data []
 	data, err := json.Marshal(openapi.MessageEvent{
 		Type:                openapi.MessageEventTypeMessage,
 		Message:             message,
-		SendId:              msg.SendID.String(),
 		ParticipantProfiles: profiles,
 	})
 	if err != nil {
@@ -204,6 +203,7 @@ func toMessage(participants []domain.User, msg domain.Message) (openapi.Message,
 		Participants: handles,
 		Seq:          msg.Seq,
 		Sender:       openapi.UserProfile{Handle: sender.Handle.String(), DisplayName: sender.DisplayName.String()},
+		SendId:       msg.SendID.String(),
 		Body:         msg.Body.String(),
 		SentAt:       msg.SentAt.UTC(),
 	}, true

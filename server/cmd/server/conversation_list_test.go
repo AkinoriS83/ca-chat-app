@@ -257,14 +257,18 @@ func TestHistory_Paging(t *testing.T) {
 
 	sent := s.mustSendMany("alice", "bob", 50)
 	page := s.historyPageFrom(bob, "alice", "")
-	if page.HasOlder || len(page.Messages) != 50 {
-		t.Fatalf("50件の会話の応答が違う: %d件、%v", len(page.Messages), page.HasOlder)
+	// DD-25: after を添えない要求の応答は、hasOlder だけを含む。
+	if page.HasOlder == nil || page.HasNewer != nil {
+		t.Fatalf("応答の項目が違う: hasOlder=%v、hasNewer=%v", page.HasOlder, page.HasNewer)
+	}
+	if flag(page.HasOlder) || len(page.Messages) != 50 {
+		t.Fatalf("50件の会話の応答が違う: %d件、%v", len(page.Messages), flag(page.HasOlder))
 	}
 
 	sent = append(sent, s.mustSend("bob", "alice", "the 51st"))
 	page = s.historyPageFrom(bob, "alice", "")
-	if !page.HasOlder || len(page.Messages) != 50 || page.Messages[0].Seq != 2 || !sameMessage(page.Messages[49], sent[50]) {
-		t.Fatalf("51件の会話の、最初の応答が違う: %d件、%v", len(page.Messages), page.HasOlder)
+	if !flag(page.HasOlder) || len(page.Messages) != 50 || page.Messages[0].Seq != 2 || !sameMessage(page.Messages[49], sent[50]) {
+		t.Fatalf("51件の会話の、最初の応答が違う: %d件、%v", len(page.Messages), flag(page.HasOlder))
 	}
 	for i, m := range page.Messages {
 		if !sameMessage(m, sent[i+1]) {
@@ -272,7 +276,7 @@ func TestHistory_Paging(t *testing.T) {
 		}
 	}
 	older := s.historyPageFrom(bob, "alice", "?before=2")
-	if older.HasOlder || len(older.Messages) != 1 || !sameMessage(older.Messages[0], sent[0]) {
+	if flag(older.HasOlder) || len(older.Messages) != 1 || !sameMessage(older.Messages[0], sent[0]) {
 		t.Fatalf("遡った応答が違う: %+v", older)
 	}
 }
@@ -291,7 +295,7 @@ func TestHistory_WalkToOldest(t *testing.T) {
 			t.Fatalf("1回分を超えて返した: %d", len(page.Messages))
 		}
 		got = append(page.Messages, got...)
-		if !page.HasOlder {
+		if !flag(page.HasOlder) {
 			if pages != 3 {
 				t.Fatalf("取得の回数が違う: %d", pages)
 			}

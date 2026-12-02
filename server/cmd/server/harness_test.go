@@ -35,6 +35,7 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/postgres/pgtest"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/ratelimit"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/system"
+	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/wsaccept"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/wsdelivery"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/application/port"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/application/usecase"
@@ -172,6 +173,7 @@ type serverOptions struct {
 	wrapTx       func(port.Transactor) port.Transactor
 	wrapSessions func(port.SessionStore) port.SessionStore
 	limits       domain.LimitRules
+	keepalive    time.Duration // 定期の知らせの間隔(DD-26)
 }
 
 // withTransactor は、トランザクションのポートを、差し替えた実装で包む(WS-31)。
@@ -182,6 +184,11 @@ func withTransactor(wrap func(port.Transactor) port.Transactor) serverOption {
 // withSessionStore は、ログイン状態を保持するポートを、差し替えた実装で包む(RL-23)。
 func withSessionStore(wrap func(port.SessionStore) port.SessionStore) serverOption {
 	return func(o *serverOptions) { o.wrapSessions = wrap }
+}
+
+// withKeepalive は、定期の知らせの間隔を変える。定期の知らせを確かめるテストだけが使う(DD-26)。
+func withKeepalive(interval time.Duration) serverOption {
+	return func(o *serverOptions) { o.keepalive = interval }
 }
 
 // withLimits は、上限の値を変える(RL-28)。
@@ -206,7 +213,7 @@ func unlimited() domain.LimitRules {
 // startServer は、実際の adapter を使うサーバーを、main と同じ関数で組み立てて、起動する。
 func startServer(t *testing.T, opts ...serverOption) *testServer {
 	t.Helper()
-	options := serverOptions{limits: unlimited()}
+	options := serverOptions{limits: unlimited(), keepalive: wsaccept.KeepaliveInterval}
 	for _, opt := range opts {
 		opt(&options)
 	}
@@ -253,7 +260,7 @@ func startServerOn(t *testing.T, pool *pgxpool.Pool, clock *testClock, options s
 		Limiter:       ratelimit.NewLimiter(),
 		Clock:         clock,
 		Events:        eventlog.NewRecorder(logger),
-	}, options.limits, testAppOrigin, logger)
+	}, options.limits, testAppOrigin, options.keepalive, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -807,7 +814,6 @@ type wsClient struct {
 // wsEvent は、端末が受け取ったイベントである。
 type wsEvent struct {
 	Type     string
-	SendID   string
 	Message  openapi.Message
 	Profiles []openapi.UserProfile // 参加者2人の、識別名と表示名(participantProfiles)
 	Raw      []byte                // イベントの全体
@@ -900,6 +906,10 @@ func (c *wsClient) requireSessionEnded() {
 	ctx, cancel := context.WithTimeout(context.Background(), eventTimeout)
 	defer cancel()
 	_, data, err := c.conn.Read(ctx)
+	for err == nil && string(data) == `{"type":"keepalive"}` {
+		// 定期の知らせは、読み飛ばす。
+		_, data, err = c.conn.Read(ctx)
+	}
 	if err == nil {
 		c.t.Fatalf("接続が閉じられる前に、イベントが届いた: %s", data)
 	}
@@ -909,8 +919,20 @@ func (c *wsClient) requireSessionEnded() {
 	}
 }
 
-// next は、次のイベントを待って返す。
+// next は、次のイベントを待って返す。定期の知らせ(ADR-034)は、読み飛ばす(DD の手順2)。
+// 定期の知らせを確かめるテストは、nextIncludingKeepalive を使う。
 func (c *wsClient) next() wsEvent {
+	c.t.Helper()
+	for {
+		ev := c.nextIncludingKeepalive()
+		if ev.Type != "keepalive" {
+			return ev
+		}
+	}
+}
+
+// nextIncludingKeepalive は、定期の知らせを含めて、次のイベントを待って返す。
+func (c *wsClient) nextIncludingKeepalive() wsEvent {
 	c.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), eventTimeout)
 	defer cancel()
@@ -934,11 +956,9 @@ func (c *wsClient) next() wsEvent {
 		var body struct {
 			Type     string                `json:"type"`
 			Message  json.RawMessage       `json:"message"`
-			SendID   string                `json:"sendId"`
 			Profiles []openapi.UserProfile `json:"participantProfiles"`
 		}
 		decodeStrict(c.t, data, &body)
-		ev.SendID = body.SendID
 		ev.Profiles = body.Profiles
 		ev.RawMsg = body.Message
 		decodeStrict(c.t, body.Message, &ev.Message)
@@ -968,6 +988,11 @@ func (c *wsClient) close() {
 }
 
 // sameMessage は、2つのメッセージが、すべての項目で一致するかを返す。
+// flag は、応答の、省いてよい真偽の項目を読む。省かれていれば、偽とする。
+func flag(p *bool) bool {
+	return p != nil && *p
+}
+
 func sameMessage(a, b openapi.Message) bool {
 	return canonicalJSON(a) == canonicalJSON(b)
 }

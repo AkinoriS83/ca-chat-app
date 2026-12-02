@@ -4,8 +4,7 @@ import type { Message, UserProfile } from '../model'
 export type DeliveredMessage = {
   /** 会話の参加者2人の、識別名と表示名。識別名の昇順。 */
   participants: UserProfile[]
-  /** 送信の識別子(ADR-011)。 */
-  sendId: string
+  /** メッセージ。送信の識別子は、メッセージが持つ(ADR-036)。 */
   message: Message
 }
 
@@ -15,7 +14,8 @@ export type RealtimeListener = {
   onReady(): void
   onMessage(delivered: DeliveredMessage): void
   /**
-   * 接続の確立に失敗した、または、接続が切れた。
+   * 接続の確立に失敗した、または、接続が切れた。受信を開始した後、どのメッセージも届かない時間が続き、
+   * 接続が途絶えたと判定した場合も、含む(ADR-034。判定すると、接続を閉じてから、通知する)。
    * sessionEnded は、サーバーが、ログイン状態が無効になったことを示して、閉じたかを表す(ADR-014)。
    */
   onClosed(sessionEnded: boolean): void

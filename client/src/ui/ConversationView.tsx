@@ -21,7 +21,7 @@ type Props = {
  * 相手は、表示名に、識別名を併せて示す(RL-D6)。
  */
 export function ConversationView({ self, conversation, onResend, onRetryHistory, onLoadOlder }: Props) {
-  const { peer, history, historyRejection, messages, outgoing, older } = conversation
+  const { peer, history, historyRejection, messages, outgoing, older, catchUpRejection } = conversation
   const listRef = useRef<HTMLDivElement>(null)
   const { t } = useCatalog()
 
@@ -95,6 +95,13 @@ export function ConversationView({ self, conversation, onResend, onRetryHistory,
               <OutgoingItem key={item.sendId} outgoing={item} onResend={onResend} />
             ))}
           </ol>
+        )}
+        {catchUpRejection && (
+          // 復帰の取得の拒否(DD-20)。並びに、欠けが残りうることを示す。履歴の取得の拒否と、同じ文言である。
+          // やり直す手段は、設けない(次の復帰と、会話を開き直したときに、消える)。
+          <p className="conversation-note conversation-error" role="alert">
+            {t(historyRejectionKey(catchUpRejection))}
+          </p>
         )}
       </div>
     </section>

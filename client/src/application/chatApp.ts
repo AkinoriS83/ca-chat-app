@@ -1,6 +1,6 @@
 import { mergeEntries, mergeEntry, peerOf } from './conversations'
 import { decideDisplayLanguage } from './displayLanguage'
-import { isBetween, mergeMessage, mergeMessages } from './messages'
+import { completedSends, isBetween, mergeMessage, mergeMessages } from './messages'
 import type {
   ChatState,
   Conversation,
@@ -11,6 +11,7 @@ import type {
   FormError,
   Outgoing,
   PeerSearch,
+  RejectionCode,
   SessionState,
   SignedOutNotice,
   UserProfile,
@@ -27,6 +28,18 @@ import type { Timer } from './port/timer'
 /** 送信の応答を待つ時間(仕様「メッセージを送る」)。 */
 export const SEND_TIMEOUT_MS = 10_000
 
+/** 接続を求めてから、受信を開始するまでの時間の上限(「切断からの復帰」の仕様「再接続」。DD-06)。 */
+export const CONNECT_TIMEOUT_MS = 10_000
+
+/** 復帰の取得の、取得ごとの時間の上限(「切断からの復帰」の仕様「復帰」、RC-D8)。 */
+export const CATCH_UP_TIMEOUT_MS = 10_000
+
+/**
+ * 続けて失敗した回数ごとの、次の試みまでに待つ時間(「切断からの復帰」の仕様「再接続」の表、RC-D3)。
+ * 回数が、表の長さを超えた後は、最後の値とする。
+ */
+export const RECONNECT_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000]
+
 export type ChatAppPorts = {
   auth: AuthApi
   api: ChatApi
@@ -41,8 +54,21 @@ export type ChatAppPorts = {
 /** リアルタイムの接続の状態。 */
 type Link = 'none' | 'connecting' | 'ready' | 'closed'
 
-/** 送信の試行。送り直すたびに、新しくなる。 */
-type Attempt = { id: number; cancelTimer: () => void }
+/**
+ * ログイン状態の中の、接続の段階(C-28)。
+ * initial は、最初の接続が、受信を開始していない。online は、受信を開始している(復帰した、または、最初の接続が
+ * 受信を開始した)。disconnected は、切断している(復帰するまで)。
+ */
+type Phase = 'initial' | 'online' | 'disconnected'
+
+/** 復帰の回の取得の種類(C-30)。 */
+type CatchUpKind = 'list' | 'conversation'
+
+/** 送信の試行。送り直すたびに、新しくなる。peer は、送信した会話の相手の識別名である(C-33)。 */
+type Attempt = { id: number; peer: string; cancelTimer: () => void }
+
+/** 会話ごとに保つ内容(C-33、DD-12)。開いていない会話の分を、相手の識別名ごとに、状態の外に持つ。 */
+type Kept = { draft: string; outgoing: Outgoing[]; rejection: RejectionCode | null }
 
 const noPeerSearch: PeerSearch = { pending: false, found: null, error: null }
 
@@ -66,38 +92,45 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  * 振る舞いの規則は、次の通りである。コメントとテストは、この番号(C-1 など)で参照する。
  * C-2〜C-12 の「利用者」は、ログイン中の利用者を指す。
  *
- * - C-1(RL-19、RL-41、CH-26): ログイン状態の終わりでは、接続を閉じ、会話、相手の特定の結果、入力中の本文、
- *   会話の一覧と、続きを始める位置、ログイン状態の識別子を捨て、ログインを求める画面に切り替える。
- *   それより前の、接続、一覧の取得、履歴の取得、送信、相手の特定に対して、後から届いた結果は、すべて捨てる。
- *   表示言語は、捨てない(C-20)。
- * - C-2(ADR-010、WS-22): 会話を開くと、会話の状態を作り直す。接続が ready を受けた後であれば、
- *   すぐに履歴を取得する。接続を確立している途中であれば、ready を待ってから取得する。待つ間に、
- *   接続の確立に失敗した場合と、接続が切れた場合は、その時点で取得する。接続が切れている場合は、
- *   待たずに取得する。取得するのは、最新のメッセージからの、1回分である。完了で、最も古い連番
- *   (メッセージがあれば)と、older を、応答の通りに入れる。応答が、メッセージを持たない場合は、none とする。
+ * - C-1(RL-19、RL-41、CH-26、RC-06、RC-17): ログイン状態の終わりでは、接続を閉じ、会話、相手の特定の結果、
+ *   入力中の本文、会話の一覧と、続きを始める位置、会話ごとに保つ内容(C-33)、ログイン状態の識別子を捨て、
+ *   ログインを求める画面に切り替える。待っている再接続の試みと、時間の計測を、すべてやめ、復帰の回を捨てる
+ *   (C-28〜C-30)。それより前の、接続、一覧の取得、履歴の取得、送信、相手の特定、確かめる操作に対して、
+ *   後から届いた結果は、すべて捨てる。表示言語は、捨てない(C-20)。
+ * - C-2(ADR-010、WS-22): 会話を開くと、会話の状態を作り直す(会話ごとに保つ内容は、C-33 による)。接続が ready を
+ *   受けた後であれば、すぐに履歴を取得する。接続を確立している途中であれば、ready を待ってから取得する。待つ間に、
+ *   接続の確立に失敗した場合(10秒が過ぎた場合を含む)と、接続が切れた場合は、その時点で取得する。接続が切れている
+ *   場合は、待たずに取得する。ただし、切断中の試みが ready を受けた場合は、待っていた取得を、復帰の取得として
+ *   行う(C-30)。取得するのは、最新のメッセージからの、1回分である。完了で、最も古い連番と、最も新しい連番
+ *   (メッセージがなければ、最も古い連番は持たず、最も新しい連番は 0)と、older を、応答の通りに入れる。
+ *   応答が、メッセージを持たない場合は、older を none とする。
  * - C-3(WS-07、WS-22、WS-37): 履歴、完了の応答、配信のどれで届いたメッセージも、連番をキーとして、
  *   messages に加える。同じ連番のものが既にあれば、加えない。並びは、連番の順とする。
- * - C-4(WS-22、CH-04): 配信は、まず、C-25 で、一覧に統合する。会話の中に加えるのは、participants が、
+ * - C-4(WS-22、CH-04、RC-08): 配信は、まず、C-25 で、一覧に統合する。会話の中に加えるのは、participants が、
  *   自分と、開いている会話の相手の組に一致するものだけである。一致しないものは、会話には加えない。
- *   履歴の取得中と、遡る取得の途中に届いた配信も、同じ規則で、すぐに加える。
+ *   履歴の取得中、遡る取得の途中、復帰の回の途中に届いた配信も、同じ規則で、すぐに加える。
  * - C-5: send は、draft が空の文字列であれば、何もしない。そうでなければ、送信の識別子を作り、
  *   outgoing に sending として加え、draft と rejection を空にして、送信する。同時に、10秒の時間の
  *   経過を待ち始める。送信の前に、本文は検証しない。
- * - C-6(WS-37、ADR-011): 完了の応答、または、同じ送信の識別子を持ち、送信者が自分である配信の、
- *   先に届いた方で、その outgoing を除き、メッセージを C-3 で加える。後から届いた方は、C-3 によって、
- *   加わらない。送信者が自分でない配信は、送信の識別子が一致しても、outgoing を除かない。
- *   完了の応答は、C-25 で、一覧にも統合する。
+ * - C-6(WS-37、ADR-011、ADR-036、RC-10): 完了の応答、または、どの経路(履歴、遡る取得、復帰の取得、配信)で
+ *   届いたメッセージでも、送信者が自分であり、送信の識別子が、その会話について保っている outgoing と一致する
+ *   ものの、先に届いた方で、その outgoing を除き、試行を終え、メッセージを C-3 で加える。後から届いた方は、
+ *   C-3 によって、加わらない。送信者が自分でないものは、送信の識別子が一致しても、outgoing を除かない。本文は、
+ *   比べない(messages.ts の completedSends)。開いていない会話への配信も、保っている内容(C-33)に、同じ規則を
+ *   適用する(メッセージは、加えない)。完了の応答は、C-25 で、一覧にも統合する。
  * - C-7(WS-40): 拒否の応答で、その outgoing を除き、rejection に理由を入れ、本文を draft に戻す。
  *   draft に別の入力がある場合は、その前に、改行で区切って戻す。認証の拒否は、C-14 による。
  * - C-8(WS-17): 送信が届かない場合、完了できなかったことを示す応答の場合、10秒が過ぎた場合に、
  *   その outgoing を failed にする。要求は、取り消さない。
  * - C-9(WS-17、WS-18): resend は、failed の outgoing を、同じ送信の識別子と本文で、sending に戻して、
  *   送信する。10秒を、改めて待ち始める。
- * - C-10(ADR-011): failed にした後に、完了の応答、配信、拒否の応答が届いた場合も、C-6、C-7 を行う。
- *   その outgoing が既にない場合は、応答を捨てる。送り直しの前の試行の、失敗と時間切れは、捨てる。
- * - C-11(CH-09、CH-04、ADR-032): 別の会話を開いたとき、それまでの会話の状態(outgoing、draft、older を含む)を捨てる。
- *   前の会話に対して、後から届いた結果(履歴、遡る取得、拒否、完了できなかったこと)は、会話に反映しない。
- *   完了の応答だけは、C-25 で、一覧に統合する。認証の拒否は、C-14 による。
+ * - C-10(ADR-011): failed にした後に、完了の応答、配信、履歴として届いたメッセージ、拒否の応答が届いた場合も、
+ *   C-6、C-7 を行う。その outgoing が既にない場合は、応答を捨てる。送り直しの前の試行の、失敗と時間切れは、捨てる。
+ *   会話を切り替えた後に届いた結果も、送信した会話に反映する(C-33)。
+ * - C-11(CH-09、CH-04、ADR-032、RC-15): 別の会話を開いたとき、それまでの会話の、メッセージ、履歴の状態、位置、
+ *   older、catchUpRejection を捨てる。会話ごとに保つ内容(draft、outgoing、rejection)は、C-33 による。
+ *   前の会話に対して、後から届いた、履歴、遡る取得、復帰の取得の結果は、会話に反映しない。送信の結果は、
+ *   C-33 による。認証の拒否は、C-14 による。
  * - C-12(WS-17、CH-09): 開いている会話と同じ相手を、もう一度開いた場合(同じ相手を特定し直して、
  *   openFoundPeer を呼んだ場合と、一覧から選び直して、openConversation を呼んだ場合)と、retryHistory では、
  *   会話の状態を保つ。history が failed であれば、loading に戻して、C-2 の通りに取得し直す。
@@ -132,19 +165,21 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  *
  * C-23〜C-27 の取得でも、認証の拒否は、C-14 による。
  *
- * - C-23(CH-01、CH-06、CH-07): ログイン状態が始まると、一覧を、最初の値にし、接続が ready を受けた後に、
- *   先頭の1回分を取得する。待つ間に、接続の確立に失敗した場合と、接続が切れた場合は、その時点で取得する
- *   (C-2 と同じ)。完了で、status を loaded にし、項目を、C-25 で統合し、応答が示した位置を保持して、
+ * - C-23(CH-01、CH-06、CH-07、DD-22): ログイン状態が始まると、一覧を、最初の値にし、接続が ready を受けた後に、
+ *   先頭の1回分を取得する。待つ間に、接続の確立に失敗した場合(10秒が過ぎた場合を含む)と、接続が切れた場合は、
+ *   その時点で取得する(C-2 と同じ。この取得は、復帰の取得ではない)。完了で、status を loaded にし、項目を、C-25 で統合し、応答が示した位置を保持して、
  *   more を、available(位置がある)か、none にする。完了できなかった場合(認証の拒否のほかの拒否を含む)は、
  *   status を failed にする。それまでに、配信から統合した項目は、保つ。retryConversationList は、failed の
- *   ときにだけ、loading に戻して、取得し直す。
+ *   ときにだけ、loading に戻して、取得し直す。復帰の置き換え(C-32)より前に求めた取得の結果は、置き換えの後に
+ *   届けば、捨てる。
  * - C-24(CH-05、CH-06、CH-07): loadMoreConversations は、more が、available か failed のときにだけ、loading に
  *   して、保持している位置を添えて、取得する。完了で、項目を、C-25 で統合し、位置と more を、応答の通りに
  *   改める。完了できなかった場合は、more を failed にする。項目と、位置は、変えない。位置は、配信と、
- *   完了の応答では、変えない。
+ *   完了の応答では、変えない。復帰の置き換え(C-32)より前に求めた続きの結果は、捨てる(RC-D5)。
  * - C-25(CH-03、CH-04、CH-06): 一覧の応答、配信、送信の完了の応答の、どれで届いた情報も、会話(相手の識別名)
  *   ごとに、連番が大きい方を採り、最後のメッセージの日時が新しい順に、並べ直す(conversations.ts)。
- *   配信は、開いている会話と、一覧の取得の状態に依らず、自分でない参加者を相手として、統合する。
+ *   配信は、開いている会話と、一覧の取得の状態と、復帰の途中かどうかに依らず、自分でない参加者を相手として、
+ *   統合する。
  *   完了の応答は、その送信を行った時点で開いていた会話の相手を、相手として統合し、既にある項目の、
  *   相手の表示は、変えない。
  * - C-26(CH-02、CH-09): openConversation(handle) は、一覧に、その識別名の項目があるときにだけ、その相手との
@@ -154,6 +189,48 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  *   して、履歴として取得した範囲の、最も古い連番を添えて、取得する。完了で、メッセージを、C-3 で加え、
  *   最も古い連番と、older(available か none)を改める。完了できなかった場合(認証の拒否のほかの拒否を
  *   含む)は、older を failed にする。メッセージは、変えない。
+ *
+ * C-28〜C-33 は、「切断からの復帰」の仕様と、その詳細設計(DD-nn)による。「回」は、受信を開始した接続の上で行う、
+ * 復帰の取得の一揃いである。どの取得でも、認証の拒否は、C-14 による。
+ *
+ * - C-28(RC-01、RC-03、RC-04、DD-15、DD-21): 受信を開始している端末の接続が切れた場合と、最初の接続が、受信を
+ *   開始する前に切れた(10秒が過ぎた場合を含む)場合に、切断とし、disconnected を真にする。続けて失敗した回数を
+ *   0 にし、待たずに、接続を求める。最初の接続の場合は、待っていた一覧と履歴を取得し(C-2、C-23)、確かめる操作を
+ *   行う(C-29)。接続が、ログイン状態が無効になったことを示して閉じられた場合は、C-14 による。接続ごとに番号を
+ *   持ち、今の接続でないものからの通知を、捨てる。
+ * - C-29(RC-04、RC-06、DD-06、DD-07、DD-16): 接続を求めた時点から、10秒を数え、過ぎたら、その接続を閉じ、確立
+ *   できなかった場合と同じに扱う。切断中の試みが、受信を開始する前に失敗した場合は、回数を1増やし、
+ *   「現在のログイン状態を確かめる」操作を行い(結果を待たない)、表(RECONNECT_DELAYS_MS)の時間を待って、
+ *   接続を求める。確かめる操作の結果は、届いた時点で、ログイン状態が同じであれば、ADR-035 の表の通りに扱う
+ *   (ログインしていない、または、識別子が異なれば、C-14)。受信を開始した後、復帰する前に、接続が切れた場合は、
+ *   回を捨て(C-30)、次の試みを待っていなければ、回数を1増やし、表の時間を待って、接続を求める(確かめる操作は、
+ *   行わない)。次の試みを待っている間に起きた失敗は、数えず、待つ時間も、延ばさない。
+ * - C-30(RC-05、RC-08、RC-09、RC-11、DD-09〜DD-11、DD-17、DD-20、DD-30): 切断中の試みが受信を開始すると、回を
+ *   始める。一覧(C-32)と、開いている会話の取得を、同時に始める。開いている会話は、履歴を取得し終えていれば、
+ *   catchUpRejection を消し、最も新しい連番より後を、続きがある間、1回ずつ取得し、C-3、C-6 で加えて、位置を、
+ *   応答の末尾の連番に進める。最初の履歴の取得を完了できていなければ、取得中の表示にし、最新の1回分を取得して、
+ *   C-2 の完了と同じに扱う(それより前に求めた、最初の履歴の取得の結果は、捨てる)。会話を開いていなければ、
+ *   一覧だけを行う。取得は、どれも、求めてから10秒を数える。認証の拒否のほかの拒否は、やり直さずに、
+ *   終えたものとする(一覧は C-23 の失敗、最新の1回分は C-18、位置より後の取得は catchUpRejection)。
+ *   取得を完了できなかった場合(10秒を含む)は、回を捨て、回数を1増やし、表の時間を待つ。待ち終えた時点で、
+ *   接続が保たれていれば、終えていない取得だけで、回を始め、保たれていなければ、接続を求める。終えた取得は、
+ *   接続ごとに記録し、新しい接続が受信を開始した時点で、空に戻す。回を捨てると、その回の応答は、捨てる。
+ *   最初の履歴の取得を対象にした回を捨てた場合は、その会話を、C-2 の、受信の開始を待っている状態に戻す
+ *   (表示は、取得中のまま。接続が切れたために捨てた場合は、その時点で取得する)。終えていない取得が
+ *   なくなると、復帰とし、disconnected を偽にし、回数を 0 にし、待っていれば、待つのをやめる。
+ * - C-31(RC-11、DD-18): 受信を開始してから、復帰するまでの間(回の途中と、回を捨てて待っている間)に、別の会話を
+ *   開いた場合は、前の会話の取得を中断し(届いた応答を捨て、続きを求めない)、会話の取得を、その接続について、
+ *   終えたものとする。開いた会話は、C-2 の通りに、利用者の操作として取得する。一覧の取得は、続ける。
+ * - C-32(RC-12、RC-D5、DD-19): 回の一覧の取得は、先頭の1回分を求める。完了で、取得した1回分に、求めた後に届いた
+ *   配信と、送信の完了の応答の項目を、C-25 で統合し直したものに置き換え、位置と more を、応答の通りにし、
+ *   status を loaded にする。それより前に求めた、一覧の取得(先頭、続き)の結果は、捨てる。完了するまでは、
+ *   それまでの一覧を示す。
+ * - C-33(RC-10、RC-15〜RC-17、DD-12、DD-27): 別の会話を開くとき、それまでの会話の draft、outgoing、rejection を、
+ *   相手の識別名ごとに、状態の外に保ち、開く会話の分を、会話の状態へ移す。空になった分は、持たない。送信の結果
+ *   (完了、拒否、完了できなかったこと)と、時間切れは、送信した会話が、開いている会話であれば、C-6〜C-10 の
+ *   通りに、そうでなければ、保っている内容に、同じ規則で反映する(完了は、outgoing を除き、メッセージは、加えない)。
+ *   送信の試行は、会話を切り替えても、捨てない。保っている内容は、一覧にも、状態にも、出さない。保存の仕組みには、
+ *   置かない。
  */
 export class ChatApp {
   private readonly ports: ChatAppPorts
@@ -177,18 +254,51 @@ export class ChatApp {
 
   private connection: RealtimeConnection | null = null
   private link: Link = 'none'
+  /** 接続を求めるたびに増える。今の接続でないものからの通知を、捨てるために使う(C-28、DD-21)。 */
+  private connectionNo = 0
+  /** 接続の段階(C-28)。 */
+  private phase: Phase = 'initial'
+  /** 続けて失敗した回数(C-29)。復帰で、0 に戻す。 */
+  private failures = 0
+  /** 受信を開始するまでの時間の計測をやめる関数(C-29、DD-06)。 */
+  private cancelConnectTimer: (() => void) | null = null
+  /** 次の試みを待つのをやめる関数。待っていなければ、null(C-29、DD-16)。 */
+  private cancelWait: (() => void) | null = null
+
+  /** 復帰の回の番号。回を始める・捨てるたびに増える。捨てた回の応答を、捨てるために使う(C-30、DD-11)。 */
+  private catchUpRound = 0
+  /** 復帰の回の途中であるか(取得を求めていて、まだ捨てていない)。 */
+  private catchingUp = false
+  /** 今の接続について、終えた取得(C-30、DD-17)。新しい接続が受信を開始した時点で、空に戻す。 */
+  private listCaughtUp = false
+  private conversationCaughtUp = false
+  /** 回の取得ごとの、時間の計測をやめる関数(C-30)。 */
+  private readonly catchUpTimers = new Map<CatchUpKind, () => void>()
+  /** 回が、開いている会話の、最初の履歴の取得を、求めている(C-30、DD-30)。 */
+  private catchUpInitialHistory = false
+
   /** 履歴の取得が、ready を待っている(C-2)。 */
   private historyWaiting = false
   /** 一覧の先頭の取得が、ready を待っている(C-23)。 */
   private listWaiting = false
   /** 一覧の続きを始める位置(C-24)。端末は、解釈しない(ADR-029)。ui には、渡さない。 */
   private listCursor: string | null = null
+  /** 一覧を、復帰の取得で置き換えるたびに増える。それより前に求めた、一覧の取得の結果を、捨てるために使う(C-32)。 */
+  private listEpoch = 0
+  /** 復帰の一覧の取得を求めた後に、一覧に統合した項目。置き換えた一覧に、統合し直す(C-32、DD-19)。 */
+  private listSinceCatchUp: { entry: ConversationEntry; keepPeer: boolean }[] | null = null
   /** 履歴として取得した範囲の、最も古い連番(C-27)。配信で届いたメッセージは、含めない。 */
   private historyOldestSeq: number | null = null
+  /** 履歴として取得した範囲の、最も新しい連番(C-30、DD-09)。復帰の取得を始める位置である。履歴が空であれば、0。 */
+  private historyNewestSeq: number | null = null
+  /** 最初の履歴の取得を求めるたびに増える。それより前に求めた取得の結果を、捨てるために使う(C-30)。 */
+  private historyRequest = 0
 
-  /** 送信の識別子ごとの、現在の試行(C-8〜C-10)。 */
+  /** 送信の識別子ごとの、現在の試行(C-8〜C-10)。会話を切り替えても、捨てない(C-33)。 */
   private readonly attempts = new Map<string, Attempt>()
   private lastAttemptId = 0
+  /** 開いていない会話の、会話ごとに保つ内容。相手の識別名ごとに持つ(C-33)。空になった分は、持たない。 */
+  private readonly kept = new Map<string, Kept>()
 
   constructor(ports: ChatAppPorts) {
     this.ports = ports
@@ -201,6 +311,7 @@ export class ChatApp {
     this.state = {
       displayLanguage,
       session: { kind: 'checking' },
+      disconnected: false,
       conversations: initialConversations,
       peerSearch: noPeerSearch,
       conversation: null,
@@ -487,16 +598,12 @@ export class ChatApp {
         return
       }
       this.historyOldestSeq = result.messages[0]?.seq ?? this.historyOldestSeq
-      // C-3: それまでのメッセージと、取得中に届いた配信と、統合する。
-      this.updateConversation((c) => ({
-        ...c,
-        older: result.hasOlder ? 'available' : 'none',
-        messages: mergeMessages(c.messages, result.messages),
-      }))
+      // C-3、C-6: それまでのメッセージと、取得中に届いた配信と、統合する。
+      this.absorbMessages(result.messages, { older: result.hasOlder ? 'available' : 'none' })
     }, failed)
   }
 
-  /** C-2、C-12、C-18、C-26: 相手との会話を開く。openFoundPeer と openConversation が共有する。 */
+  /** C-2、C-12、C-18、C-26、C-31、C-33: 相手との会話を開く。openFoundPeer と openConversation が共有する。 */
   private open(peer: UserProfile): void {
     if (this.state.session.kind !== 'signedIn') {
       return
@@ -508,7 +615,23 @@ export class ChatApp {
       return
     }
 
-    // C-11: それまでの会話の状態(outgoing と draft を含む)を捨てる。
+    // C-31: 受信を開始してから、復帰するまでの間であれば、前の会話の取得を中断し、会話の取得を、
+    // この接続について、終えたものとする。開く会話は、利用者の操作として取得する。
+    const catchingUpOnThisConnection = this.phase === 'disconnected' && this.link === 'ready'
+    if (catchingUpOnThisConnection) {
+      this.stopCatchUpTimer('conversation')
+      this.catchUpInitialHistory = false
+      this.conversationCaughtUp = true
+    }
+
+    // C-33: それまでの会話の、会話ごとに保つ内容を、保つ。開く会話の分を、会話の状態へ移す。
+    if (current) {
+      this.setKept(current.peer.handle, keptOf(current))
+    }
+    const kept = this.kept.get(peer.handle)
+    this.kept.delete(peer.handle)
+
+    // C-11: それまでの会話の、メッセージ、履歴の状態、位置を捨てる。
     this.discardConversation()
     this.setState({
       ...this.state,
@@ -517,13 +640,17 @@ export class ChatApp {
         history: 'loading',
         historyRejection: null,
         messages: [],
-        outgoing: [],
-        draft: '',
-        rejection: null,
+        outgoing: kept?.outgoing ?? [],
+        draft: kept?.draft ?? '',
+        rejection: kept?.rejection ?? null,
         older: 'unknown',
+        catchUpRejection: null,
       },
     })
     this.startHistory()
+    if (catchingUpOnThisConnection) {
+      this.finishCatchUpIfDone()
+    }
   }
 
   /** C-12: 履歴を取得できなかった場合に、取得し直す。そのほかの場合は、何もしない。 */
@@ -562,7 +689,8 @@ export class ChatApp {
 
   /** C-9: failed の outgoing を、同じ送信の識別子と本文で、sending に戻して、送信する。 */
   readonly resend = (sendId: string): void => {
-    const outgoing = this.findOutgoing(sendId)
+    const conversation = this.state.conversation
+    const outgoing = conversation?.outgoing.find((o) => o.sendId === sendId)
     if (!outgoing || outgoing.status !== 'failed') {
       return
     }
@@ -585,45 +713,15 @@ export class ChatApp {
     this.setState({
       displayLanguage: this.state.displayLanguage,
       session: { kind: 'signedIn', user: info.user, logout: 'idle' },
+      disconnected: false,
       conversations: initialConversations,
       peerSearch: noPeerSearch,
       conversation: null,
     })
 
-    const session = this.session
-    this.link = 'connecting'
     // C-23: 一覧の先頭は、接続が ready を受けた後に取得する。接続が、確立の途中で失敗した場合も、取得する。
     this.listWaiting = true
-    this.connection = this.ports.realtime.connect(info.sessionId, {
-      onReady: () => {
-        if (session !== this.session || this.link !== 'connecting') {
-          return
-        }
-        this.link = 'ready'
-        this.fetchHistoryIfWaiting()
-        this.fetchListIfWaiting()
-      },
-      onMessage: (delivered) => {
-        if (session !== this.session) {
-          return
-        }
-        this.receiveDelivery(delivered)
-      },
-      onClosed: (sessionEnded) => {
-        if (session !== this.session) {
-          return
-        }
-        if (sessionEnded) {
-          // C-14: ログイン状態が無効になった(ログアウト、ログインし直し、有効期限)。
-          this.endSession('sessionEnded')
-          return
-        }
-        this.link = 'closed'
-        // C-2、C-23: 待つ間に、接続の確立に失敗した場合と、接続が切れた場合は、その時点で取得する。
-        this.fetchHistoryIfWaiting()
-        this.fetchListIfWaiting()
-      },
-    })
+    this.connect()
   }
 
   /**
@@ -635,23 +733,818 @@ export class ChatApp {
     this.setState({
       displayLanguage: this.state.displayLanguage,
       session: { ...signedOut('login'), notice },
+      disconnected: false,
       conversations: initialConversations,
       peerSearch: noPeerSearch,
       conversation: null,
     })
   }
 
-  /** それまでの接続を閉じ、保持していたものを捨てる。それより前の結果は、以後、捨てられる。 */
+  /**
+   * それまでの接続を閉じ、保持していたものを捨てる。それより前の結果は、以後、捨てられる。
+   * C-1: 待っている試みと、時間の計測を、すべてやめ、回と、会話ごとに保つ内容を、捨てる。
+   */
   private closeSession(): void {
     this.session++
     this.searchEpoch++
     this.sessionId = null
+    this.connectionNo++
     this.connection?.close()
     this.connection = null
     this.link = 'none'
+    this.phase = 'initial'
+    this.failures = 0
+    this.cancelConnectTimer?.()
+    this.cancelConnectTimer = null
+    this.cancelWait?.()
+    this.cancelWait = null
+    this.abandonCatchUp()
     this.listWaiting = false
     this.listCursor = null
+    this.listSinceCatchUp = null
     this.discardConversation()
+    for (const attempt of this.attempts.values()) {
+      attempt.cancelTimer()
+    }
+    this.attempts.clear()
+    this.kept.clear()
+  }
+
+  // ---- 接続と、再接続(C-28、C-29) ----
+
+  /** 接続を求める。受信を開始するまでの、10秒を数え始める(C-29、DD-06)。 */
+  private connect(): void {
+    const sessionId = this.sessionId
+    if (sessionId === null) {
+      return
+    }
+    const no = ++this.connectionNo
+    const session = this.session
+    const isCurrent = (): boolean => no === this.connectionNo && session === this.session
+    this.link = 'connecting'
+
+    // 計測は、接続を求める前に始める。接続を求める呼び出しの中で、失敗が通知される場合があるためである。
+    this.cancelConnectTimer = this.ports.timer.start(CONNECT_TIMEOUT_MS, () => {
+      if (!isCurrent() || this.link !== 'connecting') {
+        return
+      }
+      this.cancelConnectTimer = null
+      // 過ぎたら、その接続を閉じ、確立できなかった場合と同じに扱う。閉じた接続は、通知しない。
+      this.connection?.close()
+      this.connectionLost(false)
+    })
+    const connection = this.ports.realtime.connect(sessionId, {
+      onReady: () => {
+        if (isCurrent() && this.link === 'connecting') {
+          this.connectionReady()
+        }
+      },
+      onMessage: (delivered) => {
+        if (isCurrent()) {
+          this.receiveDelivery(delivered)
+        }
+      },
+      onClosed: (sessionEnded) => {
+        if (!isCurrent()) {
+          return
+        }
+        if (sessionEnded) {
+          // C-14: ログイン状態が無効になった(ログアウト、ログインし直し、有効期限)。
+          this.endSession('sessionEnded')
+          return
+        }
+        this.connectionLost(this.link === 'ready')
+      },
+    })
+    if (isCurrent()) {
+      this.connection = connection
+    }
+  }
+
+  /** 今の接続が、受信を開始した。 */
+  private connectionReady(): void {
+    this.cancelConnectTimer?.()
+    this.cancelConnectTimer = null
+    this.link = 'ready'
+    if (this.phase === 'disconnected') {
+      // C-30: 新しい接続の上では、終えた取得の記録を、空に戻し、回を始める。
+      this.listCaughtUp = false
+      this.conversationCaughtUp = false
+      this.startCatchUp()
+      return
+    }
+    this.phase = 'online'
+    this.fetchHistoryIfWaiting()
+    this.fetchListIfWaiting()
+  }
+
+  /** 今の接続が、切れた(確立できなかった場合と、10秒が過ぎた場合を含む)。wasReady は、受信を開始していたか。 */
+  private connectionLost(wasReady: boolean): void {
+    this.cancelConnectTimer?.()
+    this.cancelConnectTimer = null
+    this.connectionNo++
+    this.connection = null
+    this.link = 'closed'
+
+    switch (this.phase) {
+      case 'initial':
+        // C-28: 最初の接続を確立できなかった。待っていた一覧と履歴を取得し(DD-22)、確かめる操作を行って、
+        // 待たずに、接続を求める。
+        this.enterDisconnected()
+        this.fetchHistoryIfWaiting()
+        this.fetchListIfWaiting()
+        this.checkSession()
+        this.connect()
+        return
+      case 'online':
+        // C-28: 復帰している端末の接続が切れた。待たずに、接続を求める。
+        this.enterDisconnected()
+        this.connect()
+        return
+      case 'disconnected':
+        if (!wasReady) {
+          // C-29: 切断中の試みが、受信を開始する前に失敗した。待っていた履歴の取得は、この時点で行う(C-2)。
+          this.failures++
+          this.checkSession()
+          this.fetchHistoryIfWaiting()
+          this.waitForNextAttempt()
+          return
+        }
+        // C-29: 受信を開始した後、復帰する前に、接続が切れた。回を捨てる(DD-30 により、最初の履歴の取得を
+        // 待っている会話は、この時点で取得する)。確かめる操作は、行わない(ADR-035)。
+        this.abandonCatchUp()
+        this.fetchHistoryIfWaiting()
+        if (this.cancelWait === null) {
+          this.failures++
+          this.waitForNextAttempt()
+        }
+        // 次の試みを待っている間の切断は、数えず、待つ時間も延ばさない(DD-16)。待ち終えた時点で、接続を求める。
+        return
+    }
+  }
+
+  /** C-28: 切断とする。回数を 0 にし、切断の表示を示す。 */
+  private enterDisconnected(): void {
+    this.phase = 'disconnected'
+    this.failures = 0
+    this.setState({ ...this.state, disconnected: true })
+  }
+
+  /**
+   * C-29: 続けて失敗した回数に応じた時間を待つ。待ち終えた時点で、接続が保たれていれば、終えていない取得で
+   * 回を始め、保たれていなければ、接続を求める(C-30、DD-16、DD-17)。
+   */
+  private waitForNextAttempt(): void {
+    const delays = RECONNECT_DELAYS_MS
+    const delay = delays[Math.min(this.failures, delays.length) - 1] ?? delays[delays.length - 1] ?? 0
+    const session = this.session
+    this.cancelWait = this.ports.timer.start(delay, () => {
+      if (session !== this.session) {
+        return
+      }
+      this.cancelWait = null
+      if (this.link === 'ready') {
+        this.startCatchUp()
+        return
+      }
+      this.connect()
+    })
+  }
+
+  /**
+   * C-29(ADR-035、DD-07): 「現在のログイン状態を確かめる」操作を行う。結果は、待たない。
+   * 届いた時点で、ログイン状態が同じであれば、扱う。ログインしていない、または、識別子が異なれば、C-14 による。
+   * 確かめられなかった場合と、識別子が同じ場合は、試み続ける。
+   */
+  private checkSession(): void {
+    const session = this.session
+    const sessionId = this.sessionId
+    this.ports.auth.currentSession().then(
+      (result) => {
+        if (session !== this.session) {
+          return
+        }
+        if (result.kind === 'signedOut' || (result.kind === 'signedIn' && result.session.sessionId !== sessionId)) {
+          this.endSession('sessionEnded')
+        }
+      },
+      () => undefined,
+    )
+  }
+
+  // ---- 復帰の回(C-30〜C-32) ----
+
+  /** C-30: 終えていない取得で、回を始める。 */
+  private startCatchUp(): void {
+    this.catchingUp = true
+    const round = ++this.catchUpRound
+    if (!this.listCaughtUp) {
+      this.catchUpList(round)
+    }
+    if (!this.conversationCaughtUp) {
+      if (this.state.conversation) {
+        this.catchUpConversation(round)
+      } else {
+        // C-30: 会話を開いていなければ、一覧だけを行う。
+        this.conversationCaughtUp = true
+      }
+    }
+    this.finishCatchUpIfDone()
+  }
+
+  /** C-30: 終えていない取得がなくなれば、復帰とする。待っていれば、待つのをやめる。 */
+  private finishCatchUpIfDone(): void {
+    if (this.phase !== 'disconnected' || this.link !== 'ready' || !this.listCaughtUp || !this.conversationCaughtUp) {
+      return
+    }
+    this.catchingUp = false
+    this.catchUpRound++
+    this.clearCatchUpTimers()
+    this.cancelWait?.()
+    this.cancelWait = null
+    this.failures = 0
+    this.phase = 'online'
+    this.setState({ ...this.state, disconnected: false })
+  }
+
+  /**
+   * 回を捨てる。その回の応答は、以後、捨てられる(DD-11)。
+   * C-30(DD-30): 最初の履歴の取得を対象にしていた場合は、その会話を、受信の開始を待っている状態に戻す。
+   */
+  private abandonCatchUp(): void {
+    if (!this.catchingUp) {
+      return
+    }
+    this.catchingUp = false
+    this.catchUpRound++
+    this.clearCatchUpTimers()
+    this.listSinceCatchUp = null
+    if (this.catchUpInitialHistory) {
+      this.catchUpInitialHistory = false
+      this.historyRequest++
+      this.historyWaiting = true
+    }
+  }
+
+  /** C-30: 回の取得を、完了できなかった(失敗、10秒)。回を捨て、回数を1増やし、表の時間を待つ。 */
+  private catchUpFailed(round: number): void {
+    if (round !== this.catchUpRound || !this.catchingUp) {
+      return
+    }
+    this.abandonCatchUp()
+    this.failures++
+    this.waitForNextAttempt()
+  }
+
+  /** 回の取得の、10秒を数え始める(C-30)。戻り値は、数えるのをやめる関数である。 */
+  private startCatchUpTimer(round: number, kind: CatchUpKind): () => void {
+    const cancel = this.ports.timer.start(CATCH_UP_TIMEOUT_MS, () => {
+      if (this.catchUpTimers.get(kind) === cancel) {
+        this.catchUpTimers.delete(kind)
+      }
+      this.catchUpFailed(round)
+    })
+    this.catchUpTimers.set(kind, cancel)
+    return () => {
+      if (this.catchUpTimers.get(kind) === cancel) {
+        cancel()
+        this.catchUpTimers.delete(kind)
+      }
+    }
+  }
+
+  private stopCatchUpTimer(kind: CatchUpKind): void {
+    this.catchUpTimers.get(kind)?.()
+    this.catchUpTimers.delete(kind)
+  }
+
+  private clearCatchUpTimers(): void {
+    for (const cancel of this.catchUpTimers.values()) {
+      cancel()
+    }
+    this.catchUpTimers.clear()
+  }
+
+  /** 応答が、今の回のものであるかを返す関数を作る。 */
+  private roundChecker(round: number): () => boolean {
+    return () => this.catchingUp && round === this.catchUpRound
+  }
+
+  /**
+   * C-32: 一覧の先頭の1回分を取得し、置き換える。求めた後に統合した項目は、置き換えた一覧に、統合し直す(DD-19)。
+   * 完了するまでは、それまでの一覧を示す。
+   */
+  private catchUpList(round: number): void {
+    const sessionId = this.sessionId
+    if (sessionId === null) {
+      return
+    }
+    const isCurrent = this.roundChecker(round)
+    const stopTimer = this.startCatchUpTimer(round, 'list')
+    this.listSinceCatchUp = []
+    const failed = (): void => {
+      if (isCurrent()) {
+        stopTimer()
+        this.catchUpFailed(round)
+      }
+    }
+    this.ports.api.listConversations(sessionId, null).then((result) => {
+      if (!isCurrent()) {
+        return
+      }
+      stopTimer()
+      if (result.kind === 'failed') {
+        failed()
+        return
+      }
+      if (result.kind === 'rejected') {
+        if (result.code === 'unauthenticated') {
+          // C-14: 認証の拒否。
+          this.endSession('sessionEnded')
+          return
+        }
+        // C-30: 認証の拒否のほかの拒否は、先頭の取得の失敗(C-23)と同じ表示にして、終えたものとする。
+        this.listSinceCatchUp = null
+        this.setConversations({ ...this.state.conversations, status: 'failed' })
+        this.listCaughtUp = true
+        this.finishCatchUpIfDone()
+        return
+      }
+      let entries = mergeEntries([], result.entries)
+      for (const { entry, keepPeer } of this.listSinceCatchUp ?? []) {
+        entries = mergeEntry(entries, entry, keepPeer)
+      }
+      this.listSinceCatchUp = null
+      // C-32: それより前に求めた、一覧の取得(先頭、続き)の結果は、捨てる(RC-D5)。
+      this.listEpoch++
+      this.listWaiting = false
+      this.listCursor = result.nextCursor
+      this.setConversations({ status: 'loaded', entries, more: result.nextCursor === null ? 'none' : 'available' })
+      this.listCaughtUp = true
+      this.finishCatchUpIfDone()
+    }, failed)
+  }
+
+  /** C-30: 開いている会話の、復帰の取得を行う。 */
+  private catchUpConversation(round: number): void {
+    const conversation = this.state.conversation
+    if (!conversation) {
+      return
+    }
+    if (conversation.history === 'loaded') {
+      this.updateConversation((c) => ({ ...c, catchUpRejection: null }))
+      this.fetchNewer(round, this.historyNewestSeq ?? 0)
+      return
+    }
+    // 最初の履歴の取得を、完了できていない。最新の1回分を、復帰の取得として取得する。
+    this.historyWaiting = false
+    this.catchUpInitialHistory = true
+    this.updateConversation((c) => ({ ...c, history: 'loading', historyRejection: null }))
+    this.fetchLatestHistory(round)
+  }
+
+  /** C-30(DD-08、DD-09): 位置より後のメッセージを、続きがある間、1回ずつ取得する。 */
+  private fetchNewer(round: number, after: number): void {
+    const sessionId = this.sessionId
+    const conversation = this.state.conversation
+    if (sessionId === null || !conversation) {
+      return
+    }
+    const inRound = this.roundChecker(round)
+    const inConversation = this.currentChecker()
+    const isCurrent = (): boolean => inRound() && inConversation()
+    const stopTimer = this.startCatchUpTimer(round, 'conversation')
+    const failed = (): void => {
+      if (isCurrent()) {
+        stopTimer()
+        this.catchUpFailed(round)
+      }
+    }
+    this.ports.api.listMessagesAfter(sessionId, conversation.peer.handle, after).then((result) => {
+      if (!isCurrent()) {
+        return
+      }
+      stopTimer()
+      if (result.kind === 'failed') {
+        failed()
+        return
+      }
+      if (result.kind === 'rejected') {
+        if (result.code === 'unauthenticated') {
+          // C-14: 認証の拒否。
+          this.endSession('sessionEnded')
+          return
+        }
+        // C-30(DD-20): やり直さずに、理由を示して、終えたものとする。
+        this.updateConversation((c) => ({ ...c, catchUpRejection: result.code }))
+        this.conversationCaughtUp = true
+        this.finishCatchUpIfDone()
+        return
+      }
+      // C-3、C-6: 統合し、位置を、応答の末尾の連番に進める。
+      const last = result.messages.at(-1)
+      if (last) {
+        this.historyNewestSeq = last.seq
+      }
+      this.absorbMessages(result.messages, {})
+      if (result.hasNewer && last) {
+        this.fetchNewer(round, last.seq)
+        return
+      }
+      this.conversationCaughtUp = true
+      this.finishCatchUpIfDone()
+    }, failed)
+  }
+
+  // ---- 履歴 ----
+
+  /**
+   * C-2: 接続が ready を受けた後であれば、すぐに履歴を取得する。接続を確立している途中であれば、
+   * ready を待ってから取得する。接続が切れている場合は、待たずに取得する。
+   *
+   * サーバーが、この接続を配信の宛先として登録した後に、履歴を読むためである。
+   * こうすると、会話を開くのと前後して保管されたメッセージが、履歴と配信の、少なくとも
+   * 一方で届く(ADR-010)。
+   */
+  private startHistory(): void {
+    if (this.link === 'connecting') {
+      this.historyWaiting = true
+      return
+    }
+    this.fetchHistory()
+  }
+
+  private fetchHistoryIfWaiting(): void {
+    if (this.historyWaiting) {
+      this.fetchHistory()
+    }
+  }
+
+  /** C-2: 最新のメッセージからの、1回分を、利用者の操作として取得する。 */
+  private fetchHistory(): void {
+    this.historyWaiting = false
+    this.fetchLatestHistory(null)
+  }
+
+  /**
+   * C-2、C-30: 最新のメッセージからの、1回分を取得する。round は、復帰の取得として求める場合の回である。
+   * それより前に求めた、最初の履歴の取得の結果は、捨てる。
+   */
+  private fetchLatestHistory(round: number | null): void {
+    const sessionId = this.sessionId
+    const conversation = this.state.conversation
+    if (sessionId === null || !conversation) {
+      return
+    }
+
+    const request = ++this.historyRequest
+    const inConversation = this.currentChecker()
+    const inRound = round === null ? () => true : this.roundChecker(round)
+    const isCurrent = (): boolean => inConversation() && request === this.historyRequest && inRound()
+    const stopTimer = round === null ? () => undefined : this.startCatchUpTimer(round, 'conversation')
+    const caughtUp = (): void => {
+      if (round !== null) {
+        this.catchUpInitialHistory = false
+        this.conversationCaughtUp = true
+        this.finishCatchUpIfDone()
+      }
+    }
+    const failed = (): void => {
+      if (!isCurrent()) {
+        return
+      }
+      stopTimer()
+      if (round !== null) {
+        // C-30(DD-30): 回を捨てる。会話は、取得中の表示のまま、受信の開始を待っている状態に戻る。
+        this.catchUpFailed(round)
+        return
+      }
+      this.updateConversation((c) => ({ ...c, history: 'failed', historyRejection: null }))
+    }
+    this.ports.api.listMessages(sessionId, conversation.peer.handle, null).then((result) => {
+      if (!isCurrent()) {
+        return
+      }
+      stopTimer()
+      if (result.kind === 'rejected') {
+        if (result.code === 'unauthenticated') {
+          // C-14: 認証の拒否。
+          this.endSession('sessionEnded')
+          return
+        }
+        // C-18: 履歴の取得が拒否された場合は、理由を示す。復帰の取得では、終えたものとする(C-30)。
+        this.updateConversation((c) => ({ ...c, history: 'failed', historyRejection: result.code }))
+        caughtUp()
+        return
+      }
+      if (result.kind !== 'loaded') {
+        failed()
+        return
+      }
+      // C-2: 最も古い連番と、最も新しい連番と、older を、応答の通りに入れる。
+      const oldest = result.messages[0]
+      this.historyOldestSeq = oldest ? oldest.seq : null
+      this.historyNewestSeq = result.messages.at(-1)?.seq ?? 0
+      // C-3、C-6: 取得中に届いた配信と、統合する。
+      this.absorbMessages(result.messages, {
+        history: 'loaded',
+        older: oldest && result.hasOlder ? 'available' : 'none',
+      })
+      caughtUp()
+    }, failed)
+  }
+
+  /**
+   * C-3、C-6: 履歴として届いたメッセージを、開いている会話に加える。送信者が自分であり、送信の識別子が
+   * outgoing と一致するものは、その outgoing を除き、試行を終える。changes は、併せて改める項目である。
+   */
+  private absorbMessages(incoming: Message[], changes: Partial<Conversation>): void {
+    const self = this.currentUser()
+    const conversation = this.state.conversation
+    if (!self || !conversation) {
+      return
+    }
+    const completed = completedSends(conversation.outgoing, incoming, self.handle)
+    for (const sendId of completed) {
+      this.clearAttempt(sendId)
+    }
+    this.updateConversation((c) => ({
+      ...c,
+      ...changes,
+      outgoing: completed.length === 0 ? c.outgoing : c.outgoing.filter((o) => !completed.includes(o.sendId)),
+      messages: mergeMessages(c.messages, incoming),
+    }))
+  }
+
+  // ---- 会話の一覧 ----
+
+  private fetchListIfWaiting(): void {
+    if (this.listWaiting) {
+      this.listWaiting = false
+      this.fetchConversations(null)
+    }
+  }
+
+  /**
+   * C-23、C-24: 一覧の1回分を取得する。cursor が null であれば、先頭の1回分(C-23)、そうでなければ、
+   * 続き(C-24)である。取得の間に、配信から統合した項目は、保つ(C-25)。
+   * 復帰の置き換え(C-32)の後に届いた結果は、捨てる。
+   */
+  private fetchConversations(cursor: string | null): void {
+    const sessionId = this.sessionId
+    if (sessionId === null) {
+      return
+    }
+    const session = this.session
+    const epoch = this.listEpoch
+    const isCurrent = (): boolean => session === this.session && epoch === this.listEpoch
+    const failed = (): void => {
+      if (!isCurrent()) {
+        return
+      }
+      const list = this.state.conversations
+      this.setConversations(cursor === null ? { ...list, status: 'failed' } : { ...list, more: 'failed' })
+    }
+    this.ports.api.listConversations(sessionId, cursor).then((result) => {
+      if (!isCurrent()) {
+        return
+      }
+      if (result.kind === 'rejected' && result.code === 'unauthenticated') {
+        // C-14: 認証の拒否。
+        this.endSession('sessionEnded')
+        return
+      }
+      if (result.kind !== 'loaded') {
+        failed()
+        return
+      }
+      this.listCursor = result.nextCursor
+      const list = this.state.conversations
+      this.setConversations({
+        status: 'loaded',
+        entries: mergeEntries(list.entries, result.entries),
+        more: result.nextCursor === null ? 'none' : 'available',
+      })
+    }, failed)
+  }
+
+  /** C-25: 一覧に、項目を統合する。復帰の一覧の取得を求めた後であれば、置き換えのために、覚える(C-32)。 */
+  private mergeIntoList(entry: ConversationEntry, keepPeer = false): void {
+    this.listSinceCatchUp?.push({ entry, keepPeer })
+    const list = this.state.conversations
+    const entries = mergeEntry(list.entries, entry, keepPeer)
+    if (entries !== list.entries) {
+      this.setConversations({ ...list, entries })
+    }
+  }
+
+  private setConversations(conversations: ConversationListState): void {
+    this.setState({ ...this.state, conversations })
+  }
+
+  // ---- 配信 ----
+
+  /**
+   * C-4: participants が、自分と、開いている会話の相手の組に一致するものだけを加える。
+   * 履歴の取得中と、復帰の回の途中に届いた配信も、すぐに加える。
+   * C-6: 同じ送信の識別子を持ち、送信者が自分である配信で、その outgoing を除く。開いていない会話の分は、
+   * 保っている内容から除く(C-33)。送信者が自分でない配信は、送信の識別子が一致しても、outgoing を除かない。
+   * 一致は、送信者ごとに判定するためである。
+   */
+  private receiveDelivery(delivered: DeliveredMessage): void {
+    const self = this.currentUser()
+    if (!self) {
+      return
+    }
+    const msg = delivered.message
+    // C-4、C-25: まず、一覧に統合する。開いている会話と、一覧の取得の状態に、依らない。
+    const peer = peerOf(delivered.participants, self.handle)
+    if (peer) {
+      this.mergeIntoList(entryOf(peer, msg))
+    }
+
+    const conversation = this.state.conversation
+    if (conversation && isBetween(delivered.participants, self.handle, conversation.peer.handle)) {
+      this.absorbMessages([msg], {})
+      return
+    }
+    // C-33: 開いていない会話の、保っている送信。
+    const kept = peer ? this.kept.get(peer.handle) : undefined
+    if (peer && kept && completedSends(kept.outgoing, [msg], self.handle).length > 0) {
+      this.clearAttempt(msg.sendId)
+      this.setKept(peer.handle, { ...kept, outgoing: without(kept.outgoing, msg.sendId) })
+    }
+  }
+
+  // ---- 送信 ----
+
+  private dispatch(sendId: string, body: string): void {
+    const sessionId = this.sessionId
+    const conversation = this.state.conversation
+    if (sessionId === null || !conversation) {
+      return
+    }
+
+    // 送り直しの前の試行の、失敗と時間切れは、捨てる(C-10)。
+    this.clearAttempt(sendId)
+    const attemptId = ++this.lastAttemptId
+    // C-25、C-33: その時点の相手を、結果を受ける関数が保持する。会話を切り替えた後に届いた結果を、
+    // 送信した会話に反映し、完了の応答を、送信した時点の相手として、一覧に統合するためである。
+    const peer = conversation.peer
+    const session = this.session
+
+    // C-5、C-9: 10秒の時間の経過を、待ち始める。
+    const cancelTimer = this.ports.timer.start(SEND_TIMEOUT_MS, () => {
+      if (session === this.session) {
+        this.failAttempt(sendId, attemptId)
+      }
+    })
+    this.attempts.set(sendId, { id: attemptId, peer: peer.handle, cancelTimer })
+
+    const settle = (result: SendResult): void => {
+      // C-1: ログイン状態が変わっていれば、捨てる。
+      if (session !== this.session) {
+        return
+      }
+      // C-14: 認証の拒否は、会話を切り替えた後に届いても、ログイン状態の終わりとして扱う。
+      // ほかの拒否と異なり、本文を入力欄に戻さない。入力中の本文も、保たない(RL-19)。
+      if (result.kind === 'rejected' && result.code === 'unauthenticated') {
+        this.endSession('sessionEnded')
+        return
+      }
+      // C-6、C-25: 完了の応答は、送信した時点の相手を、相手として、一覧に統合する。
+      // 配信を受け取れない状態にある端末でも、ここで、1回だけ反映される。
+      if (result.kind === 'completed') {
+        this.mergeIntoList(entryOf(peer, result.message), true)
+      }
+      this.settleSend(peer.handle, sendId, attemptId, result)
+    }
+    this.ports.api
+      .sendMessage({ sessionId, peer: peer.handle, sendId, body })
+      .then(settle, () => settle({ kind: 'failed' }))
+  }
+
+  /** C-6〜C-10、C-33: 送信の結果を、送信した会話(開いている会話か、保っている内容)に反映する。 */
+  private settleSend(peer: string, sendId: string, attemptId: number, result: SendResult): void {
+    // C-10: その outgoing が既にない場合は、応答を捨てる。
+    const outgoing = this.findOutgoing(peer, sendId)
+    if (!outgoing) {
+      return
+    }
+
+    switch (result.kind) {
+      case 'completed':
+        // C-6: 完了の応答で、その outgoing を除き、メッセージを加える(開いていない会話には、加えない)。
+        // C-10: failed にした後に届いた場合も、同じである。
+        this.clearAttempt(sendId)
+        this.updateSent(peer, (k) => ({ ...k, outgoing: without(k.outgoing, sendId) }), result.message)
+        return
+      case 'rejected':
+        // C-7: 拒否の応答で、その outgoing を除き、理由を入れ、本文を draft に戻す。
+        // draft に別の入力がある場合は、その前に、改行で区切って戻す。
+        this.clearAttempt(sendId)
+        this.updateSent(peer, (k) => ({
+          outgoing: without(k.outgoing, sendId),
+          rejection: result.code,
+          draft: k.draft === '' ? outgoing.body : `${outgoing.body}\n${k.draft}`,
+        }))
+        return
+      case 'failed':
+        this.failAttempt(sendId, attemptId)
+        return
+    }
+  }
+
+  /**
+   * C-8: 送信が届かない場合、完了できなかったことを示す応答の場合、10秒が過ぎた場合に、
+   * その outgoing を failed にする。要求は、取り消さない。
+   */
+  private failAttempt(sendId: string, attemptId: number): void {
+    const attempt = this.attempts.get(sendId)
+    if (!attempt || attempt.id !== attemptId) {
+      // C-10: 送り直しの前の試行の、失敗と時間切れは、捨てる。
+      return
+    }
+    this.clearAttempt(sendId)
+    this.updateSent(attempt.peer, (k) => ({ ...k, outgoing: withStatus(k.outgoing, sendId, 'failed') }))
+  }
+
+  private clearAttempt(sendId: string): void {
+    this.attempts.get(sendId)?.cancelTimer()
+    this.attempts.delete(sendId)
+  }
+
+  /** 送信した会話の、outgoing を探す。開いている会話か、保っている内容にある(C-33)。 */
+  private findOutgoing(peer: string, sendId: string): Outgoing | undefined {
+    const conversation = this.state.conversation
+    const outgoing = conversation && conversation.peer.handle === peer ? conversation.outgoing : this.kept.get(peer)?.outgoing
+    return outgoing?.find((o) => o.sendId === sendId)
+  }
+
+  /**
+   * C-33(DD-27): 送信した会話の、会話ごとに保つ内容を改める。開いている会話であれば、会話の状態を改め、
+   * message があれば、C-3 で加える。そうでなければ、保っている内容を改める(メッセージは、加えない)。
+   */
+  private updateSent(peer: string, update: (kept: Kept) => Kept, message?: Message): void {
+    const conversation = this.state.conversation
+    if (conversation && conversation.peer.handle === peer) {
+      this.updateConversation((c) => ({
+        ...c,
+        ...update(keptOf(c)),
+        messages: message ? mergeMessage(c.messages, message) : c.messages,
+      }))
+      return
+    }
+    const kept = this.kept.get(peer)
+    if (kept) {
+      this.setKept(peer, update(kept))
+    }
+  }
+
+  /** C-33: 会話ごとに保つ内容を、相手の識別名ごとに保つ。空になった分は、持たない。 */
+  private setKept(peer: string, kept: Kept): void {
+    if (kept.draft === '' && kept.outgoing.length === 0 && kept.rejection === null) {
+      this.kept.delete(peer)
+      return
+    }
+    this.kept.set(peer, kept)
+  }
+
+  // ---- 状態 ----
+
+  /** C-11: 会話のメッセージ、履歴の状態、位置を捨てる。会話ごとに保つ内容と、送信の試行は、捨てない(C-33)。 */
+  private discardConversation(): void {
+    this.conversationEpoch++
+    this.historyWaiting = false
+    this.historyOldestSeq = null
+    this.historyNewestSeq = null
+    this.historyRequest++
+  }
+
+  /** 呼んだ時点のログイン状態と会話が、今も同じであるかを返す関数を作る(C-1、C-11)。 */
+  private currentChecker(): () => boolean {
+    const session = this.session
+    const epoch = this.conversationEpoch
+    return () => session === this.session && epoch === this.conversationEpoch
+  }
+
+  private updateConversation(update: (conversation: Conversation) => Conversation): void {
+    const conversation = this.state.conversation
+    if (!conversation) {
+      return
+    }
+    this.setState({ ...this.state, conversation: update(conversation) })
+  }
+
+  private setSession(session: SessionState): void {
+    this.setState({ ...this.state, session })
+  }
+
+  private setState(next: ChatState): void {
+    this.state = next
+    for (const listener of this.listeners) {
+      listener()
+    }
   }
 
   // ---- ログインしていないときの画面 ----
@@ -704,328 +1597,6 @@ export class ChatApp {
       () => this.endForm(session, failure),
     )
   }
-
-  private discardConversation(): void {
-    this.conversationEpoch++
-    this.historyWaiting = false
-    this.historyOldestSeq = null
-    for (const attempt of this.attempts.values()) {
-      attempt.cancelTimer()
-    }
-    this.attempts.clear()
-  }
-
-  // ---- 履歴 ----
-
-  /**
-   * C-2: 接続が ready を受けた後であれば、すぐに履歴を取得する。接続を確立している途中であれば、
-   * ready を待ってから取得する。接続が切れている場合は、待たずに取得する。
-   *
-   * サーバーが、この接続を配信の宛先として登録した後に、履歴を読むためである。
-   * こうすると、会話を開くのと前後して保管されたメッセージが、履歴と配信の、少なくとも
-   * 一方で届く(ADR-010)。
-   */
-  private startHistory(): void {
-    if (this.link === 'connecting') {
-      this.historyWaiting = true
-      return
-    }
-    this.fetchHistory()
-  }
-
-  private fetchHistoryIfWaiting(): void {
-    if (this.historyWaiting) {
-      this.fetchHistory()
-    }
-  }
-
-  /** C-2: 最新のメッセージからの、1回分を取得する。 */
-  private fetchHistory(): void {
-    this.historyWaiting = false
-    const sessionId = this.sessionId
-    const conversation = this.state.conversation
-    if (sessionId === null || !conversation) {
-      return
-    }
-
-    const isCurrent = this.currentChecker()
-    const failed = (): void => {
-      if (isCurrent()) {
-        this.updateConversation((c) => ({ ...c, history: 'failed', historyRejection: null }))
-      }
-    }
-    this.ports.api.listMessages(sessionId, conversation.peer.handle, null).then((result) => {
-      if (!isCurrent()) {
-        return
-      }
-      if (result.kind === 'rejected') {
-        if (result.code === 'unauthenticated') {
-          // C-14: 認証の拒否。
-          this.endSession('sessionEnded')
-          return
-        }
-        // C-18: 履歴の取得が拒否された場合は、理由を示す。
-        this.updateConversation((c) => ({ ...c, history: 'failed', historyRejection: result.code }))
-        return
-      }
-      if (result.kind !== 'loaded') {
-        failed()
-        return
-      }
-      // C-2: 最も古い連番と、older を、応答の通りに入れる。
-      const oldest = result.messages[0]
-      this.historyOldestSeq = oldest ? oldest.seq : null
-      // C-3: 取得中に届いた配信と、統合する。
-      this.updateConversation((c) => ({
-        ...c,
-        history: 'loaded',
-        older: oldest && result.hasOlder ? 'available' : 'none',
-        messages: mergeMessages(c.messages, result.messages),
-      }))
-    }, failed)
-  }
-
-  // ---- 会話の一覧 ----
-
-  private fetchListIfWaiting(): void {
-    if (this.listWaiting) {
-      this.listWaiting = false
-      this.fetchConversations(null)
-    }
-  }
-
-  /**
-   * C-23、C-24: 一覧の1回分を取得する。cursor が null であれば、先頭の1回分(C-23)、そうでなければ、
-   * 続き(C-24)である。取得の間に、配信から統合した項目は、保つ(C-25)。
-   */
-  private fetchConversations(cursor: string | null): void {
-    const sessionId = this.sessionId
-    if (sessionId === null) {
-      return
-    }
-    const session = this.session
-    const failed = (): void => {
-      if (session !== this.session) {
-        return
-      }
-      const list = this.state.conversations
-      this.setConversations(cursor === null ? { ...list, status: 'failed' } : { ...list, more: 'failed' })
-    }
-    this.ports.api.listConversations(sessionId, cursor).then((result) => {
-      if (session !== this.session) {
-        return
-      }
-      if (result.kind === 'rejected' && result.code === 'unauthenticated') {
-        // C-14: 認証の拒否。
-        this.endSession('sessionEnded')
-        return
-      }
-      if (result.kind !== 'loaded') {
-        failed()
-        return
-      }
-      this.listCursor = result.nextCursor
-      const list = this.state.conversations
-      this.setConversations({
-        status: 'loaded',
-        entries: mergeEntries(list.entries, result.entries),
-        more: result.nextCursor === null ? 'none' : 'available',
-      })
-    }, failed)
-  }
-
-  /** C-25: 一覧に、項目を統合する。 */
-  private mergeIntoList(entry: ConversationEntry, keepPeer = false): void {
-    const list = this.state.conversations
-    const entries = mergeEntry(list.entries, entry, keepPeer)
-    if (entries !== list.entries) {
-      this.setConversations({ ...list, entries })
-    }
-  }
-
-  private setConversations(conversations: ConversationListState): void {
-    this.setState({ ...this.state, conversations })
-  }
-
-  // ---- 配信 ----
-
-  /**
-   * C-4: participants が、自分と、開いている会話の相手の組に一致するものだけを加える。
-   * 履歴の取得中に届いた配信も、すぐに加える。
-   * C-6: 同じ送信の識別子を持ち、送信者が自分である配信で、その outgoing を除く。
-   * 送信者が自分でない配信は、送信の識別子が一致しても、outgoing を除かない。
-   * 一致は、送信者ごとに判定するためである。
-   */
-  private receiveDelivery(delivered: DeliveredMessage): void {
-    const self = this.currentUser()
-    if (!self) {
-      return
-    }
-    // C-4、C-25: まず、一覧に統合する。開いている会話と、一覧の取得の状態に、依らない。
-    const peer = peerOf(delivered.participants, self.handle)
-    if (peer) {
-      this.mergeIntoList(entryOf(peer, delivered.message))
-    }
-
-    const conversation = this.state.conversation
-    if (!conversation || !isBetween(delivered.participants, self.handle, conversation.peer.handle)) {
-      return
-    }
-
-    const fromSelf = delivered.message.sender.handle === self.handle
-    if (fromSelf && this.findOutgoing(delivered.sendId)) {
-      this.clearAttempt(delivered.sendId)
-      this.updateConversation((c) => ({
-        ...c,
-        outgoing: without(c.outgoing, delivered.sendId),
-        messages: mergeMessage(c.messages, delivered.message),
-      }))
-      return
-    }
-    this.updateConversation((c) => ({ ...c, messages: mergeMessage(c.messages, delivered.message) }))
-  }
-
-  // ---- 送信 ----
-
-  private dispatch(sendId: string, body: string): void {
-    const sessionId = this.sessionId
-    const conversation = this.state.conversation
-    if (sessionId === null || !conversation) {
-      return
-    }
-
-    // 送り直しの前の試行の、失敗と時間切れは、捨てる(C-10)。
-    this.clearAttempt(sendId)
-    const attemptId = ++this.lastAttemptId
-    const isCurrent = this.currentChecker()
-    // C-11、C-25: その時点の相手を、結果を受ける関数が保持する。会話を切り替えた後に届いた完了の応答を、
-    // 送信した時点の相手として、一覧に統合するためである。
-    const peer = conversation.peer
-    const session = this.session
-
-    // C-5、C-9: 10秒の時間の経過を、待ち始める。
-    const cancelTimer = this.ports.timer.start(SEND_TIMEOUT_MS, () => {
-      if (isCurrent()) {
-        this.failAttempt(sendId, attemptId)
-      }
-    })
-    this.attempts.set(sendId, { id: attemptId, cancelTimer })
-
-    const settle = (result: SendResult): void => {
-      // C-1: ログイン状態が変わっていれば、捨てる。
-      if (session !== this.session) {
-        return
-      }
-      // C-14: 認証の拒否は、会話を切り替えた後に届いても、ログイン状態の終わりとして扱う。
-      if (result.kind === 'rejected' && result.code === 'unauthenticated') {
-        this.endSession('sessionEnded')
-        return
-      }
-      // C-6、C-25: 完了の応答は、送信した時点の相手を、相手として、一覧に統合する。
-      // 配信を受け取れない状態にある端末でも、ここで、1回だけ反映される。
-      if (result.kind === 'completed') {
-        this.mergeIntoList(entryOf(peer, result.message), true)
-      }
-      // C-11: 会話が変わっていれば、会話には、反映しない。
-      if (isCurrent()) {
-        this.settleSend(sendId, attemptId, result)
-      }
-    }
-    this.ports.api
-      .sendMessage({ sessionId, peer: conversation.peer.handle, sendId, body })
-      .then(settle, () => settle({ kind: 'failed' }))
-  }
-
-  private settleSend(sendId: string, attemptId: number, result: SendResult): void {
-    // C-14: 認証の拒否は、ほかの拒否と異なり、本文を入力欄に戻さない。入力中の本文も、保たない(RL-19)。
-    if (result.kind === 'rejected' && result.code === 'unauthenticated') {
-      this.endSession('sessionEnded')
-      return
-    }
-    // C-10: その outgoing が既にない場合は、応答を捨てる。
-    const outgoing = this.findOutgoing(sendId)
-    if (!outgoing) {
-      return
-    }
-
-    switch (result.kind) {
-      case 'completed':
-        // C-6: 完了の応答で、その outgoing を除き、メッセージを加える。
-        // C-10: failed にした後に届いた場合も、同じである。
-        this.clearAttempt(sendId)
-        this.updateConversation((c) => ({
-          ...c,
-          outgoing: without(c.outgoing, sendId),
-          messages: mergeMessage(c.messages, result.message),
-        }))
-        return
-      case 'rejected':
-        // C-7: 拒否の応答で、その outgoing を除き、理由を入れ、本文を draft に戻す。
-        // draft に別の入力がある場合は、その前に、改行で区切って戻す。
-        this.clearAttempt(sendId)
-        this.updateConversation((c) => ({
-          ...c,
-          outgoing: without(c.outgoing, sendId),
-          rejection: result.code,
-          draft: c.draft === '' ? outgoing.body : `${outgoing.body}\n${c.draft}`,
-        }))
-        return
-      case 'failed':
-        this.failAttempt(sendId, attemptId)
-        return
-    }
-  }
-
-  /**
-   * C-8: 送信が届かない場合、完了できなかったことを示す応答の場合、10秒が過ぎた場合に、
-   * その outgoing を failed にする。要求は、取り消さない。
-   */
-  private failAttempt(sendId: string, attemptId: number): void {
-    const attempt = this.attempts.get(sendId)
-    if (!attempt || attempt.id !== attemptId) {
-      // C-10: 送り直しの前の試行の、失敗と時間切れは、捨てる。
-      return
-    }
-    this.clearAttempt(sendId)
-    this.updateConversation((c) => ({ ...c, outgoing: withStatus(c.outgoing, sendId, 'failed') }))
-  }
-
-  private clearAttempt(sendId: string): void {
-    this.attempts.get(sendId)?.cancelTimer()
-    this.attempts.delete(sendId)
-  }
-
-  private findOutgoing(sendId: string): Outgoing | undefined {
-    return this.state.conversation?.outgoing.find((o) => o.sendId === sendId)
-  }
-
-  // ---- 状態 ----
-
-  /** 呼んだ時点のログイン状態と会話が、今も同じであるかを返す関数を作る(C-1、C-11)。 */
-  private currentChecker(): () => boolean {
-    const session = this.session
-    const epoch = this.conversationEpoch
-    return () => session === this.session && epoch === this.conversationEpoch
-  }
-
-  private updateConversation(update: (conversation: Conversation) => Conversation): void {
-    const conversation = this.state.conversation
-    if (!conversation) {
-      return
-    }
-    this.setState({ ...this.state, conversation: update(conversation) })
-  }
-
-  private setSession(session: SessionState): void {
-    this.setState({ ...this.state, session })
-  }
-
-  private setState(next: ChatState): void {
-    this.state = next
-    for (const listener of this.listeners) {
-      listener()
-    }
-  }
 }
 
 function without(outgoing: Outgoing[], sendId: string): Outgoing[] {
@@ -1034,6 +1605,11 @@ function without(outgoing: Outgoing[], sendId: string): Outgoing[] {
 
 function withStatus(outgoing: Outgoing[], sendId: string, status: Outgoing['status']): Outgoing[] {
   return outgoing.map((o) => (o.sendId === sendId ? { ...o, status } : o))
+}
+
+/** 会話の状態から、会話ごとに保つ内容を取り出す(C-33)。 */
+function keptOf(conversation: Conversation): Kept {
+  return { draft: conversation.draft, outgoing: conversation.outgoing, rejection: conversation.rejection }
 }
 
 function signedOut(screen: 'login' | 'signupRequest' | 'signupComplete'): Extract<SessionState, { kind: 'signedOut' }> {

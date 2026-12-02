@@ -388,6 +388,47 @@ const scenarios: Scenario[] = [
       await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(1, bob, 'oldest')], hasOlder: false }))
     },
   },
+  // 切断からの復帰(RC-18)。
+  {
+    name: '切断の表示(会話を開いている)',
+    given: (language) => [
+      ...foundGiven(),
+      sent.body,
+      own.body,
+      formatDateTime(language, new Date(sent.sentAt)),
+      formatDateTime(language, new Date(own.sentAt)),
+    ],
+    arrange: async (context) => {
+      await conversationWith(context)
+      await happen(() => context.realtime.latest.listener.onClosed(false))
+    },
+  },
+  {
+    name: '切断の表示(会話を開いていない)',
+    given: signedInGiven,
+    arrange: async (context) => {
+      await signedIn(context)
+      await happen(() => context.realtime.latest.listener.onClosed(false))
+    },
+  },
+  ...(['rate_limited', 'not_found', 'invalid_peer', 'other'] as const).map(
+    (code): Scenario => ({
+      name: `復帰の取得の拒否(${code})`,
+      given: (language) => [
+        ...foundGiven(),
+        sent.body,
+        own.body,
+        formatDateTime(language, new Date(sent.sentAt)),
+        formatDateTime(language, new Date(own.sentAt)),
+      ],
+      arrange: async (context) => {
+        await conversationWith(context)
+        await happen(() => context.realtime.latest.listener.onClosed(false))
+        await happen(() => context.realtime.latest.listener.onReady())
+        await happen(() => context.api.afterCalls.at(-1)?.resolve({ kind: 'rejected', code }))
+      },
+    }),
+  ),
   {
     name: '別の相手を特定している間も、開いている会話を示す',
     given: () => [...foundGiven(), carol.displayName, `@${carol.handle}`],

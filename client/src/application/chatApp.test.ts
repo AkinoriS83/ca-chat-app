@@ -105,6 +105,15 @@ async function signIn(name: Name): Promise<void> {
   await settled()
 }
 
+/**
+ * 接続が切れたまま、次の試みを待っている状態にする(C-28、C-29)。最初の接続が切れると、待たずに試み、
+ * その試みも、受信を開始する前に切れると、表の時間を待つ。
+ */
+function connectionDown(): void {
+  context.realtime.latest.listener.onClosed(false)
+  context.realtime.latest.listener.onClosed(false)
+}
+
 /** 相手を特定して、会話を開く。 */
 async function openPeer(name: Name): Promise<void> {
   const { app, api } = context
@@ -128,6 +137,7 @@ async function setupOpenConversation() {
 const signedOutLogin: ChatState = {
   displayLanguage: 'en',
   session: { kind: 'signedOut', screen: 'login', pending: false, error: null, notice: null },
+  disconnected: false,
   conversations: { status: 'loading', entries: [], more: 'unknown' },
   peerSearch: { pending: false, found: null, error: null },
   conversation: null,
@@ -519,6 +529,7 @@ describe('ログイン状態が無効になった(C-1、C-14、RL-19、RL-20)', 
   const ended: ChatState = {
     displayLanguage: 'en',
     session: { kind: 'signedOut', screen: 'login', pending: false, error: null, notice: 'sessionEnded' },
+    disconnected: false,
     conversations: { status: 'loading', entries: [], more: 'unknown' },
     peerSearch: { pending: false, found: null, error: null },
     conversation: null,
@@ -546,9 +557,9 @@ describe('ログイン状態が無効になった(C-1、C-14、RL-19、RL-20)', 
   })
 
   it('履歴の取得が、認証の拒否を受けると、ログインの画面に切り替える', async () => {
-    const { app, api, realtime } = setup()
+    const { app, api } = setup()
     await signIn('alice')
-    realtime.latest.listener.onClosed(false)
+    connectionDown()
     await openPeer('bob')
 
     api.historyCalls[0]?.resolve({ kind: 'rejected', code: 'unauthenticated' })
@@ -749,6 +760,7 @@ describe('会話を開く(C-2、ADR-010)', () => {
       draft: '',
       rejection: null,
       older: 'unknown',
+      catchUpRejection: null,
     })
     expect(api.historyCalls.map((c) => c.request)).toEqual([{ sessionId: 'session-alice', peer: 'bob', before: null }])
   })
@@ -778,10 +790,9 @@ describe('会話を開く(C-2、ADR-010)', () => {
   })
 
   it('接続が切れている場合は、待たずに取得する', async () => {
-    const { api, realtime } = setup()
+    const { api } = setup()
     await signIn('alice')
-    realtime.latest.listener.onReady()
-    realtime.latest.listener.onClosed(false)
+    connectionDown()
 
     await openPeer('bob')
 
@@ -1279,7 +1290,7 @@ describe('failed にした後に届いた結果(C-10、ADR-011)', () => {
 })
 
 describe('別の会話を開く(C-11)', () => {
-  it('それまでの会話の状態(outgoing と draft を含む)を捨てる', async () => {
+  it('それまでの会話の、メッセージと履歴の状態を捨てる。outgoing と draft は、開く会話に示さない(RC-15)', async () => {
     const { app, realtime, timer, conversation } = await setupOpenConversation()
     realtime.latest.listener.onMessage(delivery([alice, bob], message(1, bob)))
     app.setDraft('送信中')
@@ -1297,8 +1308,10 @@ describe('別の会話を開く(C-11)', () => {
       draft: '',
       rejection: null,
       older: 'unknown',
+      catchUpRejection: null,
     })
-    expect(timer.pending).toBe(0)
+    // C-33(DD-27): 送信の試行は、会話を切り替えても、捨てない(10秒の計測が、続く)。
+    expect(timer.pending).toBe(1)
   })
 
   it('前の会話に対して、後から届いた結果は、捨てる', async () => {
@@ -1341,8 +1354,8 @@ describe('別の会話を開く(C-11)', () => {
 
     await openPeer('carol')
     await openPeer('bob')
-    // サーバーは、その送信を保管していた。
-    api.historyCalls[2]?.resolve({ kind: 'loaded', messages: [message(1, alice, '完了の応答が届かない送信')], hasOlder: false })
+    // サーバーは、その送信を保管していた(RC-10。送信者と、送信の識別子で、対応付ける)。
+    api.historyCalls[2]?.resolve({ kind: 'loaded', messages: [message(1, alice, '完了の応答が届かない送信', 'send-1')], hasOlder: false })
     await settled()
 
     expect(seqs()).toEqual([1])
@@ -1403,10 +1416,10 @@ describe('同じ相手を、もう一度指定する(C-12)', () => {
   })
 
   it('取得し直すときも、接続を確立している途中であれば、ready を待つ', async () => {
-    const { api, realtime, conversation } = setup()
+    const { api, conversation } = setup()
     await signIn('alice')
     await openPeer('bob')
-    realtime.latest.listener.onClosed(false)
+    connectionDown()
     api.historyCalls[0]?.resolve({ kind: 'failed' })
     await settled()
     expect(conversation().history).toBe('failed')

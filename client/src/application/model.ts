@@ -19,6 +19,11 @@ export type Message = {
   /** 会話ごとの連番。表示の並びは、この順とする(ADR-010)。 */
   seq: number
   sender: { handle: string; displayName: string }
+  /**
+   * 送信の識別子(ADR-036)。送信者が誰であっても持つ。保っている送信との対応付けは、送信者と、この値の、
+   * 文字列の一致で判定する(C-6、DD-28)。
+   */
+  sendId: string
   body: string
   /** 送信の日時(サーバーが保管した日時。UTC の文字列)。 */
   sentAt: string
@@ -127,12 +132,22 @@ export type Conversation = {
   rejection: RejectionCode | null
   /** より古いメッセージ。 */
   older: MoreState
+  /**
+   * 復帰の取得(切断中のメッセージの取得)が、認証の拒否のほかの拒否を受けた理由(C-30、DD-20)。
+   * メッセージの並びに、欠けが残りうることを示す。次の復帰と、会話を開き直したときに、消える。
+   */
+  catchUpRejection: RejectionCode | null
 }
 
 export type ChatState = {
   /** 端末の表示言語。ログイン状態に依らない(D-13)。 */
   displayLanguage: DisplayLanguage
   session: SessionState
+  /**
+   * 切断している(リアルタイムの配信を受け取れない。C-28)。復帰するまで、真である。
+   * ログインしていない間は、偽である。続けて失敗した回数と、復帰の進み具合は、ui には渡さない(DD-15)。
+   */
+  disconnected: boolean
   /** 会話の一覧。ログインしていない間は、最初の値を持ち、ui は、示さない。 */
   conversations: ConversationListState
   peerSearch: PeerSearch

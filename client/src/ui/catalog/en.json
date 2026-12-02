@@ -3,6 +3,7 @@
   "app.error.failed": "Could not check whether you are logged in.",
   "app.retrySessionCheck": "Try again",
   "app.noConversation": "Select a conversation, or enter a user's handle to find them.",
+  "app.disconnected": "Connection lost. Trying to reconnect…",
   "language.label": "Display language",
   "header.signedInAs": "Logged in as:",
   "header.logout": "Log out",

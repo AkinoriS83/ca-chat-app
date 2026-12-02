@@ -115,12 +115,12 @@ func TestDeliver_EncodesMessageEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"type":   "message",
-		"sendId": "11111111-1111-4111-8111-111111111111",
+		"type": "message",
 		"message": map[string]any{
 			"participants": []any{"alice", "bob"},
 			"seq":          float64(7),
 			"sender":       map[string]any{"handle": "alice", "displayName": "Alice"},
+			"sendId":       "11111111-1111-4111-8111-111111111111", // ADR-036
 			"body":         "line1\nline2 <b>",
 			"sentAt":       "2026-11-20T18:04:05.123456Z", // UTC にして表す
 		},

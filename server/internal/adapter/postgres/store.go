@@ -75,6 +75,30 @@ func (s *Store) ListMessages(ctx context.Context, id domain.ConversationID, posi
 	return messages, nil
 }
 
+// ListMessagesAfter は、会話の、position より後のメッセージのうち、古い方から、limit 件までを、連番の順に返す。
+func (s *Store) ListMessagesAfter(ctx context.Context, id domain.ConversationID, position domain.HistoryAfterPosition, limit int) ([]domain.Message, error) {
+	const op = "list messages after"
+
+	convID, err := toUUID(string(id))
+	if err != nil {
+		return nil, newOpError(op, err)
+	}
+	rowLimit, err := toRowLimit(limit)
+	if err != nil {
+		return nil, newOpError(op, err)
+	}
+	rows, err := sqlcgen.New(s.pool).ListMessagesAfter(ctx, sqlcgen.ListMessagesAfterParams{ConversationID: convID, Seq: position.After, Limit: rowLimit})
+	if err != nil {
+		return nil, newOpError(op, err)
+	}
+
+	messages := make([]domain.Message, len(rows))
+	for i, row := range rows {
+		messages[i] = toMessage(row)
+	}
+	return messages, nil
+}
+
 // errMissingLastMessage は、一覧の問い合わせが、最後のメッセージを持たない会話を返したことを示す。
 // 問い合わせが除くため、起こらない。
 var errMissingLastMessage = errors.New("conversation without last message")

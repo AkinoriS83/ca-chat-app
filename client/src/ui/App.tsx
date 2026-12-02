@@ -58,7 +58,7 @@ type ScreenProps = {
 
 /** 1つの画面を、ログイン状態によって切り替える(ログイン、登録の申し込み、登録の完了、チャット)。 */
 function Screen({ app, state }: ScreenProps) {
-  const { session, peerSearch, conversation, conversations } = state
+  const { session, peerSearch, conversation, conversations, disconnected } = state
   const { t } = useCatalog()
 
   switch (session.kind) {
@@ -120,6 +120,15 @@ function Screen({ app, state }: ScreenProps) {
   return (
     <div className="app">
       <Header user={session.user} logout={session.logout} onLogout={app.logout} />
+      {/*
+        切断の表示(C-28、DD-01)。会話を開いているかどうかに依らず見える、見出しの直下に、画面の幅の1行として置く。
+        切断のたびに現れて消えるため、読み上げを遮らない status とする。
+      */}
+      {disconnected && (
+        <p className="disconnected" role="status">
+          {t('app.disconnected')}
+        </p>
+      )}
       <div className="app-body">
         <div className="sidebar">
           <PeerFinder search={peerSearch} opened={opened} onFind={app.findPeer} onOpen={app.openFoundPeer} />

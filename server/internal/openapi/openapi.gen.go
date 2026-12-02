@@ -87,6 +87,21 @@ func (e InputField) Valid() bool {
 	}
 }
 
+// Defines values for KeepaliveEventType.
+const (
+	Keepalive KeepaliveEventType = "keepalive"
+)
+
+// Valid indicates whether the value is a known member of the KeepaliveEventType enum.
+func (e KeepaliveEventType) Valid() bool {
+	switch e {
+	case Keepalive:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MessageEventType.
 const (
 	MessageEventTypeMessage MessageEventType = "message"
@@ -168,6 +183,14 @@ type ErrorResponse struct {
 // InputField 入力の項目
 type InputField string
 
+// KeepaliveEvent 定期の知らせ。内容を持たない(ADR-034)
+type KeepaliveEvent struct {
+	Type KeepaliveEventType `json:"type"`
+}
+
+// KeepaliveEventType defines model for KeepaliveEvent.Type.
+type KeepaliveEventType string
+
 // LoginRequest defines model for LoginRequest.
 type LoginRequest struct {
 	// Contact 連絡先
@@ -185,6 +208,9 @@ type Message struct {
 	// Participants 会話の参加者2人の識別名。昇順
 	Participants []string `json:"participants"`
 
+	// SendId 送信の識別子(ADR-009、ADR-036)。送信者が誰であっても含める
+	SendId string `json:"sendId"`
+
 	// Sender 利用者。識別名と表示名だけを持つ。連絡先は、どの応答にも含めない
 	Sender UserProfile `json:"sender"`
 
@@ -201,20 +227,21 @@ type MessageEvent struct {
 
 	// ParticipantProfiles 会話の参加者2人の、識別名と表示名。順は、`message.participants` と同じ(識別名の昇順)。
 	// 端末は、一覧にない会話の項目を、これから作る(ADR-032)
-	ParticipantProfiles []UserProfile `json:"participantProfiles"`
-
-	// SendId 送信の識別子(ADR-011)
-	SendId string           `json:"sendId"`
-	Type   MessageEventType `json:"type"`
+	ParticipantProfiles []UserProfile    `json:"participantProfiles"`
+	Type                MessageEventType `json:"type"`
 }
 
 // MessageEventType defines model for MessageEvent.Type.
 type MessageEventType string
 
-// MessageList defines model for MessageList.
+// MessageList `after` を添えた要求の応答は、`hasNewer` だけを、そのほかの要求の応答は、`hasOlder` だけを含む。
+// 求めていない向きの有無は、含めない
 type MessageList struct {
+	// HasNewer 返したメッセージより新しいメッセージが、あるかどうか
+	HasNewer *bool `json:"hasNewer,omitempty"`
+
 	// HasOlder 返したメッセージより古いメッセージが、あるかどうか
-	HasOlder bool `json:"hasOlder"`
+	HasOlder *bool `json:"hasOlder,omitempty"`
 
 	// Messages 連番の順
 	Messages []Message `json:"messages"`
@@ -299,6 +326,11 @@ type ListDirectMessagesParams struct {
 	// Before この連番より小さい連番のメッセージを、新しい方から、1回分返す。添えない場合は、最新のメッセージから返す。
 	// 値の検証は、サーバーの内側の層が行う。形式が正しくない値は、`invalid_input` で拒否する。
 	Before *string `form:"before,omitempty" json:"before,omitempty"`
+
+	// After この連番より大きい連番のメッセージを、古い方から、1回分返す。受け付ける形は、`0`、または、
+	// `[1-9][0-9]*` で、符号付き64ビットの整数に収まる値である。
+	// 値の検証は、サーバーの内側の層が行う。形式が正しくない値は、`invalid_input` で拒否する。
+	After *string `form:"after,omitempty" json:"after,omitempty"`
 }
 
 // SendDirectMessageJSONRequestBody defines body for SendDirectMessage for application/json ContentType.
@@ -381,6 +413,40 @@ func (t *ServerEvent) MergeMessageEvent(v MessageEvent) error {
 	return err
 }
 
+// AsKeepaliveEvent returns the union data inside the ServerEvent as a KeepaliveEvent
+func (t ServerEvent) AsKeepaliveEvent() (KeepaliveEvent, error) {
+	var body KeepaliveEvent
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromKeepaliveEvent overwrites any union data inside the ServerEvent as the provided KeepaliveEvent
+func (t *ServerEvent) FromKeepaliveEvent(v KeepaliveEvent) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"keepalive"}`))
+	t.union = b
+	return err
+}
+
+// MergeKeepaliveEvent performs a merge with any union data inside the ServerEvent, using the provided KeepaliveEvent
+func (t *ServerEvent) MergeKeepaliveEvent(v KeepaliveEvent) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"keepalive"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t ServerEvent) Discriminator() (string, error) {
 	var discriminator struct {
 		Discriminator string `json:"type"`
@@ -395,6 +461,8 @@ func (t ServerEvent) ValueByDiscriminator() (interface{}, error) {
 		return nil, err
 	}
 	switch discriminator {
+	case "keepalive":
+		return t.AsKeepaliveEvent()
 	case "message":
 		return t.AsMessageEvent()
 	case "ready":
@@ -514,6 +582,19 @@ func (siw *ServerInterfaceWrapper) ListDirectMessages(w http.ResponseWriter, r *
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "before"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "before", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "after" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "after", r.URL.Query(), &params.After, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "after"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "after", Err: err})
 		}
 		return
 	}

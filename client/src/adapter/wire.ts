@@ -76,7 +76,7 @@ export function isWireMessage(value: unknown): value is WireMessage {
   if (!isRecord(value)) {
     return false
   }
-  const { participants, seq, sender, body, sentAt } = value
+  const { participants, seq, sender, sendId, body, sentAt } = value
   return (
     Array.isArray(participants) &&
     participants.every((p) => typeof p === 'string') &&
@@ -85,6 +85,7 @@ export function isWireMessage(value: unknown): value is WireMessage {
     isRecord(sender) &&
     typeof sender.handle === 'string' &&
     typeof sender.displayName === 'string' &&
+    typeof sendId === 'string' &&
     typeof body === 'string' &&
     typeof sentAt === 'string' &&
     toMicros(sentAt) !== undefined
@@ -96,6 +97,7 @@ export function toMessage(wire: WireMessage): Message {
   return {
     seq: wire.seq,
     sender: { handle: wire.sender.handle, displayName: wire.sender.displayName },
+    sendId: wire.sendId,
     body: wire.body,
     sentAt: wire.sentAt,
     sentAtMicros: toMicros(wire.sentAt) ?? 0,

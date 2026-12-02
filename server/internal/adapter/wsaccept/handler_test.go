@@ -48,7 +48,7 @@ func TestWriteError_HasOnlyCode(t *testing.T) {
 
 func TestNewHandler_RejectsInvalidAppOrigin(t *testing.T) {
 	for _, origin := range []string{"", "localhost:5173", "://"} {
-		if _, err := NewHandler(nil, origin, nil); err == nil {
+		if _, err := NewHandler(nil, origin, KeepaliveInterval, nil); err == nil {
 			t.Errorf("正しくないオリジン(%q)を受け付けた", origin)
 		}
 	}

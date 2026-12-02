@@ -224,6 +224,11 @@ func TestDelivery_ReachesAllDevicesOfParticipants(t *testing.T) {
 			if !reflect.DeepEqual(completed.Participants, tt.wantParticipants) {
 				t.Fatalf("参加者が、識別名の昇順ではない: %v", completed.Participants)
 			}
+			// RC-10、ADR-036: 完了の応答のメッセージは、送信の識別子を、小文字に揃えて持つ。
+			// 履歴と配信のメッセージが、同じ値を持つことは、下の sameMessage が確かめる。
+			if completed.SendId != strings.ToLower(sendID) {
+				t.Fatalf("完了の応答の、送信の識別子が違う: %s", completed.SendId)
+			}
 			history := s.mustHistory(tt.peer, tt.sender)
 			if len(history) != 1 || !sameMessage(history[0], completed) {
 				t.Fatalf("履歴が、完了の応答と違う: %+v", history)
@@ -232,9 +237,12 @@ func TestDelivery_ReachesAllDevicesOfParticipants(t *testing.T) {
 			var rawMessages []string
 			for name, conn := range map[string]*wsClient{"送信者の端末1": sender1, "送信者の端末2": sender2, "相手の端末": peer1} {
 				ev := conn.requireNext(completed)
-				// 配信には、送信の識別子を含める(ADR-011)。小文字に揃えた値である。
-				if ev.SendID != strings.ToLower(sendID) {
-					t.Fatalf("%s に届いた、送信の識別子が違う: %s", name, ev.SendID)
+				// 配信のメッセージは、送信の識別子を持つ(ADR-036)。小文字に揃えた値である。メッセージの外には、持たない。
+				if ev.Message.SendId != strings.ToLower(sendID) {
+					t.Fatalf("%s に届いた、送信の識別子が違う: %s", name, ev.Message.SendId)
+				}
+				if strings.Contains(strings.Replace(string(ev.Raw), string(ev.RawMsg), "", 1), "sendId") {
+					t.Fatalf("%s に届いた配信が、メッセージの外に、送信の識別子を持つ: %s", name, ev.Raw)
 				}
 				rawMessages = append(rawMessages, string(ev.RawMsg))
 			}
