@@ -45,8 +45,8 @@ type ReadHistoryInput struct {
 	// Before は、取得を始める位置の指定(この連番より前)である。HasBefore が偽の場合は、最新のメッセージから読む。
 	Before    string
 	HasBefore bool
-	// After は、古い方から取得する位置の指定(この連番より後)である(切断からの復帰。DD-08)。
-	// HasBefore と HasAfter が、ともに真の入力は、形式が正しくないものとして拒否する(DD-23)。
+	// After は、古い方から取得する位置の指定(この連番より後)である(切断からの復帰。RC-08)。
+	// HasBefore と HasAfter が、ともに真の入力は、形式が正しくないものとして拒否する(RC-13)。
 	After    string
 	HasAfter bool
 	// Malformed は、位置の指定が、形式に合わないことを示す(同じ名前の指定が、複数ある)。

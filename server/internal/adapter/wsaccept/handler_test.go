@@ -55,7 +55,7 @@ func TestNewHandler_RejectsInvalidAppOrigin(t *testing.T) {
 	}
 }
 
-// DD-04: 定期の知らせの間隔を、値に固定する。クライアントが、途絶えたと判定する時間
+// ADR-034: 定期の知らせの間隔を、値に固定する。クライアントが、途絶えたと判定する時間
 // (client/src/adapter/webSocketRealtime.ts の SILENCE_LIMIT_MS。25秒)と、組になる値である。
 // 判定する時間は、間隔の2倍より長くする(ADR-034)。値を変えるときは、通信の形式の説明と、クライアントの値を、
 // 併せて確かめる。

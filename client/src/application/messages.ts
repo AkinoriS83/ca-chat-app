@@ -39,7 +39,7 @@ export function isBetween(participants: UserProfile[], self: string, peer: strin
 /**
  * C-6(ADR-036、RC-10): 届いたメッセージのうち、送信者が自分であり、送信の識別子が、保っている送信(送信中、
  * 送信できなかったもの)と一致するものの、送信の識別子を返す。本文は、比べない。識別子は、文字列の一致で比べる
- * (DD-28)。どの経路(履歴、遡る取得、復帰の取得、完了の応答、配信)で届いたメッセージも、この関数で判定する。
+ * (端末が作る識別子は、小文字であり、サーバーが、小文字に揃えて返す値と、一致する)。どの経路(履歴、遡る取得、復帰の取得、完了の応答、配信)で届いたメッセージも、この関数で判定する。
  */
 export function completedSends(outgoing: Outgoing[], incoming: Message[], self: string): string[] {
   const held = new Set(outgoing.map((o) => o.sendId))

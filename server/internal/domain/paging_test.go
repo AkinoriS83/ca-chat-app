@@ -36,7 +36,7 @@ func TestParseHistoryPosition(t *testing.T) {
 }
 
 // RC-13: 古い方から取得する位置の指定は、0、または、[1-9][0-9]* の形で、符号付き64ビットの整数に収まるものだけを
-// 受け付ける(DD-23)。
+// 受け付ける。
 func TestParseHistoryAfterPosition(t *testing.T) {
 	valid := []struct {
 		in   string

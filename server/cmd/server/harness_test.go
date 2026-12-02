@@ -173,7 +173,7 @@ type serverOptions struct {
 	wrapTx       func(port.Transactor) port.Transactor
 	wrapSessions func(port.SessionStore) port.SessionStore
 	limits       domain.LimitRules
-	keepalive    time.Duration // 定期の知らせの間隔(DD-26)
+	keepalive    time.Duration // 定期の知らせの間隔(ADR-034)
 }
 
 // withTransactor は、トランザクションのポートを、差し替えた実装で包む(WS-31)。
@@ -186,7 +186,7 @@ func withSessionStore(wrap func(port.SessionStore) port.SessionStore) serverOpti
 	return func(o *serverOptions) { o.wrapSessions = wrap }
 }
 
-// withKeepalive は、定期の知らせの間隔を変える。定期の知らせを確かめるテストだけが使う(DD-26)。
+// withKeepalive は、定期の知らせの間隔を変える。定期の知らせを確かめるテストだけが使う(10秒を待たずに、確かめるためである)。
 func withKeepalive(interval time.Duration) serverOption {
 	return func(o *serverOptions) { o.keepalive = interval }
 }

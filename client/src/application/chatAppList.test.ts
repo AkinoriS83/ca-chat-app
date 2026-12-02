@@ -119,7 +119,7 @@ describe('一覧の先頭の取得(C-23)', () => {
     const first = t.realtime.latest
     first.listener.onClosed(false)
     expect(t.api.conversationCalls).toHaveLength(1)
-    // 切れた接続から、後から ready が届いても、取得し直さない(DD-21。今の接続でない通知は、捨てる)。
+    // 切れた接続から、後から ready が届いても、取得し直さない(C-28。今の接続でない通知は、捨てる)。
     first.listener.onReady()
     expect(t.api.conversationCalls).toHaveLength(1)
   })
@@ -578,7 +578,7 @@ describe('復帰の一覧の置き換え(C-32、RC-12)', () => {
     expect(t.conversation().peer).toEqual(dave)
   })
 
-  it('DD-19: 求めた後に届いた、配信と、送信の完了の応答を、取得した1回分に統合し直す', async () => {
+  it('C-32: 求めた後に届いた、配信と、送信の完了の応答を、取得した1回分に統合し直す', async () => {
     const t = setup()
     await t.signInWithList([entry(bob, 1, 0)])
     await t.openFromList(bob, [message(1, bob)], false)
@@ -621,7 +621,7 @@ describe('復帰の一覧の置き換え(C-32、RC-12)', () => {
   it('置き換えの前に、利用者が取得し直した先頭の結果は、置き換えの前に届けば反映し、後に届けば捨てる', async () => {
     const t = setup()
     await t.signIn()
-    // 最初の接続を確立できず、一覧の取得も、完了できなかった(DD-22)。
+    // 最初の接続を確立できず、一覧の取得も、完了できなかった(C-23)。
     t.realtime.latest.listener.onClosed(false)
     t.api.conversationCalls.at(-1)?.resolve({ kind: 'failed' })
     await settled()

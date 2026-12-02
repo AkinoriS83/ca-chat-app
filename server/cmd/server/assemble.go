@@ -47,7 +47,7 @@ type assembled struct {
 // ユースケースを呼ぶ adapter(httpapi、wsaccept、schedule)には、ユースケースだけを渡し、ポートの実装を渡さない。
 // logger は、接続への書き込みの失敗を出力する、接続の受け付けの adapter だけが受け取る(ADR-021)。
 // keepaliveInterval は、定期の知らせの間隔である(ADR-034)。main は、wsaccept.KeepaliveInterval を渡す。
-// サーバーの振る舞いのテストは、定期の知らせを確かめるものだけが、短い値を渡す(DD-26)。
+// サーバーの振る舞いのテストは、定期の知らせを確かめるものだけが、短い値を渡す(10秒を待たずに、確かめるためである)。
 func assemble(p ports, limits domain.LimitRules, appOrigin string, keepaliveInterval time.Duration, logger *slog.Logger) (assembled, error) {
 	// ログイン状態の確認は、1つにまとめ、認証を要するユースケースに渡す(ADR-019)。
 	gate := usecase.NewSessionGate(p.Sessions, p.Clock)

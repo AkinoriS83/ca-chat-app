@@ -39,7 +39,7 @@ func ParseHistoryPosition(designation string) (HistoryPosition, error) {
 }
 
 // HistoryAfterPosition は、履歴を、古い方から取得する位置である。After より大きい連番のメッセージを指す
-// (切断からの復帰。DD-08)。ゼロ値は、最初のメッセージからを表す(履歴が空の会話から求める。DD-23)。
+// (切断からの復帰。RC-08)。ゼロ値は、最初のメッセージからを表す(履歴が空の会話から求める)。
 // HistoryPosition と、型を分けるのは、HistoryPosition のゼロ値が、「最新から」を表すためである。
 // 中の値は、そのまま持つ(HistoryPosition と同じ)。
 type HistoryAfterPosition struct {

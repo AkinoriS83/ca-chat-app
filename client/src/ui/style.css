@@ -181,7 +181,7 @@ button[type='submit'] {
   border-inline: 1px solid var(--border);
 }
 
-/* 切断の表示。見出しの直下の、画面の幅の1行(DD-01)。 */
+/* 切断の表示。見出しの直下の、画面の幅の1行(RC-01)。 */
 .disconnected {
   margin: 0;
   padding: 0.4rem 1rem;

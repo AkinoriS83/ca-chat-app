@@ -134,7 +134,7 @@ describe('HttpChatApi', () => {
     })
   })
 
-  describe('listMessagesAfter(DD-08、DD-24)', () => {
+  describe('listMessagesAfter(RC-08)', () => {
     it('位置を、クエリ after に添え、メッセージと、より新しいものの有無を返す', async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { messages: [wireMessage], hasNewer: true }))
 

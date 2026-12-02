@@ -174,7 +174,7 @@ func TestRead_After(t *testing.T) {
 	}
 }
 
-// RC-13、DD-23: after は、0 を受け付け、最初のメッセージから返す。成立していない会話は、空の一覧を返す。
+// RC-13: after は、0 を受け付け、最初のメッセージから返す。成立していない会話は、空の一覧を返す。
 func TestRead_AfterZeroAndUnestablished(t *testing.T) {
 	ctx := context.Background()
 	f := newHistoryFixture()
@@ -203,7 +203,7 @@ func TestRead_InvalidPosition(t *testing.T) {
 			{Before: "-1", HasBefore: true},
 			{Before: "1'; --", HasBefore: true},
 			{Malformed: true},
-			// RC-13: after の形式と、before との併用(DD-23)。
+			// RC-13: after の形式と、before との併用。
 			{After: "", HasAfter: true},
 			{After: "-1", HasAfter: true},
 			{After: "1.5", HasAfter: true},

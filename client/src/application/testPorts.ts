@@ -73,7 +73,7 @@ export class FakeAuthApi implements AuthApi {
 export class FakeChatApi implements ChatApi {
   readonly peerCalls: Pending<{ sessionId: string; handle: string }, FindPeerResult>[] = []
   readonly historyCalls: Pending<{ sessionId: string; peer: string; before: number | null }, HistoryResult>[] = []
-  /** 位置より後のメッセージの取得(復帰の取得。DD-08)。 */
+  /** 位置より後のメッセージの取得(復帰の取得。C-30)。 */
   readonly afterCalls: Pending<{ sessionId: string; peer: string; after: number }, NewerResult>[] = []
   readonly conversationCalls: Pending<{ sessionId: string; cursor: string | null }, ConversationListResult>[] = []
   readonly sendCalls: Pending<SendRequest, SendResult>[] = []

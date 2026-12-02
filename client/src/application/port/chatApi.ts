@@ -9,7 +9,7 @@ export type HistoryResult =
   /** 取得できなかった(要求が失敗した、サーバーが完了できなかった、応答が形式に合わない)。 */
   | { kind: 'failed' }
 
-/** 位置より後のメッセージの取得(切断からの復帰。DD-08)の結果。 */
+/** 位置より後のメッセージの取得(切断からの復帰。C-30)の結果。 */
 export type NewerResult =
   /** messages は、連番の順。hasNewer は、返したものより新しいメッセージがあるか。 */
   | { kind: 'loaded'; messages: Message[]; hasNewer: boolean }
@@ -62,7 +62,8 @@ export interface ChatApi {
    */
   listMessages(sessionId: string, peer: string, before: number | null): Promise<HistoryResult>
   /**
-   * 履歴の、after より後のメッセージを、古い方から、1回分取得する(切断からの復帰。DD-08、DD-24)。
+   * 履歴の、after より後のメッセージを、古い方から、1回分取得する(切断からの復帰。C-30)。
+   * listMessages と、操作を分けるのは、結果が示すものが、異なるためである(より古いものがあるか、より新しいものがあるか)。
    * after は、連番である。0 は、最初のメッセージからを表す。
    */
   listMessagesAfter(sessionId: string, peer: string, after: number): Promise<NewerResult>

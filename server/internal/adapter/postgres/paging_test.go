@@ -115,7 +115,7 @@ func TestListMessages_Paging(t *testing.T) {
 	}
 	requireSeqs(beyond, 8, 12)
 
-	// RC-08: 位置より後のメッセージを、古い方から、件数まで、連番の順に返す(DD-08)。
+	// RC-08: 位置より後のメッセージを、古い方から、件数まで、連番の順に返す。
 	first, err := store.ListMessagesAfter(ctx, conv, domain.HistoryAfterPosition{}, 5)
 	if err != nil {
 		t.Fatal(err)
@@ -387,7 +387,7 @@ func TestQueries_ReadBoundedRows(t *testing.T) {
 			rows, err := q.ListMessagesBefore(ctx, sqlcgen.ListMessagesBeforeParams{ConversationID: convUUID, Seq: 1000, Limit: domain.HistoryPageSize + 1})
 			return len(rows), err
 		}, map[string]int64{"messages": domain.HistoryPageSize + 1}},
-		// RC-08: 復帰の取得(DD-08)。
+		// RC-08: 復帰の取得。
 		{"履歴の、位置より後", func(ctx context.Context, q *sqlcgen.Queries) (int, error) {
 			rows, err := q.ListMessagesAfter(ctx, sqlcgen.ListMessagesAfterParams{ConversationID: convUUID, Seq: 10, Limit: domain.HistoryPageSize + 1})
 			return len(rows), err

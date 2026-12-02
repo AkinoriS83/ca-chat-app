@@ -257,7 +257,7 @@ func TestHistory_Paging(t *testing.T) {
 
 	sent := s.mustSendMany("alice", "bob", 50)
 	page := s.historyPageFrom(bob, "alice", "")
-	// DD-25: after を添えない要求の応答は、hasOlder だけを含む。
+	// 通信の形式(MessageList): after を添えない要求の応答は、hasOlder だけを含む。
 	if page.HasOlder == nil || page.HasNewer != nil {
 		t.Fatalf("応答の項目が違う: hasOlder=%v、hasNewer=%v", page.HasOlder, page.HasNewer)
 	}

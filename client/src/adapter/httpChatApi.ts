@@ -111,7 +111,7 @@ export class HttpChatApi implements ChatApi {
   }
 
   /**
-   * 履歴の、after より後のメッセージを、古い方から1回分取得する(DD-08)。
+   * 履歴の、after より後のメッセージを、古い方から1回分取得する(切断からの復帰。RC-08)。
    * 応答の hasNewer が、真偽でなければ、形式に合わない応答として扱う。
    */
   async listMessagesAfter(sessionId: string, peer: string, after: number): Promise<NewerResult> {

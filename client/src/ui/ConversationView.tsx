@@ -97,7 +97,7 @@ export function ConversationView({ self, conversation, onResend, onRetryHistory,
           </ol>
         )}
         {catchUpRejection && (
-          // 復帰の取得の拒否(DD-20)。並びに、欠けが残りうることを示す。履歴の取得の拒否と、同じ文言である。
+          // 復帰の取得の拒否(C-30)。並びに、欠けが残りうることを示す。履歴の取得の拒否と、同じ文言である。
           // やり直す手段は、設けない(次の復帰と、会話を開き直したときに、消える)。
           <p className="conversation-note conversation-error" role="alert">
             {t(historyRejectionKey(catchUpRejection))}

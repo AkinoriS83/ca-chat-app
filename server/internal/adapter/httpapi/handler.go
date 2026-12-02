@@ -271,7 +271,7 @@ func (h *Handler) readHistory(w http.ResponseWriter, r *http.Request, in usecase
 	for _, m := range out.Messages {
 		messages = append(messages, toMessage(m))
 	}
-	// 応答は、求めた向きの有無だけを含む。求めていない向きは、判定していないためである(DD-25)。
+	// 応答は、求めた向きの有無だけを含む。求めていない向きは、判定していないためである。
 	list := openapi.MessageList{Messages: messages}
 	if in.HasAfter {
 		list.HasNewer = &out.HasNewer

@@ -204,7 +204,7 @@ describe('WebSocketRealtime', () => {
     expect(events).toEqual(['ready'])
   })
 
-  describe('途絶えたことの判定(ADR-034、RC-02、DD-05)', () => {
+  describe('途絶えたことの判定(ADR-034、RC-02)', () => {
     beforeEach(() => {
       vi.useFakeTimers()
     })
@@ -230,7 +230,7 @@ describe('WebSocketRealtime', () => {
       expect(events).toEqual(['ready', 'closed'])
     })
 
-    it('25秒は、サーバーの間隔(10秒)の2倍より長く、30秒より短い(DD-03、DD-04)', () => {
+    it('25秒は、サーバーの間隔(10秒)の2倍より長く、30秒より短い(ADR-034)', () => {
       // サーバーの間隔は、server/internal/adapter/wsaccept の KeepaliveInterval(10秒)である。
       // 一方を変えると、このテストが失敗する。値を変える変更は、他方と、通信の形式の説明を、併せて直す。
       expect(SILENCE_LIMIT_MS).toBe(25_000)

@@ -16,7 +16,7 @@ import (
 
 // RC-08、RC-13: after を添えると、その連番より後のメッセージを、古い方から1回分返し、続きの有無を、hasNewer で示す。
 // 切断中のメッセージが、0件、50件、51件、101件の場合、取得は、1回、1回、2回、3回で、欠けも、重複もない。
-// 応答は、hasNewer だけを含む(DD-25)。
+// 応答は、hasNewer だけを含む(通信の形式の MessageList)。
 func TestHistory_After(t *testing.T) {
 	for _, tt := range []struct {
 		missed, pages int
@@ -59,7 +59,7 @@ func TestHistory_After(t *testing.T) {
 	}
 }
 
-// RC-13、DD-23: after=0 は、最初のメッセージから返す。成立していない会話は、空の一覧を返す。
+// RC-13: after=0 は、最初のメッセージから返す。成立していない会話は、空の一覧を返す。
 func TestHistory_AfterZero(t *testing.T) {
 	s := startServer(t)
 	sent := s.mustSendMany("alice", "bob", 2)
@@ -128,7 +128,7 @@ func TestPositions_AfterDoesNotRevealOtherConversations(t *testing.T) {
 	}
 }
 
-// RC-02、DD-26: サーバーは、受信を開始できたことの知らせの後、間隔ごとに、定期の知らせを、繰り返し届ける。
+// RC-02: サーバーは、受信を開始できたことの知らせの後、間隔ごとに、定期の知らせを、繰り返し届ける。
 // 定期の知らせは、種類のほかの項目を持たない。その間の配信も、届く。
 func TestRealtime_Keepalive(t *testing.T) {
 	s := startServer(t, withKeepalive(50*time.Millisecond))

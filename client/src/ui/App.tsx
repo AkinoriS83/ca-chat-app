@@ -121,7 +121,7 @@ function Screen({ app, state }: ScreenProps) {
     <div className="app">
       <Header user={session.user} logout={session.logout} onLogout={app.logout} />
       {/*
-        切断の表示(C-28、DD-01)。会話を開いているかどうかに依らず見える、見出しの直下に、画面の幅の1行として置く。
+        切断の表示(C-28、RC-01)。会話を開いているかどうかに依らず見える、見出しの直下に、画面の幅の1行として置く。
         切断のたびに現れて消えるため、読み上げを遮らない status とする。
       */}
       {disconnected && (

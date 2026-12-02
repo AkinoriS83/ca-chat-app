@@ -37,10 +37,10 @@ const (
 // アプリが使える範囲(4000〜4999)の値である。
 const StatusSessionEnded websocket.StatusCode = 4401
 
-// KeepaliveInterval は、定期の知らせを書き込む間隔である(ADR-034、DD-03)。
+// KeepaliveInterval は、定期の知らせを書き込む間隔である(ADR-034)。
 // クライアントは、受信を開始した後、どのメッセージも届かない時間が、25秒を超えると、途絶えたと判定する
 // (client/src/adapter/webSocketRealtime.ts の定数)。ソースコードを共有しないため(ADR-001)、2つの値は、
-// 通信の形式の説明に並べて書き、併せて変える(DD-04)。判定する時間は、間隔の2倍より長くする。
+// 通信の形式の説明に並べて書き、併せて変える(ADR-034 の Consequences)。判定する時間は、間隔の2倍より長くする。
 const KeepaliveInterval = 10 * time.Second
 
 // writeTimeout は、端末への、1通の書き込みの時間の上限である。
@@ -57,7 +57,8 @@ type Handler struct {
 }
 
 // NewHandler は、Handler を作る。appOrigin は、アプリのオリジン(例: http://localhost:5173)である。
-// keepaliveInterval は、定期の知らせの間隔である。main は、KeepaliveInterval を渡す(DD-26)。
+// keepaliveInterval は、定期の知らせの間隔である。main は、KeepaliveInterval を渡す。
+// 引数で受けるのは、テストが、10秒を待たずに、確かめるためである。設定(環境変数)には、しない。
 func NewHandler(keeper *usecase.ConnectionKeeper, appOrigin string, keepaliveInterval time.Duration, logger *slog.Logger) (*Handler, error) {
 	u, err := url.Parse(appOrigin)
 	if err != nil || u.Host == "" {

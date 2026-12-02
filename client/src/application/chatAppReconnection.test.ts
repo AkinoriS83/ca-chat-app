@@ -150,7 +150,7 @@ describe('切断の検知と表示(C-28、RC-01、RC-03)', () => {
     expect(t.realtime.connections).toHaveLength(2)
   })
 
-  it('RC-03、DD-06: 最初の接続が、10秒以内に受信を開始しなければ、その接続を閉じ、確立できなかった場合と同じに扱う', async () => {
+  it('RC-03、C-29: 最初の接続が、10秒以内に受信を開始しなければ、その接続を閉じ、確立できなかった場合と同じに扱う', async () => {
     const t = setup()
     await t.signIn()
 
@@ -164,7 +164,7 @@ describe('切断の検知と表示(C-28、RC-01、RC-03)', () => {
     expect(t.api.conversationCalls).toHaveLength(1)
     expect(t.realtime.connections).toHaveLength(2)
 
-    // 閉じた接続から、後で通知が届いても、捨てる(DD-21)。
+    // 閉じた接続から、後で通知が届いても、捨てる(C-28)。
     t.realtime.connections[0]?.listener.onReady()
     expect(t.api.conversationCalls).toHaveLength(1)
   })
@@ -212,7 +212,7 @@ describe('再接続(C-29、RC-04)', () => {
     expect(t.disconnected()).toBe(true)
   })
 
-  it('DD-06: 試みから10秒以内に、受信を開始できなければ、失敗として数える', async () => {
+  it('C-29: 試みから10秒以内に、受信を開始できなければ、失敗として数える', async () => {
     const t = setup()
     await t.online()
     t.latest().onClosed(false)
@@ -261,7 +261,7 @@ describe('再接続(C-29、RC-04)', () => {
     expect(t.realtime.connections).toHaveLength(count + 1)
   })
 
-  it('DD-16: 次の試みを待っている間に、接続が切れても、数えず、待つ時間も延ばさない。待ち終えた時点で、接続を求める', async () => {
+  it('RC-D3: 次の試みを待っている間に、接続が切れても、数えず、待つ時間も延ばさない。待ち終えた時点で、接続を求める', async () => {
     const t = setup()
     await t.online()
     t.latest().onClosed(false)
@@ -286,7 +286,7 @@ describe('再接続(C-29、RC-04)', () => {
     expect(t.realtime.connections).toHaveLength(count + 2)
   })
 
-  it('RC-07、DD-21: 前の接続からの通知(ready、配信、切断)は、捨てる', async () => {
+  it('RC-07、C-28: 前の接続からの通知(ready、配信、切断)は、捨てる', async () => {
     const t = setup()
     await t.online()
     await t.opened(bob)
@@ -351,7 +351,7 @@ describe('切断中に、ログイン状態が無効になった場合(C-29、RC
     }
   })
 
-  it('DD-07: 結果を待たずに、次の試みを行う。結果は、届いた時点で扱う', async () => {
+  it('ADR-035: 結果を待たずに、次の試みを行う。結果は、届いた時点で扱う', async () => {
     const t = await attemptFailed()
     t.timer.advance(1_000)
     expect(t.realtime.connections).toHaveLength(3)
@@ -415,7 +415,7 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
     return t
   }
 
-  it('RC-05、DD-10: 受信を開始すると、一覧と、開いている会話の取得を、同時に始める。両方を終えるまで、切断の表示を除かない', async () => {
+  it('RC-05、C-30: 受信を開始すると、一覧と、開いている会話の取得を、同時に始める。両方を終えるまで、切断の表示を除かない', async () => {
     const t = await recovering()
 
     expect(t.api.conversationCalls.at(-1)?.request.cursor).toBeNull()
@@ -487,7 +487,7 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
     expect(t.seqs()).toEqual([1, 2, 3, 4, 5, 6])
   })
 
-  it('RC-09、DD-09: 切断中に完了した、その端末からの送信の前後のメッセージは、位置からの取得で補われる。同じ連番は、1通になる', async () => {
+  it('RC-09、C-30: 切断中に完了した、その端末からの送信の前後のメッセージは、位置からの取得で補われる。同じ連番は、1通になる', async () => {
     const t = setup()
     await t.online()
     await t.opened(bob, range(1, 2))
@@ -515,7 +515,7 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
     expect(t.seqs()).toEqual([1, 2, 3, 4, 5])
   })
 
-  it('DD-09: 復帰の取得が、位置を進める。次の復帰は、前の復帰の末尾から求める', async () => {
+  it('C-30: 復帰の取得が、位置を進める。次の復帰は、前の復帰の末尾から求める', async () => {
     const t = await recovering()
     await t.listCaughtUp()
     t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: range(4, 5), hasNewer: false })
@@ -548,7 +548,7 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
     expect(t.disconnected()).toBe(false)
   })
 
-  it('RC-05、RC-D8: 取得ごとに、10秒以内に応答を得られなければ、完了できなかったものとする。遅れて届いた応答は、捨てる(DD-11)', async () => {
+  it('RC-05、RC-D8: 取得ごとに、10秒以内に応答を得られなければ、完了できなかったものとする。遅れて届いた応答は、捨てる(C-30)', async () => {
     const t = await recovering()
     const late = t.api.afterCalls.at(-1)
 
@@ -567,7 +567,7 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
     expect(t.api.conversationCalls).toHaveLength(3)
   })
 
-  it('DD-17: 回を捨てても、終えた取得は、同じ接続の上では、やり直さない。接続を確立し直すと、2つとも行う', async () => {
+  it('C-30: 回を捨てても、終えた取得は、同じ接続の上では、やり直さない。接続を確立し直すと、2つとも行う', async () => {
     const t = await recovering()
     const lists = t.api.conversationCalls.length
     await t.listCaughtUp()
@@ -600,8 +600,8 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
   })
 })
 
-describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11、DD-20、DD-30)', () => {
-  it('RC-11、DD-20: 位置より後の取得が、認証の拒否のほかの拒否を受けると、やり直さず、理由を示し、切断の表示を除く。次の復帰で、消える', async () => {
+describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11)', () => {
+  it('RC-11: 位置より後の取得が、認証の拒否のほかの拒否を受けると、やり直さず、理由を示し、切断の表示を除く。次の復帰で、消える', async () => {
     const t = setup()
     await t.online()
     await t.opened(bob, range(1, 3))
@@ -695,7 +695,7 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11、
     expect(t.api.historyCalls).toHaveLength(2)
   })
 
-  it('DD-30: 最初の履歴の取得を対象にした回を捨て、接続が保たれている場合は、取得中の表示のまま、次の回が取得する', async () => {
+  it('C-30: 最初の履歴の取得を対象にした回を捨て、接続が保たれている場合は、取得中の表示のまま、次の回が取得する', async () => {
     const t = setup()
     await t.online()
     await t.open(bob)
@@ -716,7 +716,7 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11、
     expect(t.disconnected()).toBe(false)
   })
 
-  it('DD-30: 回を捨てた後に、接続が切れた場合は、その時点で、利用者の操作として取得し、完了できなければ、そのことを示す', async () => {
+  it('C-30: 回を捨てた後に、接続が切れた場合は、その時点で、利用者の操作として取得し、完了できなければ、そのことを示す', async () => {
     const t = setup()
     await t.online()
     await t.open(bob)
@@ -734,7 +734,7 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11、
     expect(t.conversation().history).toBe('failed')
   })
 
-  it('DD-30: 接続が切れたために回を捨てた場合は、切れた時点で取得する', async () => {
+  it('C-30: 接続が切れたために回を捨てた場合は、切れた時点で取得する', async () => {
     const t = setup()
     await t.online()
     await t.open(bob)
@@ -758,7 +758,7 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11、
     expect(t.seqs()).toEqual([5])
   }
 
-  it('RC-11、DD-31: 履歴を取得できていない会話に、配信が示されていて、切断中に、1回分を超えて保管された場合も、復帰の後の並びに、欠けが残らない', async () => {
+  it('RC-11、C-2: 履歴を取得できていない会話に、配信が示されていて、切断中に、1回分を超えて保管された場合も、復帰の後の並びに、欠けが残らない', async () => {
     const t = setup()
     await shownWithoutHistory(t)
 
@@ -780,7 +780,7 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11、
     expect(t.api.historyCalls.at(-1)?.request.before).toBe(56)
   })
 
-  it('DD-31: 切断中に、利用者が取得し直した場合も、欠けが残らない。次の復帰は、取得した1回分の末尾から求める', async () => {
+  it('C-2: 切断中に、利用者が取得し直した場合も、欠けが残らない。次の復帰は、取得した1回分の末尾から求める', async () => {
     const t = setup()
     await shownWithoutHistory(t)
     t.latest().onClosed(false)
@@ -796,7 +796,7 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11、
     expect(t.api.afterCalls.at(-1)?.request.after).toBe(105)
   })
 
-  it('DD-31: 取得した1回分が空の場合は、届いていたメッセージを、捨てない', async () => {
+  it('C-2: 取得した1回分が空の場合は、届いていたメッセージを、捨てない', async () => {
     const t = setup()
     await t.online()
     await t.open(bob)
@@ -810,7 +810,7 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11、
   })
 })
 
-describe('復帰の途中で、別の会話を開く(C-31、RC-11、DD-18)', () => {
+describe('復帰の途中で、別の会話を開く(C-31、RC-11)', () => {
   it('回の途中で開くと、前の会話の取得を中断し、開いた会話は、利用者の操作として取得する。一覧の取得を終えた時点で、復帰する', async () => {
     const t = setup()
     await t.online()

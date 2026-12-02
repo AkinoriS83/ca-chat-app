@@ -107,7 +107,7 @@ describe('completedSends(C-6、ADR-036、RC-10)', () => {
     expect(completedSends(outgoing, incoming, 'alice')).toEqual(['b'])
   })
 
-  it('識別子は、文字列の一致で比べる(DD-28)', () => {
+  it('識別子は、文字列の一致で比べる(C-6)', () => {
     expect(completedSends(outgoing, [message(1, 'x', 'alice', 'A')], 'alice')).toEqual([])
   })
 })

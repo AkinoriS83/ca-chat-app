@@ -423,11 +423,11 @@ test('会話の一覧と履歴: 一覧に操作なしに現れた会話を、一
 })
 
 test('切断からの復帰: タブをオフラインにすると、切断の表示が示され、戻すと、切断中のメッセージが、操作なしに示される', async ({ browser }) => {
-  // DD-14。ADR-037 の手段(開発者ツールが使う命令で、タブをオフラインにする)で、接続を、閉じずに途絶えさせる。
+  // ADR-037 の手段(開発者ツールが使う命令で、タブをオフラインにする)で、接続を、閉じずに途絶えさせる。
   // 検知(25秒。ADR-034)を待つため、この経路は、25秒以上かかる。
   const alice = account('Alice_e2e', 'Alice')
   const bob = account('Bob_e2e', 'Bob')
-  // bob が先に接続する。alice の検知を待つ間に、bob の接続が、判定する時間より長く、保たれているようにする(DD-04)。
+  // bob が先に接続する。alice の検知を待つ間に、bob の接続が、判定する時間より長く、保たれているようにする(下の、接続の数の確認のためである)。
   const { page: browser2 } = await registerAndLogin(browser, bob)
   const bobSockets: string[] = []
   browser2.on('websocket', (socket) => bobSockets.push(socket.url()))
@@ -462,7 +462,7 @@ test('切断からの復帰: タブをオフラインにすると、切断の表
   await send(browser2, '復帰の後')
   await expect(bodies(browser1)).toHaveText(['切断の前', '切断中 1', '切断中 2', '復帰の後'])
 
-  // bob のタブは、接続を保っており、確立し直していない(保たれた接続を、途絶えたと判定しない。DD-04)。
+  // bob のタブは、接続を保っており、確立し直していない(保たれた接続を、途絶えたと判定しない。RC-02。サーバーの間隔が、クライアントの、判定する時間より長い食い違いを、検出する。ADR-034)。
   await expect(browser2.getByText('接続が切れています。再接続を試みています…')).toHaveCount(0)
   expect(bobSockets).toEqual([])
 })

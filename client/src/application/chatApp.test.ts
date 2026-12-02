@@ -1310,7 +1310,7 @@ describe('別の会話を開く(C-11)', () => {
       older: 'unknown',
       catchUpRejection: null,
     })
-    // C-33(DD-27): 送信の試行は、会話を切り替えても、捨てない(10秒の計測が、続く)。
+    // C-33: 送信の試行は、会話を切り替えても、捨てない(10秒の計測が、続く)。
     expect(timer.pending).toBe(1)
   })
 

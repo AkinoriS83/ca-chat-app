@@ -17,9 +17,9 @@ const sessionQuery = 'session'
 const sessionEndedCode = 4401
 
 /**
- * 受信を開始した後、どのメッセージも届かない時間が、これを超えると、接続が途絶えたと判定する(ADR-034、DD-03)。
+ * 受信を開始した後、どのメッセージも届かない時間が、これを超えると、接続が途絶えたと判定する(ADR-034)。
  * サーバー(wsaccept の KeepaliveInterval。10秒)と、組になる値である。ソースコードを共有しないため(ADR-001)、
- * 2つの値は、通信の形式の説明に並べて書き、併せて変える(DD-04)。間隔の2倍より長く、30秒(RC-02)より短くする。
+ * 2つの値は、通信の形式の説明に並べて書き、併せて変える(ADR-034 の Consequences)。間隔の2倍より長く、30秒(RC-02)より短くする。
  */
 export const SILENCE_LIMIT_MS = 25_000
 
@@ -42,8 +42,9 @@ function realtimeUrl(sessionId: string): string {
  *
  * 受信を開始した後は、テキストのメッセージ(定期の知らせ、配信。形式に合わないものを含む)を受けるたびに、
  * 時間を数え直し、SILENCE_LIMIT_MS を超えると、途絶えたと判定する(ADR-034)。判定すると、切断を通知してから、
- * 接続を閉じる。受信を開始する前は、数えない(10秒の上限は、application が数える。DD-06)。
- * タイマーは、ブラウザのものを、直接使う(DD-05)。
+ * 接続を閉じる。受信を開始する前は、数えない(10秒の上限は、application が数える。C-29)。
+ * タイマーは、ブラウザのものを、直接使う。adapter は、ブラウザのAPIを、直接使う層であり、ポート Timer は、
+ * application のためのものである。テストは、Vitest の、時間を進める手段で、タイマーを置き換える。
  */
 export class WebSocketRealtime implements RealtimeChannel {
   connect(sessionId: string, listener: RealtimeListener): RealtimeConnection {
