@@ -747,6 +747,67 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11、
     expect(t.api.historyCalls).toHaveLength(calls + 1)
     expect(t.conversation().history).toBe('loading')
   })
+
+  /** 最初の履歴の取得を、完了できていない会話に、配信(連番5)が示されている状態にする。接続は、保たれている。 */
+  async function shownWithoutHistory(t: ReturnType<typeof setup>): Promise<void> {
+    await t.online()
+    await t.open(bob)
+    t.api.historyCalls.at(-1)?.resolve({ kind: 'failed' })
+    await settled()
+    t.latest().onMessage(delivery([alice, bob], message(5, bob)))
+    expect(t.seqs()).toEqual([5])
+  }
+
+  it('RC-11、DD-31: 履歴を取得できていない会話に、配信が示されていて、切断中に、1回分を超えて保管された場合も、復帰の後の並びに、欠けが残らない', async () => {
+    const t = setup()
+    await shownWithoutHistory(t)
+
+    // 切断中に、連番6〜105が保管された。復帰の取得は、最新の1回分(56〜105)を返す。
+    t.latest().onClosed(false)
+    t.latest().onReady()
+    await t.listCaughtUp()
+    // 取得の途中に、新しい接続に届いた配信は、取得した1回分より新しく、保つ。
+    t.latest().onMessage(delivery([alice, bob], message(106, bob)))
+    t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: range(56, 105), hasOlder: true })
+    await settled()
+
+    // 取得した1回分より古い、示していたメッセージ(連番5)は、捨てる。6〜55 が欠けた並びを、示さない。
+    expect(t.seqs()).toEqual(range(56, 106).map((m) => m.seq))
+    expect(t.disconnected()).toBe(false)
+    // 捨てた分は、遡る取得で読める。
+    expect(t.conversation().older).toBe('available')
+    t.app.loadOlderMessages()
+    expect(t.api.historyCalls.at(-1)?.request.before).toBe(56)
+  })
+
+  it('DD-31: 切断中に、利用者が取得し直した場合も、欠けが残らない。次の復帰は、取得した1回分の末尾から求める', async () => {
+    const t = setup()
+    await shownWithoutHistory(t)
+    t.latest().onClosed(false)
+    t.latest().onClosed(false)
+
+    t.app.retryHistory()
+    t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: range(56, 105), hasOlder: true })
+    await settled()
+    expect(t.seqs()).toEqual(range(56, 105).map((m) => m.seq))
+
+    t.timer.advance(1_000)
+    t.latest().onReady()
+    expect(t.api.afterCalls.at(-1)?.request.after).toBe(105)
+  })
+
+  it('DD-31: 取得した1回分が空の場合は、届いていたメッセージを、捨てない', async () => {
+    const t = setup()
+    await t.online()
+    await t.open(bob)
+    // 履歴の読み取りの後に、最初のメッセージが保管され、応答より先に、配信で届いた。
+    t.latest().onMessage(delivery([alice, bob], message(1, bob)))
+
+    t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [], hasOlder: false })
+    await settled()
+
+    expect(t.seqs()).toEqual([1])
+  })
 })
 
 describe('復帰の途中で、別の会話を開く(C-31、RC-11、DD-18)', () => {

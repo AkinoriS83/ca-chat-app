@@ -15,7 +15,7 @@ export type RealtimeListener = {
   onMessage(delivered: DeliveredMessage): void
   /**
    * 接続の確立に失敗した、または、接続が切れた。受信を開始した後、どのメッセージも届かない時間が続き、
-   * 接続が途絶えたと判定した場合も、含む(ADR-034。判定すると、接続を閉じてから、通知する)。
+   * 接続が途絶えたと判定した場合も、含む(ADR-034。判定すると、通知してから、接続を閉じる)。
    * sessionEnded は、サーバーが、ログイン状態が無効になったことを示して、閉じたかを表す(ADR-014)。
    */
   onClosed(sessionEnded: boolean): void

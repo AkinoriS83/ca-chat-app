@@ -103,7 +103,10 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  *   場合は、待たずに取得する。ただし、切断中の試みが ready を受けた場合は、待っていた取得を、復帰の取得として
  *   行う(C-30)。取得するのは、最新のメッセージからの、1回分である。完了で、最も古い連番と、最も新しい連番
  *   (メッセージがなければ、最も古い連番は持たず、最も新しい連番は 0)と、older を、応答の通りに入れる。
- *   応答が、メッセージを持たない場合は、older を none とする。
+ *   応答が、メッセージを持たない場合は、older を none とする。完了では、それまでに、配信と、完了の応答で
+ *   届いていたメッセージのうち、応答の最も古い連番より古いものを、捨てる(DD-31)。前の接続の配信と、応答の間は、
+ *   切断中に、1回分を超えて保管されると、欠けるためである。捨てた分は、遡る取得(C-27)で読める。応答が、
+ *   メッセージを持たない場合は、捨てない。
  * - C-3(WS-07、WS-22、WS-37): 履歴、完了の応答、配信のどれで届いたメッセージも、連番をキーとして、
  *   messages に加える。同じ連番のものが既にあれば、加えない。並びは、連番の順とする。
  * - C-4(WS-22、CH-04、RC-08): 配信は、まず、C-25 で、一覧に統合する。会話の中に加えるのは、participants が、
@@ -1245,11 +1248,12 @@ export class ChatApp {
       const oldest = result.messages[0]
       this.historyOldestSeq = oldest ? oldest.seq : null
       this.historyNewestSeq = result.messages.at(-1)?.seq ?? 0
-      // C-3、C-6: 取得中に届いた配信と、統合する。
-      this.absorbMessages(result.messages, {
-        history: 'loaded',
-        older: oldest && result.hasOlder ? 'available' : 'none',
-      })
+      // C-3、C-6: 取得中に届いた配信と、統合する。応答より古い、届いていたメッセージは、捨てる(C-2、DD-31)。
+      this.absorbMessages(
+        result.messages,
+        { history: 'loaded', older: oldest && result.hasOlder ? 'available' : 'none' },
+        oldest ? oldest.seq : null,
+      )
       caughtUp()
     }, failed)
   }
@@ -1257,8 +1261,9 @@ export class ChatApp {
   /**
    * C-3、C-6: 履歴として届いたメッセージを、開いている会話に加える。送信者が自分であり、送信の識別子が
    * outgoing と一致するものは、その outgoing を除き、試行を終える。changes は、併せて改める項目である。
+   * dropOlderThan を与えると、それまでのメッセージのうち、その連番より古いものを、捨ててから加える(C-2、DD-31)。
    */
-  private absorbMessages(incoming: Message[], changes: Partial<Conversation>): void {
+  private absorbMessages(incoming: Message[], changes: Partial<Conversation>, dropOlderThan: number | null = null): void {
     const self = this.currentUser()
     const conversation = this.state.conversation
     if (!self || !conversation) {
@@ -1272,7 +1277,10 @@ export class ChatApp {
       ...c,
       ...changes,
       outgoing: completed.length === 0 ? c.outgoing : c.outgoing.filter((o) => !completed.includes(o.sendId)),
-      messages: mergeMessages(c.messages, incoming),
+      messages: mergeMessages(
+        dropOlderThan === null ? c.messages : c.messages.filter((m) => m.seq >= dropOlderThan),
+        incoming,
+      ),
     }))
   }
 
