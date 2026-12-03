@@ -113,6 +113,85 @@ func TestRead_Before(t *testing.T) {
 	}
 }
 
+// RC-08、RC-13: after を添えると、その連番より後のメッセージを、古い方から1回分返し、続きの有無を、HasNewer で示す。
+// 切断中のメッセージが、0件、50件、51件、101件の場合、取得は、1回、1回、2回、3回で、欠けも、重複もない。
+func TestRead_After(t *testing.T) {
+	ctx := context.Background()
+	for _, tt := range []struct {
+		missed int
+		reads  int
+	}{
+		{0, 1}, {50, 1}, {51, 2}, {101, 3},
+	} {
+		t.Run(strconv.Itoa(tt.missed), func(t *testing.T) {
+			f := newHistoryFixture()
+			f.sendMany(t, "alice", "bob", 3)
+			f.sendMany(t, "bob", "alice", tt.missed)
+
+			var seqs []int64
+			in := ReadHistoryInput{Actor: as("alice"), Peer: "bob", After: "3", HasAfter: true}
+			reads := 0
+			for {
+				out, err := f.reader.Read(ctx, in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reads++
+				if out.HasOlder {
+					t.Fatal("after の応答が、HasOlder を持つ")
+				}
+				for _, m := range out.Messages {
+					seqs = append(seqs, m.Seq)
+				}
+				if len(out.Messages) > domain.HistoryPageSize {
+					t.Fatalf("1回の件数を超えた: %d", len(out.Messages))
+				}
+				if !out.HasNewer {
+					break
+				}
+				in.After = strconv.FormatInt(out.Messages[len(out.Messages)-1].Seq, 10)
+			}
+			if reads != tt.reads {
+				t.Fatalf("取得の回数が違う: %d", reads)
+			}
+			if len(seqs) != tt.missed {
+				t.Fatalf("件数が違う: %d", len(seqs))
+			}
+			for i, seq := range seqs {
+				if seq != int64(4+i) {
+					t.Fatalf("欠けか、重複がある: %v", seqs)
+				}
+			}
+			for _, r := range f.store.afterReads {
+				if r.limit != domain.HistoryPageSize+1 {
+					t.Fatalf("読む件数が違う: %+v", r)
+				}
+			}
+			if len(f.store.historyReads) != 0 {
+				t.Fatal("遡る読み取りを行った")
+			}
+		})
+	}
+}
+
+// RC-13: after は、0 を受け付け、最初のメッセージから返す。成立していない会話は、空の一覧を返す。
+func TestRead_AfterZeroAndUnestablished(t *testing.T) {
+	ctx := context.Background()
+	f := newHistoryFixture()
+	f.sendMany(t, "alice", "bob", 2)
+
+	out, err := f.reader.Read(ctx, ReadHistoryInput{Actor: as("bob"), Peer: "alice", After: "0", HasAfter: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireSeqRange(t, out.Messages, 1, 2)
+
+	out, err = f.reader.Read(ctx, ReadHistoryInput{Actor: as("carol"), Peer: "alice", After: "0", HasAfter: true})
+	if err != nil || out.Messages == nil || len(out.Messages) != 0 || out.HasNewer {
+		t.Fatalf("空の一覧ではない: %#v, %v", out, err)
+	}
+}
+
 // CH-14: 位置の指定の形式による拒否は、相手の指定の確認より先であり、相手の特定の上限に、数えない。
 // ログイン状態の確認は、さらに先である。
 func TestRead_InvalidPosition(t *testing.T) {
@@ -124,6 +203,14 @@ func TestRead_InvalidPosition(t *testing.T) {
 			{Before: "-1", HasBefore: true},
 			{Before: "1'; --", HasBefore: true},
 			{Malformed: true},
+			// RC-13: after の形式と、before との併用。
+			{After: "", HasAfter: true},
+			{After: "-1", HasAfter: true},
+			{After: "1.5", HasAfter: true},
+			{After: "01", HasAfter: true},
+			{After: "9223372036854775808", HasAfter: true},
+			{After: "1'; --", HasAfter: true},
+			{Before: "5", HasBefore: true, After: "1", HasAfter: true},
 		} {
 			w := newWorld().loginAll()
 			in.Actor, in.Peer = as("alice"), peer

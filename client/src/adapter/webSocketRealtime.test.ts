@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RealtimeListener } from '../application/port/realtimeChannel'
-import { WebSocketRealtime } from './webSocketRealtime'
+import { SILENCE_LIMIT_MS, WebSocketRealtime } from './webSocketRealtime'
 
 /** ブラウザの WebSocket の、テスト用の代わり。 */
 class FakeWebSocket extends EventTarget {
@@ -53,6 +53,7 @@ const wireMessage = {
   participants: ['alice', 'bob'],
   seq: 3,
   sender: { handle: 'bob', displayName: 'Bob' },
+  sendId: 'send-1',
   body: 'hello',
   sentAt: '2026-11-21T03:04:05.123456Z',
 }
@@ -96,7 +97,7 @@ describe('WebSocketRealtime', () => {
     const { events, socket } = connect()
 
     socket.receive(JSON.stringify({ type: 'ready' }))
-    socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: wireMessage, participantProfiles: profiles }))
+    socket.receive(JSON.stringify({ type: 'message', message: wireMessage, participantProfiles: profiles }))
 
     expect(events).toEqual([
       'ready',
@@ -106,10 +107,11 @@ describe('WebSocketRealtime', () => {
           { handle: 'alice', displayName: 'Alice' },
           { handle: 'bob', displayName: 'Bob' },
         ],
-        sendId: 'send-1',
         message: {
           seq: 3,
           sender: { handle: 'bob', displayName: 'Bob' },
+          // 送信の識別子は、メッセージの項目である(ADR-036)。
+          sendId: 'send-1',
           body: 'hello',
           sentAt: '2026-11-21T03:04:05.123456Z',
           sentAtMicros: 1795230245123456,
@@ -125,13 +127,18 @@ describe('WebSocketRealtime', () => {
     socket.receive(JSON.stringify(null))
     socket.receive(JSON.stringify({ type: 'unknown' }))
     socket.receive(JSON.stringify({ type: 'message', message: wireMessage }))
-    socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: { ...wireMessage, seq: '3' }, participantProfiles: profiles }))
+    socket.receive(JSON.stringify({ type: 'message', message: { ...wireMessage, seq: '3' }, participantProfiles: profiles }))
+    // メッセージが、送信の識別子を持たない(ADR-036)。
+    socket.receive(JSON.stringify({ type: 'message', message: { ...wireMessage, sendId: undefined }, participantProfiles: profiles }))
+    socket.receive(JSON.stringify({ type: 'message', message: { ...wireMessage, sendId: 3 }, participantProfiles: profiles }))
+    // 定期の知らせは、通知しない。
+    socket.receive(JSON.stringify({ type: 'keepalive' }))
     // 参加者の識別名と表示名がない、または、形式に合わない配信(送信の日時が、日時として読めないものを含む)。
-    socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: wireMessage }))
-    socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: wireMessage, participantProfiles: ['alice', 'bob'] }))
-    socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: wireMessage, participantProfiles: null }))
+    socket.receive(JSON.stringify({ type: 'message', message: wireMessage }))
+    socket.receive(JSON.stringify({ type: 'message', message: wireMessage, participantProfiles: ['alice', 'bob'] }))
+    socket.receive(JSON.stringify({ type: 'message', message: wireMessage, participantProfiles: null }))
     socket.receive(
-      JSON.stringify({ type: 'message', sendId: 'send-1', message: { ...wireMessage, sentAt: 'not-a-date' }, participantProfiles: profiles }),
+      JSON.stringify({ type: 'message', message: { ...wireMessage, sentAt: 'not-a-date' }, participantProfiles: profiles }),
     )
     socket.receive(new ArrayBuffer(4))
 
@@ -190,17 +197,98 @@ describe('WebSocketRealtime', () => {
     socket.receive(JSON.stringify({ type: 'ready' }))
 
     connection.close()
-    socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: wireMessage }))
+    socket.receive(JSON.stringify({ type: 'message', message: wireMessage }))
     socket.serverClose()
 
     expect(socket.closeCalls).toBe(1)
     expect(events).toEqual(['ready'])
   })
 
+  describe('途絶えたことの判定(ADR-034、RC-02)', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('受信を開始した後、どのメッセージも届かない時間が、25秒を超えると、切断を通知してから、接続を閉じる', () => {
+      const { events, socket } = connect()
+      socket.receive(JSON.stringify({ type: 'ready' }))
+
+      vi.advanceTimersByTime(SILENCE_LIMIT_MS - 1)
+      expect(events).toEqual(['ready'])
+      expect(socket.closeCalls).toBe(0)
+
+      vi.advanceTimersByTime(1)
+      expect(events).toEqual(['ready', 'closed'])
+      expect(socket.closeCalls).toBe(1)
+
+      // 以後、その接続からの通知は、行わない。
+      socket.receive(JSON.stringify({ type: 'message', message: wireMessage, participantProfiles: profiles }))
+      socket.serverClose()
+      expect(events).toEqual(['ready', 'closed'])
+    })
+
+    it('25秒は、サーバーの間隔(10秒)の2倍より長く、30秒より短い(ADR-034)', () => {
+      // サーバーの間隔は、server/internal/adapter/wsaccept の KeepaliveInterval(10秒)である。
+      // 一方を変えると、このテストが失敗する。値を変える変更は、他方と、通信の形式の説明を、併せて直す。
+      expect(SILENCE_LIMIT_MS).toBe(25_000)
+      expect(SILENCE_LIMIT_MS).toBeGreaterThan(2 * 10_000)
+      expect(SILENCE_LIMIT_MS).toBeLessThan(30_000)
+    })
+
+    it('定期の知らせと、配信と、形式に合わないメッセージは、時間を数え直す', () => {
+      const { events, socket } = connect()
+      socket.receive(JSON.stringify({ type: 'ready' }))
+
+      for (const data of [
+        JSON.stringify({ type: 'keepalive' }),
+        JSON.stringify({ type: 'message', message: wireMessage, participantProfiles: profiles }),
+        'not json',
+        JSON.stringify({ type: 'unknown' }),
+      ]) {
+        vi.advanceTimersByTime(SILENCE_LIMIT_MS - 1)
+        socket.receive(data)
+      }
+      vi.advanceTimersByTime(SILENCE_LIMIT_MS - 1)
+      expect(events).not.toContain('closed')
+      expect(socket.closeCalls).toBe(0)
+
+      vi.advanceTimersByTime(1)
+      expect(events.at(-1)).toBe('closed')
+    })
+
+    it('受信を開始する前は、判定しない', () => {
+      const { events, socket } = connect()
+
+      vi.advanceTimersByTime(SILENCE_LIMIT_MS * 3)
+
+      expect(events).toEqual([])
+      expect(socket.closeCalls).toBe(0)
+    })
+
+    it('application が閉じた場合と、接続が閉じられた場合は、数えるのをやめる', () => {
+      const closedByApp = connect()
+      closedByApp.socket.receive(JSON.stringify({ type: 'ready' }))
+      closedByApp.connection.close()
+      const closedByServer = connect()
+      closedByServer.socket.receive(JSON.stringify({ type: 'ready' }))
+      closedByServer.socket.serverClose()
+
+      vi.advanceTimersByTime(SILENCE_LIMIT_MS * 2)
+
+      expect(closedByApp.events).toEqual(['ready'])
+      expect(closedByApp.socket.closeCalls).toBe(1)
+      expect(closedByServer.events).toEqual(['ready', 'closed'])
+      expect(vi.getTimerCount()).toBe(0)
+    })
+  })
+
   it('端末からは、何も送らない', () => {
     const { socket } = connect()
     socket.receive(JSON.stringify({ type: 'ready' }))
-    socket.receive(JSON.stringify({ type: 'message', sendId: 'send-1', message: wireMessage }))
+    socket.receive(JSON.stringify({ type: 'message', message: wireMessage }))
 
     expect(socket.sent).toEqual([])
   })

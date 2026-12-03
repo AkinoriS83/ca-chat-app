@@ -44,6 +44,10 @@ func TestRead_ReturnsMessagesInOrderWithSenders(t *testing.T) {
 		if second.Seq != 2 || second.Body != "two" || second.SenderHandle != "bob" || second.SenderDisplayName != "Bob" {
 			t.Fatalf("2通目が違う: %+v", second)
 		}
+		// ADR-036: 送信の識別子は、送信者が誰であっても含める。
+		if first.SendID != sendID1 || second.SendID != sendID2 {
+			t.Fatalf("送信の識別子が違う: %q, %q", first.SendID, second.SendID)
+		}
 		if first.Participants[0] != "alice" || first.Participants[1] != "bob" {
 			t.Fatalf("参加者が違う: %v", first.Participants)
 		}

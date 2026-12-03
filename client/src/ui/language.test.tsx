@@ -377,6 +377,19 @@ describe.each(displayLanguages)('表示言語を選ぶ(UC-36。最初の表示�
     expectShown(other)
   })
 
+  it('RC-18: 切断の表示は、表示言語で示され、示したまま選び直すと、選んだ表示言語になる', async () => {
+    const context = render(language)
+    await signedIn(context)
+    await happen(() => context.realtime.latest.listener.onClosed(false))
+    const banner = screen.getByText(t('app.disconnected'))
+    expect(banner.getAttribute('role')).toBe('status')
+
+    selectLanguage(other)
+
+    // 部品は、作り直されない(ML-04)。
+    expect(screen.getByText(o('app.disconnected'))).toBe(banner)
+  })
+
   it('ML-10: ログイン中の利用者の、表示名と識別名を、入力された通りに示す。見出しの語は、利用者の表示と分けて示す', async () => {
     const user: UserProfile = { handle: 'Alice_01', displayName: '{name} <b>$&</b>' }
     const context = render(language)

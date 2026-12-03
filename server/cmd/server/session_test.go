@@ -241,6 +241,11 @@ func TestInvalidSession_IsRejectedByEveryOperation(t *testing.T) {
 				"履歴(自分自身)":       s.historyFrom(b, "alice"),
 				"履歴(位置が正しくない)":   s.do(http.MethodGet, messagesPath("bob")+"?before=0", b.header(), nil),
 				"履歴(同じ名前の位置が複数)": s.do(http.MethodGet, messagesPath("bob")+"?before=1&before=2", b.header(), nil),
+				// RC-06、RC-13: 復帰の取得(after)も、ログイン状態の確認が、形式より先である。
+				"履歴(after)":           s.do(http.MethodGet, messagesPath("bob")+"?after=0", b.header(), nil),
+				"履歴(after が正しくない)":    s.do(http.MethodGet, messagesPath("bob")+"?after=-1", b.header(), nil),
+				"履歴(before と after)":  s.do(http.MethodGet, messagesPath("bob")+"?before=2&after=1", b.header(), nil),
+				"履歴(同じ名前の after が複数)": s.do(http.MethodGet, messagesPath("bob")+"?after=1&after=2", b.header(), nil),
 				"一覧":             s.listFrom(b, ""),
 				"一覧(位置が正しくない)":   s.listFrom(b, "?cursor=x"),
 				"一覧(同じ名前の位置が複数)": s.listFrom(b, "?cursor=x&cursor=y"),

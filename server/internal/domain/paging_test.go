@@ -35,6 +35,37 @@ func TestParseHistoryPosition(t *testing.T) {
 	}
 }
 
+// RC-13: 古い方から取得する位置の指定は、0、または、[1-9][0-9]* の形で、符号付き64ビットの整数に収まるものだけを
+// 受け付ける。
+func TestParseHistoryAfterPosition(t *testing.T) {
+	valid := []struct {
+		in   string
+		want int64
+	}{
+		{"0", 0},
+		{"1", 1},
+		{"50", 50},
+		{"9223372036854775807", 9223372036854775807},
+	}
+	for _, tt := range valid {
+		got, err := ParseHistoryAfterPosition(tt.in)
+		if err != nil || got.After != tt.want {
+			t.Fatalf("%q: got %+v, %v", tt.in, got, err)
+		}
+	}
+
+	invalid := []string{
+		"", "00", "01", "-0", "-1", "+1", " 1", "1 ", "1.0", "0.5", "1e3", "0x10",
+		"9223372036854775808", "99999999999999999999",
+		"1'", "1;", "1--", "1\n", "'; DROP TABLE messages; --", "１",
+	}
+	for _, in := range invalid {
+		if got, err := ParseHistoryAfterPosition(in); !errors.Is(err, ErrInvalidPosition) {
+			t.Fatalf("%q を受け付けた: %+v, %v", in, got, err)
+		}
+	}
+}
+
 const testConversationID = "0b6f5c1e-3a52-4d0e-9a0e-5f1c2d3e4f50"
 
 // CH-05、CH-14: 一覧の位置は、String の結果を読むと、同じ位置になる。マイクロ秒の桁を、落とさない。

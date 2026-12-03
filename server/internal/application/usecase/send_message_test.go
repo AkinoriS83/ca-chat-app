@@ -30,6 +30,7 @@ func TestSend_StoresAndDelivers(t *testing.T) {
 		Seq:               1,
 		SenderHandle:      "alice",
 		SenderDisplayName: "Alice",
+		SendID:            sendID1, // ADR-036
 		Body:              "hello",
 		SentAt:            f.store.now,
 	}

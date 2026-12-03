@@ -1,7 +1,8 @@
 // Package wsaccept は、WebSocket の接続を受け付ける adapter である。ユースケースを呼ぶ(ADR-005)。
 //
 // 接続を確立する要求を受け、ユースケースを呼んで、ログイン状態を確かめる。受信を開始できたことを、
-// 端末に知らせる(ADR-010)。接続が終わったことを、ユースケースに伝える。
+// 端末に知らせる(ADR-010)。以後、一定の間隔で、定期の知らせを書き込む(ADR-034)。
+// 接続が終わったことを、ユースケースに伝える。
 // 配信の宛先を保持する状態は、持たない(配信の adapter が持つ)。
 package wsaccept
 
@@ -36,6 +37,12 @@ const (
 // アプリが使える範囲(4000〜4999)の値である。
 const StatusSessionEnded websocket.StatusCode = 4401
 
+// KeepaliveInterval は、定期の知らせを書き込む間隔である(ADR-034)。
+// クライアントは、受信を開始した後、どのメッセージも届かない時間が、25秒を超えると、途絶えたと判定する
+// (client/src/adapter/webSocketRealtime.ts の定数)。ソースコードを共有しないため(ADR-001)、2つの値は、
+// 通信の形式の説明に並べて書き、併せて変える(ADR-034 の Consequences)。判定する時間は、間隔の2倍より長くする。
+const KeepaliveInterval = 10 * time.Second
+
 // writeTimeout は、端末への、1通の書き込みの時間の上限である。
 const writeTimeout = 5 * time.Second
 
@@ -45,19 +52,30 @@ type Handler struct {
 	originHost string
 	logger     *slog.Logger
 	ready      []byte
+	keepalive  []byte
+	interval   time.Duration
 }
 
 // NewHandler は、Handler を作る。appOrigin は、アプリのオリジン(例: http://localhost:5173)である。
-func NewHandler(keeper *usecase.ConnectionKeeper, appOrigin string, logger *slog.Logger) (*Handler, error) {
+// keepaliveInterval は、定期の知らせの間隔である。main は、KeepaliveInterval を渡す。
+// 引数で受けるのは、テストが、10秒を待たずに、確かめるためである。設定(環境変数)には、しない。
+func NewHandler(keeper *usecase.ConnectionKeeper, appOrigin string, keepaliveInterval time.Duration, logger *slog.Logger) (*Handler, error) {
 	u, err := url.Parse(appOrigin)
 	if err != nil || u.Host == "" {
 		return nil, errors.New("wsaccept: invalid app origin")
+	}
+	if keepaliveInterval <= 0 {
+		return nil, errors.New("wsaccept: invalid keepalive interval")
 	}
 	ready, err := json.Marshal(openapi.ReadyEvent{Type: openapi.Ready})
 	if err != nil {
 		return nil, err
 	}
-	return &Handler{keeper: keeper, originHost: u.Host, logger: logger, ready: ready}, nil
+	keepalive, err := json.Marshal(openapi.KeepaliveEvent{Type: openapi.Keepalive})
+	if err != nil {
+		return nil, err
+	}
+	return &Handler{keeper: keeper, originHost: u.Host, logger: logger, ready: ready, keepalive: keepalive, interval: keepaliveInterval}, nil
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -105,11 +123,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 6. 列から1通ずつ取り出して、書き込む。手順1から、ここまでの間に配信されたメッセージは、
-	//    列に溜まっており、ここで届く。
+	//    列に溜まっており、ここで届く。間隔ごとに、定期の知らせを書き込む(ADR-034)。
+	//    書き込む箇所は、この繰り返しの1つだけである(同じ接続へ、同時に書き込まない)。
+	//    書き込みに失敗した場合は、配信と同じく、接続を終える。残った接続を、知る機会にもなる。
+	ticker := time.NewTicker(h.interval)
+	defer ticker.Stop()
 	for {
 		select {
 		case data := <-s.queue:
 			if !h.write(ctx, conn, data) {
+				return
+			}
+		case <-ticker.C:
+			if !h.write(ctx, conn, h.keepalive) {
 				return
 			}
 		case <-s.closed:

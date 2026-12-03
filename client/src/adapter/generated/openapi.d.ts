@@ -140,6 +140,8 @@ export interface paths {
          * 会話の履歴を読む
          * @description 相手との1on1会話の、最新のメッセージから遡って、1回分(50件まで)を、連番の順に返します。
          *     `before` を添えると、その連番より前のメッセージから、1回分を返します。
+         *     `after` を添えると、その連番より後のメッセージを、古い方から、1回分返します(切断からの復帰に使う)。
+         *     `before` と `after` を、ともに添えた要求は、形式が正しくない指定として、`invalid_input` で拒否します。
          *     1回に返す件数は、要求では、指定できません。
          *     成立していない会話は、空の一覧を返します。会話は、成立させません。
          */
@@ -178,6 +180,8 @@ export interface components {
              */
             seq: number;
             sender: components["schemas"]["UserProfile"];
+            /** @description 送信の識別子(ADR-009、ADR-036)。送信者が誰であっても含める */
+            sendId: string;
             /** @description 本文 */
             body: string;
             /**
@@ -186,11 +190,17 @@ export interface components {
              */
             sentAt: string;
         };
+        /**
+         * @description `after` を添えた要求の応答は、`hasNewer` だけを、そのほかの要求の応答は、`hasOlder` だけを含む。
+         *     求めていない向きの有無は、含めない
+         */
         MessageList: {
             /** @description 連番の順 */
             messages: components["schemas"]["Message"][];
             /** @description 返したメッセージより古いメッセージが、あるかどうか */
-            hasOlder: boolean;
+            hasOlder?: boolean;
+            /** @description 返したメッセージより新しいメッセージが、あるかどうか */
+            hasNewer?: boolean;
         };
         /** @description 会話の一覧の1件。会話の識別子は、含めない(ADR-030) */
         ConversationSummary: {
@@ -288,16 +298,22 @@ export interface components {
              */
             type: "message";
             message: components["schemas"]["Message"];
-            /** @description 送信の識別子(ADR-011) */
-            sendId: string;
             /**
              * @description 会話の参加者2人の、識別名と表示名。順は、`message.participants` と同じ(識別名の昇順)。
              *     端末は、一覧にない会話の項目を、これから作る(ADR-032)
              */
             participantProfiles: components["schemas"]["UserProfile"][];
         };
+        /** @description 定期の知らせ。内容を持たない(ADR-034) */
+        KeepaliveEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "keepalive";
+        };
         /** @description サーバーが、WebSocket で端末に届けるメッセージ */
-        ServerEvent: components["schemas"]["ReadyEvent"] | components["schemas"]["MessageEvent"];
+        ServerEvent: components["schemas"]["ReadyEvent"] | components["schemas"]["MessageEvent"] | components["schemas"]["KeepaliveEvent"];
     };
     responses: {
         /** @description 拒否、または、エラー */
@@ -487,6 +503,12 @@ export interface operations {
                  *     値の検証は、サーバーの内側の層が行う。形式が正しくない値は、`invalid_input` で拒否する。
                  */
                 before?: string;
+                /**
+                 * @description この連番より大きい連番のメッセージを、古い方から、1回分返す。受け付ける形は、`0`、または、
+                 *     `[1-9][0-9]*` で、符号付き64ビットの整数に収まる値である。
+                 *     値の検証は、サーバーの内側の層が行う。形式が正しくない値は、`invalid_input` で拒否する。
+                 */
+                after?: string;
             };
             header?: never;
             path: {

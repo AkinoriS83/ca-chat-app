@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest'
 
-import { isBetween, mergeMessage, mergeMessages } from './messages'
-import type { Message, UserProfile } from './model'
+import { completedSends, isBetween, mergeMessage, mergeMessages } from './messages'
+import type { Message, Outgoing, UserProfile } from './model'
 
 function p(...handles: string[]): UserProfile[] {
   return handles.map((handle) => ({ handle, displayName: handle.toUpperCase() }))
 }
 
-function message(seq: number, body = `m${seq}`): Message {
+function message(seq: number, body = `m${seq}`, sender = 'alice', sendId = `id-${seq}`): Message {
   return {
     seq,
-    sender: { handle: 'alice', displayName: 'Alice' },
+    sender: { handle: sender, displayName: sender.toUpperCase() },
+    sendId,
     body,
     sentAt: '2026-11-21T03:04:05.123456Z',
     sentAtMicros: 1795748645123456,
@@ -83,5 +84,30 @@ describe('isBetween(C-4)', () => {
     expect(isBetween(p('alice', 'bob', 'carol'), 'alice', 'bob')).toBe(false)
     expect(isBetween(p('alice', 'alice'), 'alice', 'bob')).toBe(false)
     expect(isBetween(p(), 'alice', 'bob')).toBe(false)
+  })
+})
+
+describe('completedSends(C-6、ADR-036、RC-10)', () => {
+  const outgoing: Outgoing[] = [
+    { sendId: 'a', body: 'same', status: 'sending' },
+    { sendId: 'b', body: 'same', status: 'failed' },
+  ]
+
+  it('送信者が自分で、送信の識別子が一致するものだけを返す。本文は、比べない', () => {
+    const incoming = [
+      message(1, 'other body', 'alice', 'b'),
+      // 本文が同じで、識別子が異なる。
+      message(2, 'same', 'alice', 'c'),
+      // 送信者が、相手である。
+      message(3, 'same', 'bob', 'a'),
+      // 同じ識別子が、2つの経路で届いても、1つとする。
+      message(1, 'other body', 'alice', 'b'),
+    ]
+
+    expect(completedSends(outgoing, incoming, 'alice')).toEqual(['b'])
+  })
+
+  it('識別子は、文字列の一致で比べる(C-6)', () => {
+    expect(completedSends(outgoing, [message(1, 'x', 'alice', 'A')], 'alice')).toEqual([])
   })
 })

@@ -33,6 +33,7 @@ func toMessageView(msg domain.Message, a, b domain.User) (MessageView, error) {
 		Seq:               msg.Seq,
 		SenderHandle:      sender.Handle.String(),
 		SenderDisplayName: sender.DisplayName.String(),
+		SendID:            msg.SendID.String(),
 		Body:              msg.Body.String(),
 		SentAt:            msg.SentAt,
 	}, nil

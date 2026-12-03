@@ -33,3 +33,12 @@ LIMIT $3;
 SELECT conversation_id, seq, sender_id, send_id, body, sent_at
 FROM messages
 WHERE sender_id = $1 AND send_id = $2;
+
+-- name: ListMessagesAfter :many
+-- 会話の、指定した連番より後のメッセージを、古い順に、件数までを読む(切断からの復帰)。
+-- 主キーの索引(会話、連番)を、前から読む。
+SELECT conversation_id, seq, sender_id, send_id, body, sent_at
+FROM messages
+WHERE conversation_id = $1 AND seq > $2
+ORDER BY seq ASC
+LIMIT $3;

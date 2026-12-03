@@ -3,6 +3,7 @@
   "app.error.failed": "ログイン状態を確かめられませんでした。",
   "app.retrySessionCheck": "確かめ直す",
   "app.noConversation": "会話を選ぶか、相手の識別名を入力して、探してください。",
+  "app.disconnected": "接続が切れています。再接続を試みています…",
   "language.label": "表示言語",
   "header.signedInAs": "ログイン中:",
   "header.logout": "ログアウト",

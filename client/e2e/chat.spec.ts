@@ -421,3 +421,48 @@ test('会話の一覧と履歴: 一覧に操作なしに現れた会話を、一
   await expect(browser2.getByTestId('current-user')).toHaveText('Bob')
   await expect(bobList.getByTestId('conversation-entry')).toHaveText(shown ?? '')
 })
+
+test('切断からの復帰: タブをオフラインにすると、切断の表示が示され、戻すと、切断中のメッセージが、操作なしに示される', async ({ browser }) => {
+  // ADR-037 の手段(開発者ツールが使う命令で、タブをオフラインにする)で、接続を、閉じずに途絶えさせる。
+  // 検知(25秒。ADR-034)を待つため、この経路は、25秒以上かかる。
+  const alice = account('Alice_e2e', 'Alice')
+  const bob = account('Bob_e2e', 'Bob')
+  // bob が先に接続する。alice の検知を待つ間に、bob の接続が、判定する時間より長く、保たれているようにする(下の、接続の数の確認のためである)。
+  const { page: browser2 } = await registerAndLogin(browser, bob)
+  const bobSockets: string[] = []
+  browser2.on('websocket', (socket) => bobSockets.push(socket.url()))
+  const { context: context1, page: browser1 } = await registerAndLogin(browser, alice)
+  await openConversation(browser1, bob.handle, bob)
+  await openConversation(browser2, alice.handle, alice)
+  await send(browser2, '切断の前')
+  await expect(bodies(browser1)).toHaveText(['切断の前'])
+
+  const disconnected = browser1.getByText('接続が切れています。再接続を試みています…')
+  const devtools = await context1.newCDPSession(browser1)
+  await devtools.send('Network.enable')
+  const setOffline = (offline: boolean) =>
+    devtools.send('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
+
+  // alice のタブを、オフラインにする。閉じたことは、通知されない。検知の時間の後に、切断の表示が示される(RC-02)。
+  await setOffline(true)
+  await expect(disconnected).toBeVisible({ timeout: 40_000 })
+
+  // 切断中に、bob が送信する。alice には、示されない。
+  await send(browser2, '切断中 1')
+  await send(browser2, '切断中 2')
+  await expect(bodies(browser2)).toHaveText(['切断の前', '切断中 1', '切断中 2'])
+  await expect(bodies(browser1)).toHaveText(['切断の前'])
+
+  // オフラインを解くと、操作なしに、切断中のメッセージが、順序の通りに示され、切断の表示が消える(RC-05、RC-08)。
+  await setOffline(false)
+  await expect(bodies(browser1)).toHaveText(['切断の前', '切断中 1', '切断中 2'], { timeout: 60_000 })
+  await expect(disconnected).toHaveCount(0)
+
+  // 続けて、bob が送信すると、alice に、操作なしに示される(再接続した接続への配信)。
+  await send(browser2, '復帰の後')
+  await expect(bodies(browser1)).toHaveText(['切断の前', '切断中 1', '切断中 2', '復帰の後'])
+
+  // bob のタブは、接続を保っており、確立し直していない(保たれた接続を、途絶えたと判定しない。RC-02。サーバーの間隔が、クライアントの、判定する時間より長い食い違いを、検出する。ADR-034)。
+  await expect(browser2.getByText('接続が切れています。再接続を試みています…')).toHaveCount(0)
+  expect(bobSockets).toEqual([])
+})

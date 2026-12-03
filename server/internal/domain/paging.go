@@ -38,6 +38,27 @@ func ParseHistoryPosition(designation string) (HistoryPosition, error) {
 	return HistoryPosition{Before: n}, nil
 }
 
+// HistoryAfterPosition は、履歴を、古い方から取得する位置である。After より大きい連番のメッセージを指す
+// (切断からの復帰。RC-08)。ゼロ値は、最初のメッセージからを表す(履歴が空の会話から求める)。
+// HistoryPosition と、型を分けるのは、HistoryPosition のゼロ値が、「最新から」を表すためである。
+// 中の値は、そのまま持つ(HistoryPosition と同じ)。
+type HistoryAfterPosition struct {
+	After int64
+}
+
+// ParseHistoryAfterPosition は、要求に添えられた指定を、位置にする。
+// 受け付けるのは、0、または、[1-9][0-9]* の形で、符号付き64ビットの整数に収まる指定だけである。
+func ParseHistoryAfterPosition(designation string) (HistoryAfterPosition, error) {
+	if designation != "0" && !isPositiveDecimal(designation) {
+		return HistoryAfterPosition{}, ErrInvalidPosition
+	}
+	n, err := strconv.ParseInt(designation, 10, 64)
+	if err != nil {
+		return HistoryAfterPosition{}, ErrInvalidPosition
+	}
+	return HistoryAfterPosition{After: n}, nil
+}
+
 // ConversationListPosition は、会話の一覧の取得を始める位置である。並び(最後のメッセージの日時が新しい順。
 // 同じ日時の間は、会話の識別子の降順)の中で、この組より後ろを指す。ゼロ値(ID が空)は、先頭からを表す。
 type ConversationListPosition struct {

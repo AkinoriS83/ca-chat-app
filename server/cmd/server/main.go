@@ -24,6 +24,7 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/schedule"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/smtpmail"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/system"
+	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/wsaccept"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/wsdelivery"
 )
 
@@ -85,7 +86,7 @@ func run(logger *slog.Logger) error {
 		Limiter:       ratelimit.NewLimiter(),
 		Clock:         system.Clock{},
 		Events:        eventlog.NewRecorder(logger),
-	}, cfg.Limits, cfg.AppOrigin, logger)
+	}, cfg.Limits, cfg.AppOrigin, wsaccept.KeepaliveInterval, logger)
 	if err != nil {
 		return err
 	}

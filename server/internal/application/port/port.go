@@ -23,6 +23,8 @@ type ConversationReader interface {
 	FindDirect(ctx context.Context, pair domain.DirectPair) (conv domain.Conversation, found bool, err error)
 	// ListMessages は、会話の、position より前のメッセージのうち、新しい方から、limit 件までを、連番の順に返す。
 	ListMessages(ctx context.Context, id domain.ConversationID, position domain.HistoryPosition, limit int) ([]domain.Message, error)
+	// ListMessagesAfter は、会話の、position より後のメッセージのうち、古い方から、limit 件までを、連番の順に返す。
+	ListMessagesAfter(ctx context.Context, id domain.ConversationID, position domain.HistoryAfterPosition, limit int) ([]domain.Message, error)
 	// ListDirectConversations は、user が参加する、成立した1on1会話のうち、position より後ろのものを、
 	// 最後のメッセージの日時が新しい順に、limit 件まで返す。同じ日時の間は、会話の識別子の降順とする。
 	// メッセージのない会話は、含めない(D-3)。

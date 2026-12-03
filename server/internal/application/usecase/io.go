@@ -14,6 +14,7 @@ type MessageView struct {
 	Seq               int64
 	SenderHandle      string
 	SenderDisplayName string
+	SendID            string // 送信の識別子(ADR-036)。送信者が誰であっても含める
 	Body              string
 	SentAt            time.Time
 }
@@ -44,6 +45,10 @@ type ReadHistoryInput struct {
 	// Before は、取得を始める位置の指定(この連番より前)である。HasBefore が偽の場合は、最新のメッセージから読む。
 	Before    string
 	HasBefore bool
+	// After は、古い方から取得する位置の指定(この連番より後)である(切断からの復帰。RC-08)。
+	// HasBefore と HasAfter が、ともに真の入力は、形式が正しくないものとして拒否する(RC-13)。
+	After    string
+	HasAfter bool
 	// Malformed は、位置の指定が、形式に合わないことを示す(同じ名前の指定が、複数ある)。
 	// adapter は拒否せずに、ユースケースを呼ぶ(SendMessageInput と同じ扱い)。
 	Malformed bool
@@ -52,7 +57,8 @@ type ReadHistoryInput struct {
 // ReadHistoryOutput は、「会話の履歴を読む」の出力である。
 type ReadHistoryOutput struct {
 	Messages []MessageView // 連番の順
-	HasOlder bool          // 返したものより古いメッセージがあるか
+	HasOlder bool          // 返したものより古いメッセージがあるか。入力が HasAfter を持つ場合は、判定しない
+	HasNewer bool          // 返したものより新しいメッセージがあるか。入力が HasAfter を持つ場合だけ、判定する
 }
 
 // ConversationView は、ユースケースが出力する、会話の一覧の1件である。

@@ -6,12 +6,14 @@ const wireMessage = {
   participants: ['alice', 'bob'],
   seq: 1,
   sender: { handle: 'alice', displayName: 'Alice' },
+  sendId: '0b6f2d3e-8a51-4c0e-9f1d-2a7c4e5b6d70',
   body: 'hello',
   sentAt: '2026-11-21T03:04:05.123456Z',
 }
 const message = {
   seq: 1,
   sender: { handle: 'alice', displayName: 'Alice' },
+  sendId: '0b6f2d3e-8a51-4c0e-9f1d-2a7c4e5b6d70',
   body: 'hello',
   sentAt: '2026-11-21T03:04:05.123456Z',
   // 送信の日時を、マイクロ秒の精度のまま、数値にする(ADR-032)。
@@ -122,10 +124,47 @@ describe('HttpChatApi', () => {
         { messages: [], hasOlder: 'false' },
         { messages: [{ ...wireMessage, sentAt: '2026-11-21 03:04:05' }], hasOlder: false },
         { messages: [{ ...wireMessage, sentAt: '2026-11-21T12:04:05+09:00' }], hasOlder: false },
+        // ADR-036: メッセージは、送信の識別子を持つ。
+        { messages: [{ ...wireMessage, sendId: undefined }], hasOlder: false },
+        { messages: [{ ...wireMessage, sendId: 1 }], hasOlder: false },
       ]) {
         fetchMock.mockResolvedValue(jsonResponse(200, body))
         expect(await api.listMessages('session-1', 'bob', null)).toEqual({ kind: 'failed' })
       }
+    })
+  })
+
+  describe('listMessagesAfter(RC-08)', () => {
+    it('位置を、クエリ after に添え、メッセージと、より新しいものの有無を返す', async () => {
+      fetchMock.mockResolvedValue(jsonResponse(200, { messages: [wireMessage], hasNewer: true }))
+
+      const result = await api.listMessagesAfter('session-1', 'a/b', 0)
+
+      expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/direct-conversations/a%2Fb/messages?after=0')
+      expect(fetchMock.mock.calls[0]?.[1]).toEqual({ headers: { 'X-Session-Id': 'session-1' } })
+      expect(result).toEqual({ kind: 'loaded', messages: [message], hasNewer: true })
+
+      fetchMock.mockResolvedValue(jsonResponse(200, { messages: [], hasNewer: false }))
+      await api.listMessagesAfter('session-1', 'bob', 51)
+      expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/direct-conversations/bob/messages?after=51')
+    })
+
+    it('hasNewer が、真偽の値でない応答(hasOlder だけの応答を含む)は、形式に合わない', async () => {
+      for (const body of [{ messages: [] }, { messages: [], hasOlder: false }, { messages: [], hasNewer: 'true' }, { hasNewer: true }]) {
+        fetchMock.mockResolvedValue(jsonResponse(200, body))
+        expect(await api.listMessagesAfter('session-1', 'bob', 1)).toEqual({ kind: 'failed' })
+      }
+    })
+
+    it('拒否と、完了できなかったことを、分けて返す', async () => {
+      fetchMock.mockResolvedValue(jsonResponse(429, { code: 'rate_limited' }))
+      expect(await api.listMessagesAfter('session-1', 'bob', 1)).toEqual({ kind: 'rejected', code: 'rate_limited' })
+      fetchMock.mockResolvedValue(jsonResponse(401, { code: 'unauthenticated' }))
+      expect(await api.listMessagesAfter('session-1', 'bob', 1)).toEqual({ kind: 'rejected', code: 'unauthenticated' })
+      fetchMock.mockResolvedValue(jsonResponse(500, { code: 'internal' }))
+      expect(await api.listMessagesAfter('session-1', 'bob', 1)).toEqual({ kind: 'failed' })
+      fetchMock.mockRejectedValue(new TypeError('network'))
+      expect(await api.listMessagesAfter('session-1', 'bob', 1)).toEqual({ kind: 'failed' })
     })
   })
 

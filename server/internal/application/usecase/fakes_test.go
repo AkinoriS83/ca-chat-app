@@ -112,6 +112,7 @@ type fakeStore struct {
 	lastMessages map[domain.ConversationID]domain.Message
 	// 読み取りに渡された、位置と件数。
 	historyReads []historyRead
+	afterReads   []afterRead
 	listReads    []listRead
 	appendErr    error // AppendMessage が返すエラー
 	commitErr    error // fn が成功した後に、InTransaction が返すエラー(確定の失敗)
@@ -129,6 +130,11 @@ type fakeStore struct {
 
 type historyRead struct {
 	position domain.HistoryPosition
+	limit    int
+}
+
+type afterRead struct {
+	position domain.HistoryAfterPosition
 	limit    int
 }
 
@@ -171,6 +177,24 @@ func (f *fakeStore) ListMessages(_ context.Context, id domain.ConversationID, po
 	slices.SortFunc(out, func(a, b domain.Message) int { return cmp.Compare(a.Seq, b.Seq) })
 	if len(out) > limit {
 		out = out[len(out)-limit:]
+	}
+	return out, nil
+}
+
+func (f *fakeStore) ListMessagesAfter(_ context.Context, id domain.ConversationID, position domain.HistoryAfterPosition, limit int) ([]domain.Message, error) {
+	f.afterReads = append(f.afterReads, afterRead{position: position, limit: limit})
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	var out []domain.Message
+	for _, m := range f.messages {
+		if m.ConversationID == id && m.Seq > position.After {
+			out = append(out, m)
+		}
+	}
+	slices.SortFunc(out, func(a, b domain.Message) int { return cmp.Compare(a.Seq, b.Seq) })
+	if len(out) > limit {
+		out = out[:limit]
 	}
 	return out, nil
 }

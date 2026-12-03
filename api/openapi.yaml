@@ -37,7 +37,10 @@ info:
       クライアントは、これを受けた後に、履歴と、会話の一覧の先頭を取得します(ADR-010、ADR-032)。
     - 以後、サーバーは、接続した利用者が参加する会話のメッセージが保管されるたびに、`MessageEvent` を届けます。
       送信に使われた端末にも届けます(ADR-011)。端末が開いている会話に依らず届き、会話の一覧の変化を兼ねます(ADR-032)。
-    - どちらも、テキストのメッセージ(JSON)です。形式は、`ServerEvent` です。
+    - サーバーは、`ReadyEvent` の後、10秒ごとに、`KeepaliveEvent` を届けます(ADR-034)。
+      クライアントは、受信を開始した後、どのメッセージも届かない時間が、25秒を超えると、接続が途絶えたと判定して、
+      接続を閉じます。2つの値(10秒と25秒)は、併せて変えます。判定する時間は、間隔の2倍より長く、30秒より短くします。
+    - どれも、テキストのメッセージ(JSON)です。形式は、`ServerEvent` です。
     - 端末からは、何も送りません。データのメッセージを受けた場合、サーバーは、接続を閉じます。
     - サーバーは、ログイン状態が無効になった接続(ログアウト、同じブラウザでのログインし直し、有効期限)を、
       終了コード 4401 で閉じます。送信待ちの列が一杯になった接続は、1008 で閉じます。
@@ -64,8 +67,8 @@ info:
 
     履歴と送信で、相手の指定が、識別名の規則を満たさない場合は、相手が居ない場合として扱います(`not_found`)。
 
-    取得を始める位置の指定(`before`、`cursor`)のうち、同じ名前の指定が複数ある要求は、形式が正しくない指定として、
-    `invalid_input` で拒否します。定めのないクエリ(件数の指定など)は、読みません。
+    取得を始める位置の指定(`before`、`after`、`cursor`)のうち、同じ名前の指定が複数ある要求と、
+    `before` と `after` を、ともに添えた要求は、形式が正しくない指定として、`invalid_input` で拒否します。定めのないクエリ(件数の指定など)は、読みません。
 
 servers:
   - url: /
@@ -236,6 +239,8 @@ paths:
       description: |
         相手との1on1会話の、最新のメッセージから遡って、1回分(50件まで)を、連番の順に返します。
         `before` を添えると、その連番より前のメッセージから、1回分を返します。
+        `after` を添えると、その連番より後のメッセージを、古い方から、1回分返します(切断からの復帰に使う)。
+        `before` と `after` を、ともに添えた要求は、形式が正しくない指定として、`invalid_input` で拒否します。
         1回に返す件数は、要求では、指定できません。
         成立していない会話は、空の一覧を返します。会話は、成立させません。
       parameters:
@@ -244,6 +249,15 @@ paths:
           required: false
           description: |
             この連番より小さい連番のメッセージを、新しい方から、1回分返す。添えない場合は、最新のメッセージから返す。
+            値の検証は、サーバーの内側の層が行う。形式が正しくない値は、`invalid_input` で拒否する。
+          schema:
+            type: string
+        - name: after
+          in: query
+          required: false
+          description: |
+            この連番より大きい連番のメッセージを、古い方から、1回分返す。受け付ける形は、`0`、または、
+            `[1-9][0-9]*` で、符号付き64ビットの整数に収まる値である。
             値の検証は、サーバーの内側の層が行う。形式が正しくない値は、`invalid_input` で拒否する。
           schema:
             type: string
@@ -315,7 +329,7 @@ components:
 
     Message:
       type: object
-      required: [participants, seq, sender, body, sentAt]
+      required: [participants, seq, sender, sendId, body, sentAt]
       properties:
         participants:
           type: array
@@ -328,6 +342,9 @@ components:
           description: 会話ごとの連番。メッセージの順序
         sender:
           $ref: "#/components/schemas/UserProfile"
+        sendId:
+          type: string
+          description: 送信の識別子(ADR-009、ADR-036)。送信者が誰であっても含める
         body:
           type: string
           description: 本文
@@ -338,7 +355,10 @@ components:
 
     MessageList:
       type: object
-      required: [messages, hasOlder]
+      description: |
+        `after` を添えた要求の応答は、`hasNewer` だけを、そのほかの要求の応答は、`hasOlder` だけを含む。
+        求めていない向きの有無は、含めない
+      required: [messages]
       properties:
         messages:
           type: array
@@ -348,6 +368,9 @@ components:
         hasOlder:
           type: boolean
           description: 返したメッセージより古いメッセージが、あるかどうか
+        hasNewer:
+          type: boolean
+          description: 返したメッセージより新しいメッセージが、あるかどうか
 
     ConversationSummary:
       type: object
@@ -508,16 +531,13 @@ components:
     MessageEvent:
       type: object
       description: メッセージの配信
-      required: [type, message, sendId, participantProfiles]
+      required: [type, message, participantProfiles]
       properties:
         type:
           type: string
           enum: [message]
         message:
           $ref: "#/components/schemas/Message"
-        sendId:
-          type: string
-          description: 送信の識別子(ADR-011)
         participantProfiles:
           type: array
           description: |
@@ -526,13 +546,24 @@ components:
           items:
             $ref: "#/components/schemas/UserProfile"
 
+    KeepaliveEvent:
+      type: object
+      description: 定期の知らせ。内容を持たない(ADR-034)
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [keepalive]
+
     ServerEvent:
       description: サーバーが、WebSocket で端末に届けるメッセージ
       oneOf:
         - $ref: "#/components/schemas/ReadyEvent"
         - $ref: "#/components/schemas/MessageEvent"
+        - $ref: "#/components/schemas/KeepaliveEvent"
       discriminator:
         propertyName: type
         mapping:
           ready: "#/components/schemas/ReadyEvent"
           message: "#/components/schemas/MessageEvent"
+          keepalive: "#/components/schemas/KeepaliveEvent"

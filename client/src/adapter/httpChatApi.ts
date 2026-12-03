@@ -3,6 +3,7 @@ import type {
   ConversationListResult,
   FindPeerResult,
   HistoryResult,
+  NewerResult,
   SendRequest,
   SendResult,
 } from '../application/port/chatApi'
@@ -101,6 +102,34 @@ export class HttpChatApi implements ChatApi {
           return { kind: 'failed' }
         }
         return { kind: 'loaded', messages: body.messages.map(toMessage), hasOlder: body.hasOlder }
+      }
+      const rejection = await toRejection(response)
+      return rejection ? { kind: 'rejected', code: rejection.code } : { kind: 'failed' }
+    } catch {
+      return { kind: 'failed' }
+    }
+  }
+
+  /**
+   * 履歴の、after より後のメッセージを、古い方から1回分取得する(切断からの復帰。RC-08)。
+   * 応答の hasNewer が、真偽でなければ、形式に合わない応答として扱う。
+   */
+  async listMessagesAfter(sessionId: string, peer: string, after: number): Promise<NewerResult> {
+    try {
+      const response = await fetch(`${messagesUrl(peer)}?after=${String(after)}`, {
+        headers: { [sessionIdHeader]: sessionId },
+      })
+      if (response.status === 200) {
+        const body: unknown = await response.json()
+        if (
+          !isRecord(body) ||
+          !Array.isArray(body.messages) ||
+          !body.messages.every(isWireMessage) ||
+          typeof body.hasNewer !== 'boolean'
+        ) {
+          return { kind: 'failed' }
+        }
+        return { kind: 'loaded', messages: body.messages.map(toMessage), hasNewer: body.hasNewer }
       }
       const rejection = await toRejection(response)
       return rejection ? { kind: 'rejected', code: rejection.code } : { kind: 'failed' }

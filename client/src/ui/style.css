@@ -181,6 +181,15 @@ button[type='submit'] {
   border-inline: 1px solid var(--border);
 }
 
+/* 切断の表示。見出しの直下の、画面の幅の1行(RC-01)。 */
+.disconnected {
+  margin: 0;
+  padding: 0.4rem 1rem;
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-block-end: 1px solid var(--border);
+}
+
 /* ログイン中の画面の、左右の2列。対応するブラウザは、デスクトップ版に限る(CH-D6)。 */
 .app-body {
   display: flex;

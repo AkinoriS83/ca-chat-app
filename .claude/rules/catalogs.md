@@ -78,5 +78,7 @@ paths:
 | 完了できなかった | could not be completed | 拒否と、区別する |
 | 拒否された | was rejected | |
 | 表示言語 | display language | |
+| 接続 | connection | リアルタイムの接続(切断の表示) |
+| 再接続する | reconnect | |
 
 語を加えるときは、この表に加えます。既存の語を変えるときは、画面と案内の、すべての文言を、併せて直します。
