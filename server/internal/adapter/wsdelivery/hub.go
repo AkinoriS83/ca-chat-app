@@ -36,7 +36,9 @@ type Hub struct {
 	byUser    map[domain.UserID]map[port.ConnectionSink]struct{}
 	bySession map[domain.SessionID]map[port.ConnectionSink]struct{}
 
-	// ended は、猶予の間にある接続である。ログイン状態ごとに、最も新しい、終わった時刻だけを持つ(DD-20)。
+	// ended は、猶予の間にある接続である。ログイン状態ごとに、最も新しい、終わった時刻だけを持つ。
+	// 同じログイン状態の接続は、期限と、無効になる時点が同じであり、数えるかどうかは、最も新しい時刻で決まる。
+	// 接続と切断を繰り返されても、持つ量が、ログイン状態の数を超えない(ADR-039)。
 	ended map[domain.SessionID]endedConnection
 	// online は、オンラインと判定している利用者である。
 	online map[domain.UserID]struct{}
@@ -144,7 +146,7 @@ func (h *Hub) CloseBySession(_ context.Context, id domain.SessionID) []domain.Us
 }
 
 // CloseExpired は、now の時点で、期限を過ぎたログイン状態による接続に、同じことを行う。
-// これによる変化は、次の Expire が、届け終えていない利用者として渡す(DD-06)。
+// これによる変化は、次の Expire が、届け終えていない利用者として渡す(ADR-039)。
 // 猶予の間にある接続は、Expire が除く。
 func (h *Hub) CloseExpired(_ context.Context, now time.Time) {
 	h.mu.Lock()

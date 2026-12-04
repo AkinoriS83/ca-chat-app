@@ -44,7 +44,7 @@ export type ConversationEntry = {
 
 /**
  * 相手のプレゼンス(ADR-040)。真偽で持たないのは、保持していないこと(undefined)を、オフラインと
- * 取り違えないためである(DD-21、PS-10)。
+ * 取り違えないためである(PS-10)。
  */
 export type Presence = 'online' | 'offline'
 

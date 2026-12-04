@@ -14,7 +14,7 @@ import (
 type UserDirectory interface {
 	// FindByHandle は、識別名が一致する利用者を探す。大文字と小文字を、区別しない。
 	FindByHandle(ctx context.Context, handle domain.Handle) (user domain.User, found bool, err error)
-	// FindByID は、識別子が一致する利用者を探す(DD-14)。
+	// FindByID は、識別子が一致する利用者を探す(ADR-041)。
 	FindByID(ctx context.Context, id domain.UserID) (user domain.User, found bool, err error)
 	// FindByContact は、連絡先が一致する利用者と、保管した秘密を探す。
 	FindByContact(ctx context.Context, contact domain.Contact) (user domain.User, secret domain.SecretHash, found bool, err error)
@@ -111,7 +111,7 @@ type ConnectionRegistry interface {
 	// Unregister は、接続の終わりである。その接続を、now から、猶予の間にある接続とする。
 	// 判定した状態は、変えない。登録されていない接続には、何もしない。
 	Unregister(ctx context.Context, sink ConnectionSink, now time.Time)
-	// Cancel は、登録の取り消しである。接続を、猶予に入れずに、数えなくする(ADR-039、DD-17)。
+	// Cancel は、登録の取り消しである。接続を、猶予に入れずに、数えなくする(ADR-039)。
 	// 登録されていない接続には、何もしない。
 	Cancel(ctx context.Context, sink ConnectionSink)
 }

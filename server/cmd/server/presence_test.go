@@ -75,7 +75,7 @@ func TestPresence_LogoutBringsOfflineWithoutWaiting(t *testing.T) {
 	alice.requirePresence("bob", false)
 }
 
-// PS-03、PS-04、DD-25: 端末をすべて閉じると、最後の接続の終わりから、猶予の直前までは、オンラインのままであり、
+// PS-03、PS-04: 端末をすべて閉じると、最後の接続の終わりから、猶予の直前までは、オンラインのままであり、
 // 猶予ちょうどの、猶予を確かめる操作で、オフラインが届く。2つの端末の一方を閉じても、変わらない。猶予の間の
 // 接続し直し(別の端末)では、何も届かない。猶予を超えた後の再接続では、オフライン、オンラインの順に届く。
 func TestPresence_Grace(t *testing.T) {
@@ -114,7 +114,7 @@ func TestPresence_Grace(t *testing.T) {
 	alice.requirePresence("bob", true)
 }
 
-// PS-04、DD-12: pong を返さない接続(テストの側が、読み取りを止める)を、サーバーは、間隔と、待つ時間のうちに閉じ、
+// PS-04: pong を返さない接続(テストの側が、読み取りを止める)を、サーバーは、間隔と、待つ時間のうちに閉じ、
 // 猶予に入れる。読み取りを続ける接続は、間隔を超えて保たれ、その間の配信が届く。
 func TestPresence_DetectsSilentConnection(t *testing.T) {
 	// pong を待つ時間は、間隔より長くする。読み取りを続ける接続が、端末(テストを実行する環境)の遅れで、
@@ -157,7 +157,7 @@ func TestPresence_DetectsSilentConnection(t *testing.T) {
 	reading.requireNext(sent)
 }
 
-// PS-04、DD-13: 途絶えた接続を検知するまでの最長の時間と、猶予を確かめる間隔の和は、30秒以内である。
+// PS-04、ADR-038: 途絶えた接続を検知するまでの最長の時間と、猶予を確かめる間隔の和は、30秒以内である。
 func TestPresence_DetectionAndCheckWithinLimit(t *testing.T) {
 	if got := wsaccept.PingInterval + wsaccept.PongWait + schedule.PresenceInterval; got > 30*time.Second {
 		t.Fatalf("検知と、猶予を確かめる間隔の和が、30秒を超える: %v", got)
@@ -189,7 +189,7 @@ func TestPresence_LoginAgainInSameBrowser(t *testing.T) {
 	alice.requirePresence("bob", false)
 }
 
-// PS-05、DD-06: 保たれている接続の、ログイン状態の期限では、片付けが閉じた後の、猶予を確かめる操作で、
+// PS-05、ADR-039: 保たれている接続の、ログイン状態の期限では、片付けが閉じた後の、猶予を確かめる操作で、
 // オフラインが届く。猶予の間にある接続の期限では、猶予を確かめる操作で届く。
 func TestPresence_SessionExpiry(t *testing.T) {
 	for _, inGrace := range []bool{false, true} {
@@ -213,7 +213,7 @@ func TestPresence_SessionExpiry(t *testing.T) {
 				s.clock.advance(domain.SessionLifetime - time.Hour)
 				s.sweep()
 				tab.requireSessionEnded()
-				// 片付けの中では、届かない(DD-06)。
+				// 片付けの中では、届かない(ADR-039)。
 				alice.requireNextIncludingPresence(s.mustSend("alice", "bob", "after sweep"))
 			}
 			s.mustCheckPresence()
@@ -310,7 +310,7 @@ func (r failingPeers) ListDirectPeers(ctx context.Context, user domain.UserID) (
 	return r.ConversationReader.ListDirectPeers(ctx, user)
 }
 
-// PS-09、DD-16: 宛先を読めずに、届けられなかった変化は、ログアウトを完了させ、変化を届ける手順の名前で記録され、
+// PS-09: 宛先を読めずに、届けられなかった変化は、ログアウトを完了させ、変化を届ける手順の名前で記録され、
 // 猶予を確かめる操作で、やり直される。接続を保っている alice の端末に、操作なしに届く。
 func TestPresence_RetriesUndeliveredChange(t *testing.T) {
 	fail := &atomic.Bool{}

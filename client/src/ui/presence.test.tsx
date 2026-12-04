@@ -7,7 +7,7 @@ import { alice, bob, carol, entry, sessionOf } from '../application/testPorts'
 import { displayLanguages, happen, renderApp, textsOf } from './testSupport'
 import type { AppContext } from './testSupport'
 
-// プレゼンスの表示(PS-07、PS-10、PS-14、PS-16、DD-01)。
+// プレゼンスの表示(PS-07、PS-10、PS-14、PS-16)。
 
 afterEach(cleanup)
 

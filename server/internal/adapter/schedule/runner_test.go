@@ -69,7 +69,7 @@ func TestInterval(t *testing.T) {
 	}
 }
 
-// ADR-039、DD-13: 猶予を確かめる間隔は、1秒である。
+// ADR-039: 猶予を確かめる間隔は、1秒である。
 func TestPresenceInterval(t *testing.T) {
 	if PresenceInterval != time.Second {
 		t.Fatalf("猶予を確かめる間隔が違う: %v", PresenceInterval)

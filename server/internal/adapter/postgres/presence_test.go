@@ -10,7 +10,7 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
 )
 
-// DD-14: 識別子で、利用者を探す。連絡先は、含めない。
+// ADR-041: 識別子で、利用者を探す。連絡先は、含めない。
 func TestUsers_FindByID(t *testing.T) {
 	store, _ := newTestStoreWithUsers(t)
 	ctx := context.Background()
@@ -82,7 +82,7 @@ func TestListDirectPeers(t *testing.T) {
 	}
 }
 
-// PS-19、DD-10: 相手の読み取りは、利用者ごとの索引の範囲を読む。読む行の数は、その利用者の会話の数に限られ、
+// PS-19、ADR-041: 相手の読み取りは、利用者ごとの索引の範囲を読む。読む行の数は、その利用者の会話の数に限られ、
 // 会話の表の全体に比例しない。主キーによる利用者の読み取りは、1行である。
 func TestPresenceQueries_ReadBoundedRows(t *testing.T) {
 	_, pool := newTestStore(t)

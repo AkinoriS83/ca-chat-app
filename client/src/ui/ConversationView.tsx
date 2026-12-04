@@ -22,7 +22,7 @@ type Props = {
  * 会話。メッセージを、連番の順に示す。その後ろに、送信中と、送信できなかったメッセージを示す。
  * メッセージの並びの前に、より古いメッセージを取得する手段か、ないことを示す。
  * 相手は、表示名に、識別名を併せて示す(RL-D6)。
- * 相手のプレゼンスは、見出しの横(見出しの要素の外)に示す。見出しの名前を、状態によって変えないためである(DD-01)。
+ * 相手のプレゼンスは、見出しの横(見出しの要素の外)に示す。見出しの名前を、状態によって変えないためである。
  */
 export function ConversationView({ self, conversation, presence, onResend, onRetryHistory, onLoadOlder }: Props) {
   const { peer, history, historyRejection, messages, outgoing, older, catchUpRejection } = conversation

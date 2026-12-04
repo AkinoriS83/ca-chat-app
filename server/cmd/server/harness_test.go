@@ -208,7 +208,8 @@ func withKeepalive(interval time.Duration) serverOption {
 	return func(o *serverOptions) { o.timings.Keepalive = interval }
 }
 
-// withPing は、ping の間隔と、pong を待つ時間を変える。途絶えた接続の検知を確かめるテストだけが使う(DD-12)。
+// withPing は、ping の間隔と、pong を待つ時間を変える。途絶えた接続の検知を確かめるテストだけが使う
+// (定めた時間を待たずに、確かめるためである)。
 func withPing(interval, wait time.Duration) serverOption {
 	return func(o *serverOptions) { o.timings.Ping, o.timings.PongWait = interval, wait }
 }
@@ -334,7 +335,7 @@ func (s *testServer) sweep() {
 	}
 }
 
-// checkPresence は、猶予の確認を、1回行う(DD-12)。エラーは、返す(PS-09 のテストが、失敗を確かめる)。
+// checkPresence は、猶予の確認を、1回行う(テストは、時刻の源を進めて、直接に呼ぶ)。エラーは、返す(PS-09 のテストが、失敗を確かめる)。
 func (s *testServer) checkPresence() error {
 	return s.watcher.Check(context.Background())
 }

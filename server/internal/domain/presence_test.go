@@ -34,7 +34,7 @@ func TestPresenceGrace(t *testing.T) {
 	}
 }
 
-// DD-19: 会話の最初のメッセージは、連番が1のものである。
+// ADR-010、D-3: 会話の最初のメッセージは、連番が1のものである。
 func TestMessage_First(t *testing.T) {
 	if !(Message{Seq: 1}).First() {
 		t.Fatal("連番が1のメッセージが、最初のメッセージでない")

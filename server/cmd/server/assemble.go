@@ -42,7 +42,7 @@ type assembled struct {
 	// テストは、直接に呼ぶ。
 	Housekeeper *usecase.Housekeeper
 	// PresenceWatcher は、猶予を確かめるユースケースである。main は、一定の間隔で呼ぶ adapter に渡す。
-	// テストは、時刻の源を進めて、直接に呼ぶ(DD-12)。
+	// テストは、時刻の源を進めて、直接に呼ぶ(片付けと同じ)。
 	PresenceWatcher *usecase.PresenceWatcher
 }
 
@@ -57,7 +57,7 @@ type assembled struct {
 func assemble(p ports, limits domain.LimitRules, appOrigin string, timings wsaccept.Timings, logger *slog.Logger) (assembled, error) {
 	// ログイン状態の確認は、1つにまとめ、認証を要するユースケースに渡す(ADR-019)。
 	gate := usecase.NewSessionGate(p.Sessions, p.Clock)
-	// プレゼンスの変化を届ける手順も、1つにまとめ、ログアウト、ログインし直し、猶予の確認に渡す(DD-15)。
+	// プレゼンスの変化を届ける手順も、1つにまとめ、ログアウト、ログインし直し、猶予の確認に渡す。
 	announcer := usecase.NewPresenceAnnouncer(p.Users, p.Reader, p.Presence, p.Clock)
 
 	usecases := httpapi.Usecases{

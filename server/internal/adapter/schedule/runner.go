@@ -12,7 +12,7 @@ import (
 // Interval は、片付けの間隔である。設定には、しない。
 const Interval = time.Minute
 
-// PresenceInterval は、プレゼンスの猶予を確かめる間隔である(ADR-039、DD-13)。猶予が過ぎてから、オフラインと
+// PresenceInterval は、プレゼンスの猶予を確かめる間隔である(ADR-039)。猶予が過ぎてから、オフラインと
 // するまでの遅れ(1秒以内。「プレゼンス」の仕様「オンラインの判定」)と、組になる値である。設定には、しない。
 // サーバーが、途絶えた接続を検知するまでの時間(wsaccept.PingInterval と wsaccept.PongWait の和)との和を、
 // 30秒以内にする。2つの adapter の定数にまたがるため、cmd/server のテストが確かめる。
@@ -29,7 +29,8 @@ func NewRunner(housekeeper *usecase.Housekeeper) *Runner {
 	return &Runner{call: housekeeper.Sweep, interval: Interval}
 }
 
-// NewPresenceRunner は、プレゼンスの猶予を確かめるユースケースを呼ぶ Runner を作る(DD-13)。
+// NewPresenceRunner は、プレゼンスの猶予を確かめるユースケースを呼ぶ Runner を作る。
+// main は、片付けの Runner とは別に、もう1つ起動する(間隔が異なるためである)。
 func NewPresenceRunner(watcher *usecase.PresenceWatcher) *Runner {
 	return &Runner{call: watcher.Check, interval: PresenceInterval}
 }

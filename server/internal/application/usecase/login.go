@@ -175,13 +175,13 @@ func (k *SessionKeeper) Logout(ctx context.Context, in LogoutInput) (err error) 
 	return nil
 }
 
-// announcePresenceOperation は、変化を届ける手順が、エラーになった場合に、記録する操作の名前である(DD-16)。
+// announcePresenceOperation は、変化を届ける手順が、エラーになった場合に、記録する操作の名前である。
 const announcePresenceOperation = "announce presence"
 
 // announcePresence は、ログイン状態を無効にしたことで、オフラインになった利用者の変化を届ける。
 // 手順がエラーになっても、操作の結果は、変えない(ログイン状態は、既に無効である)。エラーは、変化を届ける手順の
 // 名前で、完了できなかったこととして記録する。変化は、届け終えていない利用者に残り、次の、猶予を確かめる操作が、
-// やり直す(DD-16)。
+// やり直す(ADR-039)。エラーを返すと、端末に、ログアウトできなかったと示されるため、返さない。
 func announcePresence(ctx context.Context, a *attempt, announcer *PresenceAnnouncer, wentOffline []domain.UserID) {
 	for _, id := range wentOffline {
 		if err := announcer.announce(ctx, id); err != nil {

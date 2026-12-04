@@ -40,7 +40,7 @@ func (a *attempt) limitExceeded(ctx context.Context, limit domain.Limit) {
 	a.events.Record(ctx, domain.Event{Kind: domain.EventLimitExceeded, Source: a.source, UserID: a.user, Limit: limit.Kind})
 }
 
-// failed は、戻り値にしないエラーを、operation の名前で、完了できなかったこととして記録する(DD-16)。
+// failed は、戻り値にしないエラーを、operation の名前で、完了できなかったこととして記録する。
 // 操作そのものは、完了とする場合に使う。操作の名前を分けるのは、完了した操作が、完了できなかったと読める記録を、
 // 残さないためである。
 func (a *attempt) failed(ctx context.Context, operation string, err error) {

@@ -7,7 +7,7 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
 )
 
-// PresenceAnnouncer は、利用者の、プレゼンスの変化を、会話を共有する利用者に届ける手順である(ADR-040、ADR-041、DD-15)。
+// PresenceAnnouncer は、利用者の、プレゼンスの変化を、会話を共有する利用者に届ける手順である(ADR-040、ADR-041)。
 // main が1つ作り、ログアウト、ログインし直し、猶予の確認のユースケースに渡す。手順は、公開しない。
 // adapter からは、呼べない(SessionGate と同じ持ち方である)。
 type PresenceAnnouncer struct {
@@ -59,7 +59,8 @@ func NewPresenceWatcher(tracker port.PresenceTracker, announcer *PresenceAnnounc
 }
 
 // Check は、猶予を、1回確かめる。猶予が過ぎた接続を数えなくし、届け終えていない利用者の、すべてについて、
-// 変化を届ける手順を試みる。エラーがあれば、残りの利用者を試みた後に、最初の1つを返す(DD-23)。
+// 変化を届ける手順を試みる。エラーがあれば、残りの利用者を試みた後に、最初の1つを返す(1人のエラーで止めると、
+// その利用者が、渡される並びの先頭に居続ける間、ほかの利用者の変化が、届かないためである)。
 // 届け終えていない利用者が居なければ、保管先を読まない。
 func (w *PresenceWatcher) Check(ctx context.Context) (err error) {
 	a := begin(w.events, "check presence", "")

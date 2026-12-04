@@ -55,7 +55,7 @@ func (k *ConnectionKeeper) Accept(ctx context.Context, in AcceptConnectionInput)
 		return AcceptConnectionOutput{}, err
 	}
 	// オンラインの配信は、確かめ直しより後に行う。無効になったログイン状態による接続のために、届けないためである。
-	// 変化を届ける手順(PresenceAnnouncer)を通さないのは、利用者と宛先を、既に得ているためである(DD-15)。
+	// 変化を届ける手順(PresenceAnnouncer)を通さないのは、利用者と宛先を、既に得ているためである(ADR-041)。
 	if cameOnline {
 		k.delivery.Announce(ctx, k.clock.Now(), user, peers)
 	}

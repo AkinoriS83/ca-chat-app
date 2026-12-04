@@ -278,7 +278,7 @@ button[type='submit'] {
   font-size: 1rem;
 }
 
-/* 相手のプレゼンス(DD-01)。文字で示し、印の色と形は、添えるだけである(色だけでは、示さない)。 */
+/* 相手のプレゼンス。文字で示し、印の色と形は、添えるだけである(色だけでは、示さない)。 */
 .presence {
   margin-inline-start: 0.4rem;
   font-size: 0.85em;

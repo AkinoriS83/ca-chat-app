@@ -468,7 +468,7 @@ test('切断からの復帰: タブをオフラインにすると、切断の表
 })
 
 test('プレゼンス: 会話が成立すると、双方に相手のプレゼンスが示され、ログアウトとログインで、操作なしに変わる', async ({ browser }) => {
-  // 時間を待たない経路だけを通る(猶予と、途絶えた接続の検知は、サーバーの振る舞いのテストが確かめる。DD-11)。
+  // 時間を待たない経路だけを通る(猶予と、途絶えた接続の検知は、サーバーの振る舞いのテストが確かめる。ADR-042)。
   const alice = account('Alice_e2e', 'Alice')
   const bob = account('Bob_e2e', 'Bob')
   const { page: browser1 } = await registerAndLogin(browser, alice)

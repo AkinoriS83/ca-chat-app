@@ -43,7 +43,7 @@ const StatusSessionEnded websocket.StatusCode = 4401
 // 通信の形式の説明に並べて書き、併せて変える(ADR-034 の Consequences)。判定する時間は、間隔の2倍より長くする。
 const KeepaliveInterval = 10 * time.Second
 
-// PingInterval は、ping を送る間隔である。PongWait は、pong を待つ時間である(ADR-038、DD-03)。
+// PingInterval は、ping を送る間隔である。PongWait は、pong を待つ時間である(ADR-038)。
 // 2つの和(25秒)を、29秒以下にする。プレゼンスの猶予を確かめる間隔(schedule.PresenceInterval)を加えて、
 // 30秒以内にする(「プレゼンス」の仕様「オンラインの判定」)。値を変えるときは、猶予と、猶予を確かめる間隔を、
 // 併せて見直す(ADR-038 の Consequences)。設定(環境変数)には、しない。
@@ -52,7 +52,8 @@ const (
 	PongWait     = 10 * time.Second
 )
 
-// Timings は、接続ごとの、時間の値である(DD-24)。
+// Timings は、接続ごとの、時間の値である。3つの時間を、引数に並べず、1つの型にまとめる(取り違えを、項目の
+// 名前で防ぐためである)。
 type Timings struct {
 	Keepalive time.Duration // 定期の知らせの間隔(ADR-034)
 	Ping      time.Duration // ping を送る間隔(ADR-038)
@@ -155,7 +156,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ping を送り、pong を待つ処理は、書き込みの繰り返しとは別に動く。待つ間も、書き込みを止めないためである
-	// (ADR-038、DD-04)。pong を受けるのは、CloseRead が始めた、読み取りの処理である。
+	// (ADR-038)。pong を受けるのは、CloseRead が始めた、読み取りの処理である。
 	pingCtx, stopPing := context.WithCancel(ctx)
 	defer stopPing()
 	pongMissed := make(chan struct{})

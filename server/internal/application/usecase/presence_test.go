@@ -121,7 +121,7 @@ func TestAccept_PeersReadFailureCancels(t *testing.T) {
 	}
 }
 
-// PS-05、DD-17: 確かめ直しで拒否した接続は、登録を取り消す。宛先を読まず、届けない。
+// PS-05、ADR-039: 確かめ直しで拒否した接続は、登録を取り消す。宛先を読まず、届けない。
 func TestAccept_RevokedSessionIsCanceledBeforeAnnouncing(t *testing.T) {
 	w := newWorld().loginAll()
 	w.sessions.afterFind = func() {
@@ -167,7 +167,7 @@ func TestLogout_NoChangeNoAnnouncement(t *testing.T) {
 	}
 }
 
-// PS-09、DD-16: 変化を届ける手順が失敗しても、ログアウトは、完了する。エラーは、変化を届ける手順の名前で、
+// PS-09: 変化を届ける手順が失敗しても、ログアウトは、完了する。エラーは、変化を届ける手順の名前で、
 // 完了できなかったこととして記録する。届けない(届け終えていない利用者に残る)。
 func TestLogout_AnnouncementFailureIsRecordedButCompletes(t *testing.T) {
 	for name, fail := range map[string]func(w *world){
@@ -209,7 +209,7 @@ func TestLogin_AnnouncesPreviousSessionWentOffline(t *testing.T) {
 	}
 	requireEvents(t, w.events, domain.EventLoginSucceeded)
 
-	// 失敗しても、ログインは、完了する(DD-16)。
+	// 失敗しても、ログインは、完了する(ログアウトと同じ)。
 	w = newWorld()
 	w.sessions.byCredential["previous"] = domain.Session{ID: "previous-session", UserID: bob.ID, ExpiresAt: testNow.Add(domain.SessionLifetime)}
 	w.connections.wentOffline = []domain.UserID{bob.ID}
@@ -262,7 +262,7 @@ func TestCheck_NothingUndeliveredReadsNothing(t *testing.T) {
 	}
 }
 
-// DD-23: 1人のエラーで止めず、残りの利用者を試み、最初のエラーを返す。
+// PS-09: 1人のエラーで止めず、残りの利用者を試み、最初のエラーを返す。
 func TestCheck_ContinuesAfterFailure(t *testing.T) {
 	w := newWorld()
 	w.presence.undelivered = []domain.UserID{bob.ID, carol.ID}
@@ -294,7 +294,7 @@ func TestCheck_UnknownUserIsSettled(t *testing.T) {
 	}
 }
 
-// PS-08、DD-19: 最初のメッセージで、会話が成立すると、配信の後に、双方に、相手のプレゼンスを届ける。
+// PS-08、ADR-040: 最初のメッセージで、会話が成立すると、配信の後に、双方に、相手のプレゼンスを届ける。
 // 2通目と、保管済みのメッセージの送り直しでは、届けない。
 func TestSend_IntroducesOnFirstMessage(t *testing.T) {
 	w := newWorld().loginAll()

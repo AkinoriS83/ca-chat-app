@@ -86,7 +86,7 @@ describe('WebSocketRealtime', () => {
     return { events, readies, connection, socket }
   }
 
-  // ADR-040、DD-22: 知らせの、プレゼンスの一覧と、プレゼンスの配信。
+  // ADR-040、PS-10: 知らせの、プレゼンスの一覧と、プレゼンスの配信。
   describe('プレゼンス', () => {
     it('知らせのプレゼンスの一覧を、受信の開始の通知に渡す。識別名と、プレゼンスだけを写す', () => {
       const { readies, socket } = connect()

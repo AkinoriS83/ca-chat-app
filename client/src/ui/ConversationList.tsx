@@ -20,7 +20,7 @@ type Props = {
  *
  * 表示名と識別名は、React の文字列として描画する。文言には、差し込まない(CH-21)。
  * 先頭の取得を完了できなかった場合は、「会話がない」とは示さない(CH-07)。
- * 相手のプレゼンスを保持していれば、識別名の後ろに示す(PS-07、DD-01)。保持していなければ、示さない(PS-10)。
+ * 相手のプレゼンスを保持していれば、識別名の後ろに示す(PS-07)。保持していなければ、示さない(PS-10)。
  */
 export function ConversationList({ list, presences, opened, onOpen, onLoadMore, onRetry }: Props) {
   const { t, language } = useCatalog()

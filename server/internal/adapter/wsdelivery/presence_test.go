@@ -95,7 +95,7 @@ func TestRegister_ComesOnlineOnFirstConnection(t *testing.T) {
 	requireExpire(t, hub, testNow)
 }
 
-// PS-03、DD-25: 接続の終わりから、猶予の直前までは、オンライン。猶予ちょうどで、オフライン。
+// PS-03: 接続の終わりから、猶予の直前までは、オンライン。猶予ちょうどで、オフライン。
 // 猶予は、最後の接続の終わりから数える。2つの接続の一方を閉じても、オンラインのままである。
 func TestUnregister_GraceFromLastEnd(t *testing.T) {
 	hub := newTestHub()
@@ -148,7 +148,7 @@ func TestRegister_DuringGraceIsNotAChange(t *testing.T) {
 	}
 }
 
-// PS-05、DD-17: 登録の取り消しは、猶予に入れずに、待たずに、オフラインにする。
+// PS-05、ADR-039: 登録の取り消しは、猶予に入れずに、待たずに、オフラインにする。
 func TestCancel_GoesOfflineWithoutGrace(t *testing.T) {
 	hub := newTestHub()
 	ctx := context.Background()
@@ -204,7 +204,7 @@ func TestCloseBySession_StopsCountingIncludingGrace(t *testing.T) {
 	}
 }
 
-// PS-05、DD-06: 保たれている接続の、ログイン状態の期限による変化は、片付けが閉じた後、次の Expire が渡す。
+// PS-05、ADR-039: 保たれている接続の、ログイン状態の期限による変化は、片付けが閉じた後、次の Expire が渡す。
 // 猶予の間にある接続は、ログイン状態の期限で、Expire が除く。
 func TestExpiry_OfConnectionsStopsCounting(t *testing.T) {
 	hub := newTestHub()
@@ -236,7 +236,7 @@ func TestExpiry_OfConnectionsStopsCounting(t *testing.T) {
 	}
 }
 
-// RL-18、DD-06: 配信の中で、期限を過ぎたログイン状態による接続を閉じると、数えなくなる。猶予には、入れない。
+// RL-18、ADR-039: 配信の中で、期限を過ぎたログイン状態による接続を閉じると、数えなくなる。猶予には、入れない。
 func TestDeliver_ExpiredConnectionStopsCounting(t *testing.T) {
 	hub := newTestHub()
 	ctx := context.Background()
@@ -252,7 +252,7 @@ func TestDeliver_ExpiredConnectionStopsCounting(t *testing.T) {
 	requireExpire(t, hub, expiresAt, bob)
 }
 
-// DD-20: 接続と切断を繰り返しても、猶予の間にある接続は、ログイン状態の数を超えない。
+// ADR-039: 接続と切断を繰り返しても、猶予の間にある接続は、ログイン状態の数を超えない。
 func TestUnregister_KeepsOneEndPerSession(t *testing.T) {
 	hub := newTestHub()
 	ctx := context.Background()

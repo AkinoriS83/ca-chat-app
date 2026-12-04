@@ -72,7 +72,7 @@ func TestAccept_SessionRevokedBetweenVerificationAndRegistration(t *testing.T) {
 	if len(w.registry.registered) != 0 {
 		t.Fatal("無効なログイン状態の接続が、登録されたまま残った")
 	}
-	// PS-05、DD-17: 登録の取り消しであり、接続の終わりではない(猶予に入れない)。
+	// PS-05、ADR-039: 登録の取り消しであり、接続の終わりではない(猶予に入れない)。
 	if len(w.registry.canceled) != 1 || w.registry.canceled[0] != port.ConnectionSink(sink) || len(w.registry.unregistered) != 0 {
 		t.Fatalf("登録を取り消した接続が違う: %v, %v", w.registry.canceled, w.registry.unregistered)
 	}
