@@ -71,7 +71,7 @@ function setup() {
   /** ログインし、接続が ready を受け、一覧の先頭の取得が完了した状態にする。 */
   async function signInWithList(entries: ConversationEntry[], nextCursor: string | null = null): Promise<void> {
     await signIn()
-    realtime.latest.listener.onReady()
+    realtime.latest.listener.onReady([])
     api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries, nextCursor })
     await settled()
   }
@@ -103,7 +103,7 @@ describe('一覧の先頭の取得(C-23)', () => {
     expect(t.list()).toEqual({ status: 'loading', entries: [], more: 'unknown' })
     expect(t.api.conversationCalls).toHaveLength(0)
 
-    t.realtime.latest.listener.onReady()
+    t.realtime.latest.listener.onReady([])
     expect(t.api.conversationCalls.map((c) => c.request)).toEqual([{ sessionId: 'session-alice', cursor: null }])
 
     t.api.conversationCalls[0]?.resolve({ kind: 'loaded', entries: [entry(carol, 3, 20), entry(bob, 1, 10)], nextCursor: null })
@@ -120,7 +120,7 @@ describe('一覧の先頭の取得(C-23)', () => {
     first.listener.onClosed(false)
     expect(t.api.conversationCalls).toHaveLength(1)
     // 切れた接続から、後から ready が届いても、取得し直さない(C-28。今の接続でない通知は、捨てる)。
-    first.listener.onReady()
+    first.listener.onReady([])
     expect(t.api.conversationCalls).toHaveLength(1)
   })
 
@@ -133,7 +133,7 @@ describe('一覧の先頭の取得(C-23)', () => {
   it('CH-07: 完了できなかった場合は、failed にし、配信から統合した項目を保つ。やり直せる', async () => {
     const t = setup()
     await t.signIn()
-    t.realtime.latest.listener.onReady()
+    t.realtime.latest.listener.onReady([])
     t.realtime.latest.listener.onMessage(delivery([alice, carol], message(4, carol)))
     t.api.conversationCalls[0]?.resolve({ kind: 'failed' })
     await settled()
@@ -154,7 +154,7 @@ describe('一覧の先頭の取得(C-23)', () => {
   it('CH-07: 認証の拒否のほかの拒否も、failed にする。認証の拒否は、ログイン状態の終わりとする(C-14)', async () => {
     const t = setup()
     await t.signIn()
-    t.realtime.latest.listener.onReady()
+    t.realtime.latest.listener.onReady([])
     t.api.conversationCalls[0]?.resolve({ kind: 'rejected', code: 'invalid_input' })
     await settled()
     expect(t.list().status).toBe('failed')
@@ -169,7 +169,7 @@ describe('一覧の先頭の取得(C-23)', () => {
   it('CH-06: 先頭の取得の間に届いた配信が、応答の後にも残る。応答の古い情報は、捨てる', async () => {
     const t = setup()
     await t.signIn()
-    t.realtime.latest.listener.onReady()
+    t.realtime.latest.listener.onReady([])
     t.realtime.latest.listener.onMessage(delivery([alice, bob], message(5, bob)))
     t.api.conversationCalls[0]?.resolve({ kind: 'loaded', entries: [entry(carol, 2, 1), entry(bob, 4, 0)], nextCursor: null })
     await settled()
@@ -505,7 +505,7 @@ describe('ログイン状態の終わり(C-1、CH-26)', () => {
     expect(t.list()).toEqual({ status: 'loading', entries: [], more: 'unknown' })
 
     // carol の一覧は、新しい接続の ready の後に、先頭から取得する。
-    t.realtime.latest.listener.onReady()
+    t.realtime.latest.listener.onReady([])
     expect(t.api.conversationCalls.at(-1)?.request).toEqual({ sessionId: 'session-carol', cursor: null })
   })
 
@@ -525,7 +525,7 @@ describe('復帰の一覧の置き換え(C-32、RC-12)', () => {
     const t = setup()
     await t.signInWithList(entries, nextCursor)
     t.realtime.latest.listener.onClosed(false)
-    t.realtime.latest.listener.onReady()
+    t.realtime.latest.listener.onReady([])
     return t
   }
 
@@ -556,7 +556,7 @@ describe('復帰の一覧の置き換え(C-32、RC-12)', () => {
     expect(t.list().entries).toHaveLength(31)
 
     t.realtime.latest.listener.onClosed(false)
-    t.realtime.latest.listener.onReady()
+    t.realtime.latest.listener.onReady([])
     t.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: first, nextCursor: 'cursor-3' })
     await settled()
 
@@ -569,7 +569,7 @@ describe('復帰の一覧の置き換え(C-32、RC-12)', () => {
     await t.signInWithList([entry(dave, 1, 0)])
     await t.openFromList(dave, [message(1, dave)], false)
     t.realtime.latest.listener.onClosed(false)
-    t.realtime.latest.listener.onReady()
+    t.realtime.latest.listener.onReady([])
 
     t.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: [entry(bob, 1, 1)], nextCursor: 'cursor-2' })
     await settled()
@@ -583,7 +583,7 @@ describe('復帰の一覧の置き換え(C-32、RC-12)', () => {
     await t.signInWithList([entry(bob, 1, 0)])
     await t.openFromList(bob, [message(1, bob)], false)
     t.realtime.latest.listener.onClosed(false)
-    t.realtime.latest.listener.onReady()
+    t.realtime.latest.listener.onReady([])
     // 求めた後に、carol からの配信と、bob への送信の完了の応答が届く。
     t.realtime.latest.listener.onMessage(delivery([alice, carol], message(5, carol)))
     t.app.setDraft('to bob')
@@ -607,7 +607,7 @@ describe('復帰の一覧の置き換え(C-32、RC-12)', () => {
     t.app.loadMoreConversations()
     const more = t.api.conversationCalls.at(-1)
     t.realtime.latest.listener.onClosed(false)
-    t.realtime.latest.listener.onReady()
+    t.realtime.latest.listener.onReady([])
     t.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: [entry(carol, 1, 2), entry(bob, 1, 0)], nextCursor: 'cursor-2' })
     await settled()
 
@@ -629,7 +629,7 @@ describe('復帰の一覧の置き換え(C-32、RC-12)', () => {
 
     t.app.retryConversationList()
     const retried = t.api.conversationCalls.at(-1)
-    t.realtime.latest.listener.onReady()
+    t.realtime.latest.listener.onReady([])
     t.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: [entry(bob, 1, 0)], nextCursor: null })
     await settled()
     retried?.resolve({ kind: 'loaded', entries: [entry(dave, 1, 5)], nextCursor: 'cursor-x' })
@@ -648,7 +648,7 @@ describe('復帰の一覧の置き換え(C-32、RC-12)', () => {
     expect(t.list().more).toBe('failed')
 
     t.realtime.latest.listener.onClosed(false)
-    t.realtime.latest.listener.onReady()
+    t.realtime.latest.listener.onReady([])
     t.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: [entry(bob, 1, 0)], nextCursor: null })
     await settled()
 

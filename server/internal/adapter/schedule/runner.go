@@ -1,5 +1,5 @@
-// Package schedule は、片付けのユースケースを、一定の間隔で呼ぶ adapter である。ユースケースを呼ぶ(ADR-005)。
-// 相手は、時間の経過である。
+// Package schedule は、ユースケースを、一定の間隔で呼ぶ adapter である。ユースケースを呼ぶ(ADR-005)。
+// 相手は、時間の経過である。呼ぶのは、片付けと、プレゼンスの猶予の確認である。
 package schedule
 
 import (
@@ -12,21 +12,32 @@ import (
 // Interval は、片付けの間隔である。設定には、しない。
 const Interval = time.Minute
 
-// Runner は、片付けを、起動の直後と、以後、一定の間隔で呼ぶ。
+// PresenceInterval は、プレゼンスの猶予を確かめる間隔である(ADR-039、DD-13)。猶予が過ぎてから、オフラインと
+// するまでの遅れ(1秒以内。「プレゼンス」の仕様「オンラインの判定」)と、組になる値である。設定には、しない。
+// サーバーが、途絶えた接続を検知するまでの時間(wsaccept.PingInterval と wsaccept.PongWait の和)との和を、
+// 30秒以内にする。2つの adapter の定数にまたがるため、cmd/server のテストが確かめる。
+const PresenceInterval = time.Second
+
+// Runner は、ユースケースを、起動の直後と、以後、一定の間隔で呼ぶ。
 type Runner struct {
-	sweep    func(ctx context.Context) error
+	call     func(ctx context.Context) error
 	interval time.Duration
 }
 
-// NewRunner は、Runner を作る。受け取るのは、ユースケースだけである。
+// NewRunner は、片付けを呼ぶ Runner を作る。受け取るのは、ユースケースだけである。
 func NewRunner(housekeeper *usecase.Housekeeper) *Runner {
-	return &Runner{sweep: housekeeper.Sweep, interval: Interval}
+	return &Runner{call: housekeeper.Sweep, interval: Interval}
 }
 
-// Run は、片付けを、すぐに1回呼び、以後、間隔ごとに呼ぶ。ctx が取り消されると、戻る。
-// 片付けが返したエラーは、ユースケースが記録する(ADR-021)。ここでは、次の回を待つ。
+// NewPresenceRunner は、プレゼンスの猶予を確かめるユースケースを呼ぶ Runner を作る(DD-13)。
+func NewPresenceRunner(watcher *usecase.PresenceWatcher) *Runner {
+	return &Runner{call: watcher.Check, interval: PresenceInterval}
+}
+
+// Run は、ユースケースを、すぐに1回呼び、以後、間隔ごとに呼ぶ。ctx が取り消されると、戻る。
+// ユースケースが返したエラーは、ユースケースが記録する(ADR-021)。ここでは、次の回を待つ。
 func (r *Runner) Run(ctx context.Context) {
-	_ = r.sweep(ctx)
+	_ = r.call(ctx)
 
 	ticker := time.NewTicker(r.interval)
 	defer ticker.Stop()
@@ -35,7 +46,7 @@ func (r *Runner) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			_ = r.sweep(ctx)
+			_ = r.call(ctx)
 		}
 	}
 }

@@ -1,13 +1,16 @@
 import { useLayoutEffect, useRef } from 'react'
 
-import type { Conversation, UserProfile } from '../application/model'
+import type { Conversation, Presence, UserProfile } from '../application/model'
 import { MessageItem, OutgoingItem } from './MessageItem'
+import { PresenceLabel } from './PresenceLabel'
 import { historyRejectionKey } from './catalogKeys'
 import { useCatalog } from './useCatalog'
 
 type Props = {
   self: UserProfile
   conversation: Conversation
+  /** 相手のプレゼンス。保持していなければ、null(示さない。PS-10)。 */
+  presence: Presence | null
   onResend: (sendId: string) => void
   /** 履歴を、取得し直す。 */
   onRetryHistory: () => void
@@ -19,8 +22,9 @@ type Props = {
  * 会話。メッセージを、連番の順に示す。その後ろに、送信中と、送信できなかったメッセージを示す。
  * メッセージの並びの前に、より古いメッセージを取得する手段か、ないことを示す。
  * 相手は、表示名に、識別名を併せて示す(RL-D6)。
+ * 相手のプレゼンスは、見出しの横(見出しの要素の外)に示す。見出しの名前を、状態によって変えないためである(DD-01)。
  */
-export function ConversationView({ self, conversation, onResend, onRetryHistory, onLoadOlder }: Props) {
+export function ConversationView({ self, conversation, presence, onResend, onRetryHistory, onLoadOlder }: Props) {
   const { peer, history, historyRejection, messages, outgoing, older, catchUpRejection } = conversation
   const listRef = useRef<HTMLDivElement>(null)
   const { t } = useCatalog()
@@ -52,10 +56,13 @@ export function ConversationView({ self, conversation, onResend, onRetryHistory,
   return (
     // 会話の名前には、相手の表示名を、文字として差し込む。値の中の記述は、解釈されない(ML-10)。
     <section className="conversation" aria-label={t('conversation.label', { name: peer.displayName })}>
-      <h2 className="conversation-peer" data-testid="conversation-peer">
-        <span>{peer.displayName}</span>
-        <span className="user-handle">{`@${peer.handle}`}</span>
-      </h2>
+      <div className="conversation-header">
+        <h2 className="conversation-peer" data-testid="conversation-peer">
+          <span>{peer.displayName}</span>
+          <span className="user-handle">{`@${peer.handle}`}</span>
+        </h2>
+        {presence !== null && <PresenceLabel presence={presence} />}
+      </div>
       <div className="conversation-scroll" ref={listRef}>
         {history === 'loading' && <p className="conversation-note">{t('conversation.loading')}</p>}
         {history === 'failed' && (

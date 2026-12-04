@@ -13,7 +13,7 @@ paths:
 |---|---|---|
 | application | `src/application`、`src/application/port` | クライアントの振る舞いと状態(`chatApp.ts`)、型(`model.ts`)、履歴と配信の統合(`messages.ts`)、会話の一覧の統合と並べ替え(`conversations.ts`)、表示言語を決める規則(`displayLanguage.ts`)、ポート(`authApi.ts`、`chatApi.ts`、`realtimeChannel.ts`、`entryLink.ts`、`timer.ts`、`sendIdSource.ts`、`languagePreferences.ts`、`displayLanguageStore.ts`) |
 | adapter | `src/adapter` | ポートの実装。通信の形式(生成した型)と、application の型の間の変換(`wire.ts`) |
-| ui | `src/ui` | React の部品(会話の一覧 `ConversationList.tsx` など)。application の状態を表示し、利用者の操作を application に伝える。画面の文言の一式(`catalog/ja.json`、`en.json`)、文を引く関数(`catalog.ts`、`useCatalog.ts`)、種類からキーを選ぶ関数(`catalogKeys.ts`)、日時の表記(`dateTime.ts`)、表示言語を選ぶ部品(`LanguageSwitcher.tsx`、`languageNames.ts`) |
+| ui | `src/ui` | React の部品(会話の一覧 `ConversationList.tsx`、プレゼンスの表示 `PresenceLabel.tsx` など)。application の状態を表示し、利用者の操作を application に伝える。画面の文言の一式(`catalog/ja.json`、`en.json`)、文を引く関数(`catalog.ts`、`useCatalog.ts`)、種類からキーを選ぶ関数(`catalogKeys.ts`)、日時の表記(`dateTime.ts`)、表示言語を選ぶ部品(`LanguageSwitcher.tsx`、`languageNames.ts`) |
 | main | `src/main.tsx` | 組み立てと、起動 |
 
 `client/tools/` は、開発用のサーバーの設定(`vite.config.ts`)が使う関数の置き場所である。層には、当たらない。`src` を import しない。Vitest と、型の検査の対象である。
@@ -36,6 +36,7 @@ paths:
 - 状態は、`ChatApp` が持ち、変化を通知する。ui は、`subscribe` と `getState` を、React の `useSyncExternalStore` につなぐ。振る舞いに関わる状態を、ui の部品の中に持たせない。
 - 入力欄の内容(連絡先、識別名、表示名、秘密、相手の識別名)は、ui の部品が持ち、送信のときに、application の操作の引数で渡す。application の状態には、保たない(秘密を、画面の全体に配らない)。送信の状態と、拒否の理由は、application が持つ。
 - ログイン状態を示す資格は、ブラウザが、Cookie として保つ。クライアントのコードは、資格に触れない(ADR-014)。ログイン状態の識別子と、案内の資格は、`ChatApp` が、状態の外に持ち、ui には渡さない。保存の仕組み(`localStorage` など)には、置かない。
+- 相手のプレゼンス(C-34)は、`ChatState.presences`(相手の識別名ごとの `Map`。値は、`'online' | 'offline'`)に持つ。保持していない相手は、キーを持たず、ui は、どちらとも示さない(PS-10)。真偽で持たない(保持していないことと、オフラインを、取り違えないためである)。ログイン状態の終わりで捨て、保存の仕組みには、置かない。ui は、`PresenceLabel.tsx` で、文字で示し、色だけでは示さない。変化を、読み上げで知らせない(`role`、`aria-live` を付けない)。
 - 会話ごとに保つ内容(開いていない会話の、入力中の本文、送信中と、送信できなかったメッセージ、送信の拒否の理由。C-33)は、`ChatApp` が、状態の外(メモリ)に持ち、ログイン状態の終わりで捨てる。保存の仕組みには、置かない(「切断からの復帰」の仕様 RC-D7、RC-17)。
 - 保存の仕組みに置いてよいのは、選んだ表示言語(対応する言語のどちらであるかを表す値)だけである(ADR-026、PRV-1)。読み書きは、ポート(`DisplayLanguageStore`)を通す。読んだ値は、adapter では確かめず、application の規則(`isDisplayLanguage`)が確かめる。置く項目を加える場合は、開発者に相談し、取得する個人データの一覧を、併せて直す。
 - 端末の表示言語は、application の状態である(C-20〜C-22)。ui は、状態の表示言語を、表示に使うだけとし、案内の言語として、操作の引数で渡さない。登録の申し込みに添えるのは、application である(ADR-024)。

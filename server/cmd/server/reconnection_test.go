@@ -150,7 +150,12 @@ func TestRealtime_Keepalive(t *testing.T) {
 		}
 		break
 	}
-	if ev := alice.nextIncludingKeepalive(); ev.Type != "keepalive" {
+	// 最初のメッセージによる、成立のときのプレゼンスの配信(ADR-040)は、読み飛ばす。
+	ev := alice.nextIncludingKeepalive()
+	for ev.Type == "presence" {
+		ev = alice.nextIncludingKeepalive()
+	}
+	if ev.Type != "keepalive" {
 		t.Fatalf("配信の後に、定期の知らせが続かない: %s", ev.Raw)
 	}
 }

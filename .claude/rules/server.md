@@ -45,6 +45,8 @@ paths:
   - 生成したコードが、ハンドラーを呼ぶ前に、要求の指定の復号に失敗する場合(同じ名前のクエリが複数ある、など)、`httpapi` は、そこで拒否せずに、形式に合わない印(`Malformed`)を付けて、ユースケースを呼ぶ(`handleParamError`。呼ぶユースケースは、要求が当たった経路と、指定の名前の組で選ぶ)。クエリの指定を持つ操作を加えたときは、ここに加える。
 - **資格**(ログイン状態を示す資格、確認のための資格)は、ログイン状態と、登録の申し込みを保持するポートと、案内を送るポートに渡すほかには、使わない。ユースケースの出力(新しく与えた資格を含む、`LoginOutput` を除く)、拒否、エラー、出来事の記録に、資格と秘密を含めない(ADR-019)。
 - **出来事の記録**は、usecase が、記録のポート(`EventRecorder`)を呼んで行う(ADR-021)。出来事は、すべて、`attempt`(`usecase/attempt.go`)を通して記録する。エラーを返す、公開するメソッドは、最初に `begin` で `attempt` を作り、戻るときに、`finish` を `defer` で呼ぶ。`finish` を通さないメソッドが返したエラーは、どこにも記録されない。公開するメソッドを加えたときは、`usecase/recording_test.go` の一覧に加える。
+  - 操作を完了とし、エラーを戻り値にしない場合(ログアウトと、ログインし直しの中で、プレゼンスの変化を届ける手順が失敗した場合)は、`attempt` の `failed` で、その手順の名前(`announce presence`)で記録する。操作の名前では、記録しない(完了した操作が、完了できなかったと読めるためである)。
+- **公開しない手順**を、複数のユースケースが共に使う場合は、main が1つ作り、ユースケースに渡す(`SessionGate`、`PresenceAnnouncer`)。手順は、公開せず、adapter からは、呼べない。
 - 時刻は、`Clock` のポートから得て、ほかのポートに、引数で渡す。期限と上限の判定を、保管先の時刻や、adapter が読んだ時刻に、頼らない。
 - 復元用の関数(`RestoreBody`、`RestoreSendID`、`RestoreContact`、`RestoreHandle`、`RestoreDisplayName`)を、usecase から呼ばない。呼ぶのは、ポートを実装する adapter と、テスト用のポートの実装だけとする。確かめるには、`grep -rn 'Restore' server/internal/application/usecase/*.go | grep -v _test` を使う(出力は、ない)。
 - トランザクションの関数(`Transactor.InTransaction`、`InSignupTransaction` に渡す関数)の中で、渡された操作(`ConversationWriter`、`SignupWriter`)のほかに、ポートを呼ばない。配信は、トランザクションのポートから戻った後に呼ぶ。
@@ -65,7 +67,7 @@ paths:
 - ポートを実装する adapter から、domain の規則(`NewBody`、`ParseSendID`、`NewDirectPair` など)を呼ばない。domain を使うのは、型の受け渡しと、保管した値からの組み立てに限る。
   - 例外は、2つである(ADR-020)。
     1. adapter のテストが、ポートに渡す入力を用意するために、ほかに作る手段がない値を作る関数を呼ぶこと。当たるのは、`NewDirectPair`(`postgres` のテスト)と、`NewSecret`(`argon2id`、`commonsecrets` のテスト)である。復元用の関数がある型(本文、送信の識別子、連絡先、識別名、表示名)は、テストでも、復元用の関数で作る。
-    2. ポートを実装する adapter が、保持する状態の要素ごとに、既にある domain の値についての判定を呼ぶこと。当たるのは、`wsdelivery` が、保持したログイン状態について呼ぶ、`Session.ValidAt` の1つである。加える場合は、ADR-020 の条件を、レビューで確かめる。
+    2. ポートを実装する adapter が、保持する状態の要素ごとに、既にある domain の値についての判定を呼ぶこと。当たるのは、`wsdelivery` が、保持したログイン状態について呼ぶ、`Session.ValidAt` と、猶予の間にある接続について呼ぶ、`domain.CountsAfterEnd` の2つである(ADR-039)。加える場合は、ADR-020 の条件を、レビューで確かめる。
   - 確かめるには、`grep -rn 'domain\.\(New\|Parse\)' server/internal/adapter` を使う。出力は、テストのファイルの、上の3箇所だけになる。規則を確かめる関数を domain に加えたときは、本書の列挙に加える。
 - adapter が自分でインターフェイスを定義して、他の adapter を受け取る形を、作らない(import を伴わずに、層を飛ばす経路になる)。
 - 同じ変換が、複数の adapter に要ることがある(メッセージを通信の形式にする変換は、`httpapi` と `wsdelivery` にある。拒否の応答を書く処理、資格を載せる Cookie の名前、送信元の取り出しは、`httpapi` と `wsaccept` にある)。これは、規則の帰結であり、他の adapter の関数を使う近道を、取らない。それぞれに書き、食い違いは、`cmd/server` のテストで検出する。共有のためのパッケージを加えたくなった場合は、開発者に相談する。
@@ -74,7 +76,9 @@ paths:
 - 案内の件名と本文は、`smtpmail` が、言語ごとの、文言の一式(`smtpmail/catalog/ja.json`、`en.json`)から引く(ADR-023、ADR-024)。ソースコードの文字列に、案内の文を、直接書かない。文は、文の全体を、1つの文言として持ち、断片をつなげない。値は、`fill` で差し込む。文言を加える・変えるときは、2つの言語を、同じ変更で直し、`catalog.go` の、案内に要るキーの列挙に加える(`NewSender` が、起動の時点で、揃っていることを確かめる)。文言の書き方と、用語の対訳は、`.claude/rules/catalogs.md` にある。
 - ソースコードの文字列には、日本語の文字(漢字、ひらがな、カタカナ)を書かない。`make lint`(gosmopolitan)が検出する(ADR-028)。コメントは、対象にならない。対象から除く置き場所は、テストのファイル、`cmd/server`、`adapter/postgres/pgtest` であり、`server/.golangci.yml` に列挙してある。開発者に向けた出力だけを持つ置き場所を加えるときは、列挙に加える。除いた置き場所に、画面と案内の文を、置かない。検出されることは、見本(`smtpmail/catalogcheck_sample_*.go`。ビルドタグ `catalogcheck_sample`)と、`make check-catalogs-selftest` で確かめる。
 - ポートの実装は、自分では、時刻を読まない。時刻は、ポートの引数で受ける(期限と上限の判定に使わない、メールの作成の日時は、除く)。
-- 1つのサーバーの中だけで保持する状態(接続中の端末、配信の宛先、上限の計数、プレゼンスなど)は、ポートを実装する adapter の中に置く。usecase と domain に、持たせない(PERF-3)。
+- 1つのサーバーの中だけで保持する状態(接続中の端末、配信の宛先、上限の計数、プレゼンスなど)は、ポートを実装する adapter の中に置く。usecase と domain に、持たせない(PERF-3)。プレゼンスの判定に要る状態(猶予の間にある接続、判定した状態、届け終えていない利用者)は、`wsdelivery` の `Hub` が、接続中の端末と、同じ排他の制御の中で持つ(ADR-039)。
+- 一定の間隔で呼ぶユースケースは、`schedule` が呼ぶ。片付け(`Housekeeper.Sweep`。1分ごと)と、猶予の確認(`PresenceWatcher.Check`。1秒ごと)の、2つである。間隔は、`schedule` の定数とし、設定(環境変数)には、しない。呼ぶ繰り返しは、`Runner` の1つを使い、main が、ユースケースごとに起動する。
+- 時間の値のうち、接続ごとのもの(定期の知らせ、ping の間隔、pong を待つ時間)は、`wsaccept` の定数とし、`wsaccept.Timings` にまとめて、`NewHandler` に渡す。サーバーの振る舞いのテストは、それを確かめるテストだけが、短い値を渡す。ping の間隔、pong を待つ時間、猶予を確かめる間隔の和を、30秒以内にする(`cmd/server` のテストが確かめる。ADR-038)。
 
 ## main(`cmd/server`)
 

@@ -38,7 +38,7 @@ async function atLogin(context: AppContext): Promise<void> {
 
 async function signedIn(context: AppContext, user: UserProfile = alice): Promise<void> {
   await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: sessionOf(user) }))
-  await happen(() => context.realtime.latest.listener.onReady())
+  await happen(() => context.realtime.latest.listener.onReady([]))
 }
 
 /** alice として、bob との会話を開き、履歴を取得し終えた状態にする。 */

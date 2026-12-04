@@ -35,11 +35,18 @@ info:
       HTTP の応答として、`ErrorResponse` を返します。順は、Host、Origin、ログイン状態、形式です。
     - サーバーは、接続を確立し、その接続を配信の宛先として登録した後、最初に `ReadyEvent` を1通届けます。
       クライアントは、これを受けた後に、履歴と、会話の一覧の先頭を取得します(ADR-010、ADR-032)。
+    - `ReadyEvent` は、その時点の、プレゼンスの一覧(接続した利用者と、成立した会話を共有する、すべての利用者の
+      プレゼンス)を運びます。クライアントは、保持するプレゼンスを、これで置き換えます(ADR-040)。
+    - サーバーは、会話を共有する利用者のプレゼンスが変わるたびと、会話が成立したとき(最初のメッセージの保管が
+      確定した後。双方に、相手のもの)に、`PresenceEvent` を届けます。運ぶのは、列に加える時点の状態です。
+      同じ状態が、重ねて届くことがあります。HTTP の応答は、プレゼンスを含みません(ADR-040)。
     - 以後、サーバーは、接続した利用者が参加する会話のメッセージが保管されるたびに、`MessageEvent` を届けます。
       送信に使われた端末にも届けます(ADR-011)。端末が開いている会話に依らず届き、会話の一覧の変化を兼ねます(ADR-032)。
     - サーバーは、`ReadyEvent` の後、10秒ごとに、`KeepaliveEvent` を届けます(ADR-034)。
       クライアントは、受信を開始した後、どのメッセージも届かない時間が、25秒を超えると、接続が途絶えたと判定して、
       接続を閉じます。2つの値(10秒と25秒)は、併せて変えます。判定する時間は、間隔の2倍より長く、30秒より短くします。
+    - サーバーは、15秒ごとに、WebSocket の ping を送り、10秒のうちに、pong が返らなければ、接続を閉じます(ADR-038)。
+      pong は、ブラウザが返します。クライアントのコードは、何も行いません。
     - どれも、テキストのメッセージ(JSON)です。形式は、`ServerEvent` です。
     - 端末からは、何も送りません。データのメッセージを受けた場合、サーバーは、接続を閉じます。
     - サーバーは、ログイン状態が無効になった接続(ログアウト、同じブラウザでのログインし直し、有効期限)を、
@@ -522,11 +529,43 @@ components:
     ReadyEvent:
       type: object
       description: 受信を開始できたことの知らせ
-      required: [type]
+      required: [type, presences]
       properties:
         type:
           type: string
           enum: [ready]
+        presences:
+          type: array
+          description: |
+            プレゼンスの一覧。接続した利用者と、成立した会話を共有する、すべての利用者を含む。分割しない。
+            利用者自身は、含めない。順は、定めない。該当する利用者が居なければ、空の配列である(ADR-040)
+          items:
+            $ref: "#/components/schemas/Presence"
+
+    Presence:
+      type: object
+      description: |
+        利用者のプレゼンス。識別名と、オンラインかどうかだけを持つ(PS-13)。
+        前後を判定するための値と、日時を持たない
+      required: [handle, online]
+      properties:
+        handle:
+          type: string
+          description: 識別名。登録した通りの、大文字と小文字
+        online:
+          type: boolean
+          description: オンラインであるか
+
+    PresenceEvent:
+      type: object
+      description: プレゼンスの配信(ADR-040)
+      required: [type, presence]
+      properties:
+        type:
+          type: string
+          enum: [presence]
+        presence:
+          $ref: "#/components/schemas/Presence"
 
     MessageEvent:
       type: object
@@ -561,9 +600,11 @@ components:
         - $ref: "#/components/schemas/ReadyEvent"
         - $ref: "#/components/schemas/MessageEvent"
         - $ref: "#/components/schemas/KeepaliveEvent"
+        - $ref: "#/components/schemas/PresenceEvent"
       discriminator:
         propertyName: type
         mapping:
           ready: "#/components/schemas/ReadyEvent"
           message: "#/components/schemas/MessageEvent"
           keepalive: "#/components/schemas/KeepaliveEvent"
+          presence: "#/components/schemas/PresenceEvent"

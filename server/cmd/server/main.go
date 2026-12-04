@@ -79,6 +79,8 @@ func run(logger *slog.Logger) error {
 		Delivery:      hub,
 		Registry:      hub,
 		Connections:   hub,
+		Tracker:       hub,
+		Presence:      hub,
 		Credentials:   system.CredentialSource{},
 		Hasher:        argon2id.NewHasher(),
 		CommonSecrets: commonsecrets.NewList(),
@@ -86,13 +88,14 @@ func run(logger *slog.Logger) error {
 		Limiter:       ratelimit.NewLimiter(),
 		Clock:         system.Clock{},
 		Events:        eventlog.NewRecorder(logger),
-	}, cfg.Limits, cfg.AppOrigin, wsaccept.KeepaliveInterval, logger)
+	}, cfg.Limits, cfg.AppOrigin, wsaccept.DefaultTimings(), logger)
 	if err != nil {
 		return err
 	}
 
-	// 片付けを、起動の直後と、以後、一定の間隔で行う。終了の合図で、止まる。
+	// 片付けと、プレゼンスの猶予の確認を、起動の直後と、以後、それぞれの間隔で行う。終了の合図で、止まる。
 	go schedule.NewRunner(app.Housekeeper).Run(ctx)
+	go schedule.NewPresenceRunner(app.PresenceWatcher).Run(ctx)
 
 	listener, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {

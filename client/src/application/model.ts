@@ -42,6 +42,12 @@ export type ConversationEntry = {
   lastMessageAtMicros: number
 }
 
+/**
+ * 相手のプレゼンス(ADR-040)。真偽で持たないのは、保持していないこと(undefined)を、オフラインと
+ * 取り違えないためである(DD-21、PS-10)。
+ */
+export type Presence = 'online' | 'offline'
+
 /** 取得の続き(一覧の続き、より古いメッセージ)の状態。unknown は、最初の1回分を、取得し終えていないことを表す。 */
 export type MoreState = 'unknown' | 'available' | 'loading' | 'failed' | 'none'
 
@@ -152,4 +158,9 @@ export type ChatState = {
   conversations: ConversationListState
   peerSearch: PeerSearch
   conversation: Conversation | null
+  /**
+   * 会話を共有する相手の、プレゼンス。キーは、相手の識別名(登録した通り)である。保持していない相手は、
+   * キーを持たない(PS-D4)。ログインしていない間は、空である(C-1)。
+   */
+  presences: ReadonlyMap<string, Presence>
 }

@@ -2,8 +2,8 @@
 
 本書は、リポジトリ全体の「現在の姿」(層の構成、ディレクトリ、依存の向き、実行環境の構成)を説明する文書です([開発方針](development-policy.md)「設計フェーズの進め方」)。採用の理由は、ADR([docs/adr/](adr/))が受け持ちます。本書は、実装と一致するように、保ち続けます。
 
-- 最終更新: 2026-12-03(切断の検知、再接続、復帰の取得、会話ごとに保つ内容を加えた。ADR-034〜ADR-037)
-- 現在の範囲: テキスト1on1チャット([ウォーキングスケルトンの仕様](specs/walking-skeleton.md))に、登録、ログインとログアウト、識別名による相手の特定を加え([「登録とログイン」の仕様](specs/registration-and-login.md))、画面と案内を、日本語と英語で示すようにし([「多言語対応」の仕様](specs/multilingual.md))、会話の一覧と、一覧と履歴の分割しての取得、送信の頻度の上限を加え([「会話の一覧と履歴」の仕様](specs/conversation-list-and-history.md))、切断の検知と表示、再接続、切断中の変化の反映、会話ごとに保つ内容を加えたもの([「切断からの復帰」の仕様](specs/reconnection.md))。仮実装は、残っていません([仮実装の箇所の一覧](temporary-implementations.md))。
+- 最終更新: 2026-12-04(プレゼンスの判定、猶予、変化の配信、途絶えた接続の検知を加えた。ADR-038〜ADR-042)
+- 現在の範囲: テキスト1on1チャット([ウォーキングスケルトンの仕様](specs/walking-skeleton.md))に、登録、ログインとログアウト、識別名による相手の特定を加え([「登録とログイン」の仕様](specs/registration-and-login.md))、画面と案内を、日本語と英語で示すようにし([「多言語対応」の仕様](specs/multilingual.md))、会話の一覧と、一覧と履歴の分割しての取得、送信の頻度の上限を加え([「会話の一覧と履歴」の仕様](specs/conversation-list-and-history.md))、切断の検知と表示、再接続、切断中の変化の反映、会話ごとに保つ内容を加え([「切断からの復帰」の仕様](specs/reconnection.md))、会話を共有する相手のプレゼンス(オンライン、オフライン)を示すようにしたもの([「プレゼンス」の仕様](specs/presence.md))。仮実装は、残っていません([仮実装の箇所の一覧](temporary-implementations.md))。
 
 ## 全体
 
@@ -24,7 +24,7 @@
 - 通信の形式は、`api/openapi.yaml` の1つの文書で定義し、サーバーの型と、クライアントの型を、そこから生成します(ADR-003)。サーバーとクライアントは、ソースコードを共有しません。
 - 認証は、Cookie で保つ資格と、端末がメモリに保持する、ログイン状態の識別子で行います(ADR-014)。ログイン状態が有効であることは、操作のたびに、usecase が確かめます(ADR-019)。
 - 登録の案内は、SMTP で送ります。ローカルの開発環境では、Mailpit が受け取り、外へは送りません(ADR-018)。
-- サーバーは、利用者、ログイン状態、登録の申し込み、メッセージと会話を、メモリに保持しません。メモリに保持する状態は、接続中の端末(配信の宛先と、ログイン状態との対応)と、上限の計数だけです(後述)。
+- サーバーは、利用者、ログイン状態、登録の申し込み、メッセージと会話を、メモリに保持しません。メモリに保持する状態は、接続中の端末(配信の宛先と、ログイン状態との対応)、プレゼンスの判定に要る状態、上限の計数だけです(後述)。
 
 ## ディレクトリ
 
@@ -49,7 +49,7 @@ server/                          Go のモジュール(github.com/AkinoriS83/ca-
   internal/adapter/ratelimit/    上限の計数(ポートを実装する)
   internal/adapter/system/       時刻、資格の生成(ポートを実装する)
   internal/adapter/eventlog/     出来事の記録(ポートを実装する)
-  internal/adapter/schedule/     片付けを、一定の間隔で呼ぶ(ユースケースを呼ぶ)
+  internal/adapter/schedule/     片付けと、プレゼンスの猶予の確認を、一定の間隔で呼ぶ(ユースケースを呼ぶ)
   internal/openapi/              oapi-codegen が生成したコード
   internal/depchecksample/       規則に違反する見本だけを置く(通常のビルドには、含まれない)
   migrations/                    goose のマイグレーション
@@ -57,7 +57,7 @@ client/                          npm のパッケージ
   src/application/               クライアントの振る舞いと状態(chatApp.ts、messages.ts、conversations.ts、model.ts)。表示言語を決める規則(displayLanguage.ts)。テスト用のポートの実装(testPorts.ts)
   src/application/port/          ポート
   src/adapter/                   ポートの実装。generated/ に、openapi-typescript が生成した型
-  src/ui/                        React の部品(会話の一覧 ConversationList.tsx を含む)と、スタイル。文言を引く関数(catalog.ts、useCatalog.ts、catalogKeys.ts)、日時の表記(dateTime.ts)、表示言語を選ぶ部品(LanguageSwitcher.tsx、languageNames.ts)。テストの補助(testSupport.tsx)
+  src/ui/                        React の部品(会話の一覧 ConversationList.tsx、プレゼンスの表示 PresenceLabel.tsx を含む)と、スタイル。文言を引く関数(catalog.ts、useCatalog.ts、catalogKeys.ts)、日時の表記(dateTime.ts)、表示言語を選ぶ部品(LanguageSwitcher.tsx、languageNames.ts)。テストの補助(testSupport.tsx)
     catalog/                     画面の文言の一式(ja.json、en.json)
     testdata/                    差し込みと、日時の見本(サーバーの smtpmail/testdata/ と、同じ内容)
     __catalogcheck__/            日本語の文字を含む記述の見本(通常の検査とビルドには、含まれない)
@@ -77,7 +77,7 @@ compose.yaml  Makefile  .env.example  CLAUDE.md  README.md
 
 | 層 | 置き場所 | 置くもの |
 |---|---|---|
-| domain | `internal/domain` | `User`、`DirectPair`、`Conversation`、`ConversationSummary`(会話の一覧の1件)、`Message`、`Body`(本文の規則)、`SendID`(送信の識別子の形式)。規則を通してしか作れない、`Contact`(連絡先)、`Handle`(識別名)、`DisplayName`(表示名)、`Secret`(秘密。文字列にする操作では、伏せた文字列を返す)。`SecretHash`、`Session`(有効かどうかの判定 `ValidAt`)、`Signup`、有効期限の値、上限(`Limit`、`LimitRules` と既定値)、出来事の記録(`Event`)、対応する言語(`DisplayLanguage`。既定の言語と、サーバーへ伝えられた指定からの変換 `ParseDisplayLanguage`)、1回に取得する件数(`HistoryPageSize`、`ConversationListPageSize`)と、取得を始める位置(`HistoryPosition`、`HistoryAfterPosition`、`ConversationListPosition`。中の値を、そのまま持つ。要求の文字列を読む関数 `ParseHistoryPosition`、`ParseHistoryAfterPosition`、`ParseConversationListPosition`) |
+| domain | `internal/domain` | `User`、`DirectPair`、`Conversation`、`ConversationSummary`(会話の一覧の1件)、`Message`、`Body`(本文の規則)、`SendID`(送信の識別子の形式)。規則を通してしか作れない、`Contact`(連絡先)、`Handle`(識別名)、`DisplayName`(表示名)、`Secret`(秘密。文字列にする操作では、伏せた文字列を返す)。`SecretHash`、`Session`(有効かどうかの判定 `ValidAt`)、`Signup`、`Message.First`(会話の最初のメッセージであるか)、プレゼンス(`Presence`、猶予 `PresenceGrace`、終わった接続を数えるかの判定 `CountsAfterEnd`)、有効期限の値、上限(`Limit`、`LimitRules` と既定値)、出来事の記録(`Event`)、対応する言語(`DisplayLanguage`。既定の言語と、サーバーへ伝えられた指定からの変換 `ParseDisplayLanguage`)、1回に取得する件数(`HistoryPageSize`、`ConversationListPageSize`)と、取得を始める位置(`HistoryPosition`、`HistoryAfterPosition`、`ConversationListPosition`。中の値を、そのまま持つ。要求の文字列を読む関数 `ParseHistoryPosition`、`ParseHistoryAfterPosition`、`ParseConversationListPosition`) |
 | application | `internal/application/usecase`、`internal/application/port` | ユースケース(下記)と、ポート |
 | adapter | `internal/adapter/` の下の各パッケージ | 外部の形式と、ユースケースの形式の間の変換 |
 | main | `cmd/server` | 設定の読み込み、各層の組み立て、サーバーの起動 |
@@ -94,9 +94,11 @@ compose.yaml  Makefile  .env.example  CLAUDE.md  README.md
 | `MessageSender` | `Send` | メッセージを送る |
 | `HistoryReader` | `Read` | 会話の履歴を、1回分読む |
 | `ConversationLister` | `List` | 会話の一覧を、1回分取得する |
-| `ConnectionKeeper` | `Accept`、`Close` | リアルタイムの接続を受け付ける、接続の終わりを受ける |
+| `ConnectionKeeper` | `Accept`、`Close` | リアルタイムの接続を受け付ける(プレゼンスの一覧を返す)、接続の終わりを受ける |
 | `Housekeeper` | `Sweep` | 片付け(期限に達した接続を閉じ、期限を過ぎたログイン状態と、申し込みを消す) |
+| `PresenceWatcher` | `Check` | プレゼンスの猶予を確かめ、届け終えていない変化を届ける(ADR-039) |
 | `SessionGate` | (公開しない) | ログイン状態の確認。認証を要するユースケースが、最初の手順として呼ぶ(ADR-019) |
+| `PresenceAnnouncer` | (公開しない) | 利用者の識別子から、プレゼンスの変化を、会話を共有する利用者に届ける手順。ログアウト、ログインし直し、猶予の確認が使う(ADR-040、ADR-041) |
 
 相手の指定を扱う手順(識別名の規則、自分自身、上限、居るかどうか)は、usecase の中の `peerResolver` にまとめ、相手の特定、履歴、送信の3つが使います。
 
@@ -138,20 +140,22 @@ compose.yaml  Makefile  .env.example  CLAUDE.md  README.md
 
 ### ポート
 
-`internal/application/port/port.go` に、18のインターフェイスがあります。
+`internal/application/port/port.go` に、20のインターフェイスがあります。
 
 | ポート | 役割 | 実装 |
 |---|---|---|
-| `UserDirectory` | 登録を完了した利用者を、識別名(大文字と小文字を区別しない)と、連絡先で調べる | `adapter/postgres` の `Store` |
-| `ConversationReader` | 保管先の読み取り(トランザクションの外)。履歴(位置より前と、位置より後の2つ)と、会話の一覧は、位置と件数を受けて、1回分を読む | `adapter/postgres` の `Store` |
+| `UserDirectory` | 登録を完了した利用者を、識別名(大文字と小文字を区別しない)、識別子、連絡先で調べる | `adapter/postgres` の `Store` |
+| `ConversationReader` | 保管先の読み取り(トランザクションの外)。履歴(位置より前と、位置より後の2つ)と、会話の一覧は、位置と件数を受けて、1回分を読む。成立した会話を共有する利用者(`ListDirectPeers`)は、分割せずに、すべてを読む(ADR-041) | `adapter/postgres` の `Store` |
 | `Transactor` | 一体として行う操作を、1つの関数として受ける(ADR-012)。送信と、登録の完了の、2つ | `adapter/postgres` の `Store` |
 | `ConversationWriter` | 送信のトランザクションの中でだけ行える操作。メッセージの追記は、会話の行の、最後のメッセージの連番と日時も改める(ADR-031) | `adapter/postgres` |
 | `SignupWriter` | 登録の完了のトランザクションの中でだけ行える操作(申し込みを使用済みにする、利用者を作る) | `adapter/postgres` |
 | `SessionStore` | ログイン状態を保持する。資格は、要約で保管し、要約で引く | `adapter/postgres` の `SessionStore`(`Store.Sessions()`) |
 | `SignupStore` | 登録の申し込みを保持する | `adapter/postgres` の `SignupStore`(`Store.Signups()`) |
 | `MessageDelivery` | 保管が確定したメッセージを、参加者の端末に届ける。期限を過ぎたログイン状態による接続には、届けずに、閉じる | `adapter/wsdelivery` の `Hub` |
-| `ConnectionRegistry` | 接続中の端末の登録(ログイン状態との対応付け)と解除 | `adapter/wsdelivery` の `Hub` |
-| `SessionConnections` | ログイン状態による接続を閉じる(無効にしたもの、期限を過ぎたもの) | `adapter/wsdelivery` の `Hub` |
+| `ConnectionRegistry` | 接続中の端末の登録(ログイン状態との対応付け。オンラインになったかを返す)、接続の終わり(時刻を受け、猶予に入れる)、登録の取り消し(猶予に入れない) | `adapter/wsdelivery` の `Hub` |
+| `SessionConnections` | ログイン状態による接続を閉じる(無効にしたもの、期限を過ぎたもの)。無効にしたものでは、猶予の間にある接続も数えなくし、オフラインになった利用者を返す | `adapter/wsdelivery` の `Hub` |
+| `PresenceTracker` | 猶予を確かめ、届け終えていない利用者を返す(`Expire`)。判定した状態を読む(`Lookup`) | `adapter/wsdelivery` の `Hub` |
+| `PresenceDelivery` | プレゼンスの変化を、宛先に届け、届け終えたものとする(`Announce`)。会話の成立のときに、双方に相手の状態を届ける(`Introduce`)。どちらも、列に加える時点の状態を運ぶ | `adapter/wsdelivery` の `Hub` |
 | `ConnectionSink` | 接続への書き込み口(送信待ちの列)。閉じる理由(ログイン状態が無効になった)を、操作で伝える | `adapter/wsaccept`(import なしに満たす) |
 | `CredentialSource` | 資格(ログイン状態を示す資格、確認のための資格)を作る | `adapter/system` |
 | `SecretHasher` | 秘密を、保管する形に変え、照合する(ADR-015) | `adapter/argon2id` |
@@ -178,7 +182,7 @@ compose.yaml  Makefile  .env.example  CLAUDE.md  README.md
 **ログインとログアウト**(`POST`、`GET`、`DELETE /api/session`)
 
 1. ログインでは、`usecase.Authenticator` が、失敗として数えてから、秘密を照合する。照合する相手がない場合も、同じ重さの計算を、1回行う。成功すると、数えた分を戻し、要求に付いていた資格のログイン状態を無効にして、その接続を閉じ、新しいログイン状態を作る。`httpapi` が、資格を、Cookie にだけ載せる。
-2. ログアウトでは、`usecase.SessionKeeper` が、ログイン状態を無効にしてから、そのログイン状態による接続を閉じる。
+2. ログアウトでは、`usecase.SessionKeeper` が、ログイン状態を無効にしてから、そのログイン状態による接続を閉じる。ログインし直しと同じく、オフラインになった利用者があれば、`PresenceAnnouncer` で、変化を届ける(下の「プレゼンス」)。
 3. 「現在のログイン状態を確かめる」は、Cookie の資格だけを見る。ログインしていない場合も、拒否としない。
 
 **相手の特定**(`GET /api/users/{handle}`)
@@ -192,15 +196,23 @@ compose.yaml  Makefile  .env.example  CLAUDE.md  README.md
 3. 送信の頻度の上限(利用者ごと)を、`AttemptLimiter.Admit` で数える。上限に達していれば、保管済みのメッセージの送り直しであるかを調べ、送り直しであれば、手順4の扱いにし、そうでなければ、上限の超過を記録して、拒否する。
 4. `Transactor.InTransaction` の中で、会話の成立、追記の直列化(会話の行のロック)、メッセージの追記と、会話の行の、最後のメッセージの連番と日時の更新を、一体として行う。連番と送信の日時は、保管先が付ける(ADR-010、ADR-031)。確定は、要求の取り消し(端末の切断)に従わず、時間の上限を設けて行う(ADR-012)。
 5. 追記が、重複した送信(`port.ErrDuplicateSend`)を返した場合、数えた1回を戻し(`Forgive`)、トランザクションを取り消した後に、保管済みのメッセージを取得する。同じ会話のものであれば、配信せずに、完了を示す(ADR-009、ADR-012)。保管を完了できなかった送信は、数えたままとする。
-6. 保管が確定した後に、`MessageDelivery.Deliver` を呼び、完了の応答を返す。
+6. 保管が確定した後に、`MessageDelivery.Deliver` を呼び、完了の応答を返す。保管したメッセージが、会話の最初のもの(`Message.First`)であれば、配信の後に、`PresenceDelivery.Introduce` を呼ぶ(ADR-040)。
 
 **配信**(`GET /api/realtime?session=<ログイン状態の識別子>` の WebSocket)
 
-1. `wsaccept` が、接続を確立する前に、書き込み口(送信待ちの列)を作り、`usecase.ConnectionKeeper.Accept` を呼ぶ。ユースケースが、ログイン状態を確かめた後に、`ConnectionRegistry.Register` を呼び、登録の後に、もう一度確かめる。
-2. `wsaccept` が、接続を確立し、受信を開始できたことの知らせ(`ReadyEvent`)を届ける。以後、列から取り出して、書き込む。同じ繰り返しの中で、間隔(`wsaccept.KeepaliveInterval`。10秒。main が、`NewHandler` に渡す)ごとに、定期の知らせ(`KeepaliveEvent`)を書き込む。ユースケースと、ポートは、通らない(ADR-034)。書き込みに失敗した場合は、接続を終える。
+1. `wsaccept` が、接続を確立する前に、書き込み口(送信待ちの列)を作り、`usecase.ConnectionKeeper.Accept` を呼ぶ。ユースケースが、ログイン状態を確かめた後に、`ConnectionRegistry.Register` を呼び、登録の後に、もう一度確かめる。拒否かエラーであれば、登録を取り消す(`Cancel`)。続いて、会話を共有する利用者を読み(`ListDirectPeers`。読めなければ、登録を取り消して、受け付けない)、登録で、利用者がオンラインになった場合は、読んだ利用者に、`PresenceDelivery.Announce` で届け、判定した状態を読んで(`Lookup`)、プレゼンスの一覧を出力にする。
+2. `wsaccept` が、接続を確立し、受信を開始できたことの知らせ(`ReadyEvent`)を、プレゼンスの一覧とともに届ける。以後、列から取り出して、書き込む。同じ繰り返しの中で、間隔ごとに、定期の知らせ(`KeepaliveEvent`)を書き込む。ユースケースと、ポートは、通らない(ADR-034)。書き込みに失敗した場合は、接続を終える。
+   - 書き込みの繰り返しとは別の処理(goroutine)が、間隔ごとに、WebSocket の ping を送り、pong を待つ。待つ時間のうちに返らなければ、書き込みの繰り返しに知らせ、接続を閉じる(終了のフレームは、送らない。ADR-038)。
+   - 3つの時間(定期の知らせ 10秒、ping 15秒、pong を待つ時間 10秒)は、`wsaccept.Timings` にまとめ、main が、`DefaultTimings()` を、`NewHandler` に渡す。
 3. `wsdelivery` の `Deliver` は、`MessageEvent` を組み立て、参加者の、登録されている書き込み口のすべてに、渡す。端末への書き込みは、待たない。`MessageEvent` は、参加者2人の、識別名と表示名(`participantProfiles`)を含み、端末が開いている会話に依らず届いて、会話の一覧の変化を兼ねる(ADR-032)。
 4. ログイン状態が無効になると(ログアウト、同じブラウザでのログインし直し、有効期限)、`wsdelivery` が、書き込み口に、そのことを伝えて閉じ、`wsaccept` が、接続を、終了コード 4401 で閉じる。
-5. 接続が終わると、`wsaccept` が、`ConnectionKeeper.Close` を呼び、ユースケースが、`ConnectionRegistry.Unregister` を呼ぶ。
+5. 接続が終わると、`wsaccept` が、`ConnectionKeeper.Close` を呼び、ユースケースが、時刻の源から得た時刻を添えて、`ConnectionRegistry.Unregister` を呼ぶ。接続は、猶予の間にある接続になる。
+
+**プレゼンス**(ADR-039〜ADR-041)
+
+1. `Hub` が、判定した状態(オンラインの利用者)を持つ。利用者は、保たれている接続か、猶予の間にある接続を、1つ以上持つ間、オンラインである。判定した状態は、ポートの操作の中でだけ改め、改めた利用者を、届け終えていない利用者として持つ。
+2. 変化を届ける手順(`PresenceAnnouncer`)は、利用者を、識別子で読み(`UserDirectory.FindByID`)、宛先を読んで(`ListDirectPeers`)、`PresenceDelivery.Announce` を呼ぶ。読めなければ、届けず、変化は、届け終えていない利用者に残る。ログアウトと、ログインし直しは、失敗しても完了とし、変化を届ける手順の名前で、完了できなかったことを記録する(`attempt` の `failed`)。
+3. `Announce` と `Introduce` は、排他の制御の中で、判定した状態を読んで、`PresenceEvent` を組み立て、宛先の、登録されている書き込み口に渡す。期限を過ぎたログイン状態による接続には、届けずに、閉じる。
 
 **取得**(`GET /api/direct-conversations/{peer}/messages?before=<連番>`、`?after=<連番>`、`GET /api/direct-conversations?cursor=<位置>`)
 
@@ -212,7 +224,11 @@ compose.yaml  Makefile  .env.example  CLAUDE.md  README.md
 
 **片付け**(要求によらない)
 
-`adapter/schedule` が、起動の直後と、以後1分ごとに、`usecase.Housekeeper.Sweep` を呼びます。期限に達したログイン状態による接続を閉じ、期限を過ぎたログイン状態と、登録の申し込みを、保管先から消します。
+`adapter/schedule` が、起動の直後と、以後1分ごとに、`usecase.Housekeeper.Sweep` を呼びます。期限に達したログイン状態による接続を閉じ、期限を過ぎたログイン状態と、登録の申し込みを、保管先から消します。閉じた接続による、プレゼンスの変化は、次の、猶予の確認が届けます。
+
+**猶予の確認**(要求によらない)
+
+`adapter/schedule` が、もう1つの `Runner` で、起動の直後と、以後1秒ごと(`schedule.PresenceInterval`)に、`usecase.PresenceWatcher.Check` を呼びます。時刻の源の時刻で、猶予(`domain.PresenceGrace`。60秒)が過ぎた接続と、ログイン状態の期限を過ぎた、猶予の間にある接続を、数えなくし(`PresenceTracker.Expire`)、届け終えていない利用者の、すべてについて、変化を届ける手順を試みます。居なければ、保管先を読みません。
 
 ### 出来事の記録
 
@@ -220,16 +236,19 @@ compose.yaml  Makefile  .env.example  CLAUDE.md  README.md
 
 ### 状態の置き場所(PERF-3、WS-35、RL-39)
 
-1つのサーバーの中だけで保持する状態は、2つです。どちらも、ポートを実装する adapter の中にあり、内側の層は、この状態を知りません。
+1つのサーバーの中だけで保持する状態は、次の通りです。どれも、ポートを実装する adapter の中にあり、内側の層は、この状態を知りません。
 
 | 状態 | 置き場所 | 背後にあるポート |
 |---|---|---|
 | 接続中の端末、配信の宛先、接続とログイン状態の対応 | `adapter/wsdelivery` の `Hub` | `MessageDelivery`、`ConnectionRegistry`、`SessionConnections` |
+| 猶予の間にある接続(ログイン状態ごとの、最も新しい、終わった時刻)、判定した状態、届け終えていない利用者 | `adapter/wsdelivery` の `Hub`(上と同じ排他の制御) | `ConnectionRegistry`、`SessionConnections`、`PresenceTracker`、`PresenceDelivery` |
 | 上限の計数 | `adapter/ratelimit` の `Limiter` | `AttemptLimiter` |
 
 複数サーバー構成で要る、サーバーの間の中継と、計数の共有は、これらのポートの実装として加えられます(ADR-002、ADR-016)。本スライスは、単一のサーバーで動かし、その仕組みは作っていません。
 
-配信の adapter は、保持したログイン状態が有効かどうかを、domain の判定(`Session.ValidAt`)で確かめます。ポートを実装する adapter が、domain の判定を呼ぶ、例外です(ADR-020)。
+配信の adapter は、保持したログイン状態が有効かどうかを、domain の判定(`Session.ValidAt`)で、終わった接続を数えるかどうかを、`domain.CountsAfterEnd` で確かめます。ポートを実装する adapter が、domain の判定を呼ぶ、例外です(ADR-020、ADR-039)。
+
+サーバーの再起動では、これらの状態を失い、すべての利用者は、オフラインから始まります。
 
 操作(HTTP)の間に、サーバーが保持する、端末ごとの状態は、ありません。ログイン状態と、登録の申し込みは、保管先に置きます。会話、識別名、連絡先、送信の識別子の一意性、メッセージの順序、同時の登録の完了は、保管先の制約とトランザクションで保ちます(ADR-004、ADR-016)。
 
@@ -293,7 +312,7 @@ domain の層は、置いていません。業務の規則は、サーバーが�
 |---|---|---|
 | `AuthApi` | ログイン状態を確かめる、ログイン、ログアウト、登録の申し込み(端末の表示言語を受ける)、登録の完了 | `httpAuthApi.ts`(`fetch`)。表示言語は、通信の形式の値に詰め替えて(`wire.ts`)、要求の本文に添える |
 | `ChatApi` | 相手の特定、会話の一覧の取得(位置を受ける)、履歴の取得(位置を受ける。位置より前と、位置より後の2つ)、送信。ログイン状態の識別子を、要求ヘッダーで添える | `httpChatApi.ts`(`fetch`)。日時は、文字列と、協定世界時の起点からのマイクロ秒(数値)の両方にして渡す(`wire.ts`。ADR-032) |
-| `RealtimeChannel` | 接続の確立と終了。受信の開始、メッセージ(参加者2人の、識別名と表示名を含む)、切断(ログイン状態が無効になったことによるものかどうか)の通知 | `webSocketRealtime.ts`(ブラウザの `WebSocket`)。受信を開始した後、どのメッセージも届かない時間が、25秒(`SILENCE_LIMIT_MS`。サーバーの間隔と組になる値)を超えると、途絶えたと判定し、切断を通知してから、閉じる(ADR-034)。時間は、ブラウザのタイマーで数える |
+| `RealtimeChannel` | 接続の確立と終了。受信の開始(プレゼンスの一覧を運ぶ)、メッセージ(参加者2人の、識別名と表示名を含む)、プレゼンス、切断(ログイン状態が無効になったことによるものかどうか)の通知 | `webSocketRealtime.ts`(ブラウザの `WebSocket`)。プレゼンスの一覧の、形式に合わない要素は除き、形式に合わないプレゼンスの配信は、捨てる。ping と pong には、関わらない(ブラウザが返す)。受信を開始した後、どのメッセージも届かない時間が、25秒(`SILENCE_LIMIT_MS`。サーバーの間隔と組になる値)を超えると、途絶えたと判定し、切断を通知してから、閉じる(ADR-034)。時間は、ブラウザのタイマーで数える |
 | `EntryLink` | 案内の資格を、アドレスから読み取り、アドレスから除く | `locationEntryLink.ts`(`location.hash`、`history.replaceState`)。アプリを表示しているページのまま、アドレスの `#` より後が、案内の資格を持つ形に変わったときは、ページを読み込み直す(`hashchange`、`location.reload`) |
 | `Timer` | 時間の経過 | `browserTimer.ts` |
 | `SendIdSource` | 送信の識別子を作る | `cryptoSendIdSource.ts`(`crypto.randomUUID`) |
@@ -306,7 +325,7 @@ domain の層は、置いていません。業務の規則は、サーバーが�
 
 `ChatApp`(`src/application/chatApp.ts`)が、状態を持ち、変化を通知します。React には、依りません。ui は、`subscribe` と `getState` を、React の `useSyncExternalStore` につなぎます。
 
-振る舞いの規則(C-1〜C-33)は、`chatApp.ts` の先頭に挙げています。要点は、次の通りです。
+振る舞いの規則(C-1〜C-34)は、`chatApp.ts` の先頭に挙げています。要点は、次の通りです。
 
 - 端末の表示言語は、状態の一部である。`ChatApp` を作る時点で、ブラウザに保っていた値と、言語の設定から、1回だけ決める(`displayLanguage.ts`)。その後は、表示言語を選ぶ操作でだけ変わり、ログイン状態の始まりと終わりでは、変わらない。
 - 表示言語を選ぶ操作は、状態の表示言語だけを変え、選んだ言語を、ブラウザに保つ。ログイン状態、会話、相手の特定の結果、入力中の本文、案内の資格、結果を待っている操作には、触れない。保てなかった場合も、状態は、変える。同じブラウザの、ほかの端末には、知らせない(その端末は、次に開いたときに、保っていた値を読む)。
@@ -323,6 +342,8 @@ domain の層は、置いていません。業務の規則は、サーバーが�
 - 切断(リアルタイムの接続が切れた、途絶えた、最初の接続を確立できなかった)を検知すると、状態の `disconnected` を真にして、切断の表示を示し、操作なしに、接続を求め直す。待たずに試み、失敗が続くと、表の時間(1、2、4、8、16、30秒)を待つ。試みは、やめない。接続を求めてから10秒以内に、受信を開始できなければ、失敗とする。時間は、ポート `Timer` で数える。
 - 試みが、受信を開始する前に失敗すると、「現在のログイン状態を確かめる」操作を行い、ログインしていない、または、ログイン状態の識別子が異なれば、ログインを求める画面に切り替える(ADR-035)。
 - 切断中の試みが、受信を開始すると、復帰の取得(会話の一覧の先頭の1回分と、開いている会話の、履歴として取得した範囲の、最も新しい連番より後)を行い、すべて終えた時点で、`disconnected` を偽にする(復帰)。一覧は、取得した1回分に置き換え、履歴は、それまでのメッセージに加える。取得ごとに、10秒の時間の上限を設け、完了できなければ、表の時間を待って、やり直す。接続ごとに番号を持ち、前の接続からの通知は、捨てる。
+
+- 相手のプレゼンスは、状態の `presences`(相手の識別名ごとの、`'online'` か `'offline'`)に持つ。受信を開始するたびに、知らせの一覧で置き換え(復帰の回より前)、プレゼンスの通知で、その相手の分を改める。保持していない相手には、どちらとも示さない。ログイン状態の終わりで捨て、保存の仕組みには、置かない。ui は、一覧の項目の、識別名の後ろと、開いている会話の見出しの横に、文字で示す(`PresenceLabel.tsx`)。
 
 - 会話の一覧は、ログイン状態が始まった後、接続が受信を開始できたことの知らせを受けてから、先頭の1回分を取得する。続きは、利用者が求めたときに、応答が示した位置を添えて取得する。位置は、解釈しない。
 - 一覧の応答、配信、送信の完了の応答の、どれで届いた情報も、会話(相手の識別名)ごとに、連番が大きい方を採り、最後のメッセージの日時(マイクロ秒)が新しい順に並べ直す。同じ日時の間は、相手の識別名の順とする(ADR-032)。配信は、開いている会話に依らず、一覧に統合する。
@@ -341,7 +362,7 @@ domain の層は、置いていません。業務の規則は、サーバーが�
 |---|---|---|
 | 文を引く関数 | `catalog.ts` | キーの型(日本語の文言の一式から得る。存在しないキーは、型の検査で失敗する)、差し込み(`format`。印は、`{名前}`。文言に対して、1回だけ置き換える)、文を引く関数(`catalogText`) |
 | 表示言語を配る手段 | `useCatalog.ts` | 端末の表示言語(application の状態)を、React の Context で、部品に配る。部品は、`useCatalog()` で、表示言語と、文を引く関数 `t` を得る |
-| 種類から、キーを選ぶ関数 | `catalogKeys.ts` | 拒否の種類、完了できなかったこと、入力の項目、知らせから、キーを選ぶ。対応は、言語に依らない。拒否とエラーのキーは、`<まとまり>.error.<種類>` の形である |
+| 種類から、キーを選ぶ関数 | `catalogKeys.ts` | 拒否の種類、完了できなかったこと、入力の項目、知らせ、プレゼンスから、キーを選ぶ。対応は、言語に依らない。拒否とエラーのキーは、`<まとまり>.error.<種類>` の形である |
 | 日時の表記 | `dateTime.ts` | 端末の時刻の基準で、表示言語ごとの、固定の表記にする(ADR-025)。Intl は、使わない。サーバーの `smtpmail` と、同じ形を作る |
 | 表示言語を選ぶ部品 | `LanguageSwitcher.tsx`、`languageNames.ts` | 2つのボタンの組。選択肢の名前(「日本語」「English」)は、表示言語に依らず、`languageNames.ts` にだけ置く(日本語の文字の検査から除いた、1つのファイル) |
 
@@ -388,9 +409,9 @@ AWS上の検証環境は、まだありません。設置環境の構成(OPS-1)�
 | `make lint` | golangci-lint、ESLint、TypeScript の型の検査。依存規則は、含めない。ソースコードの文字列に、直接書かれた、日本語の文字(漢字、ひらがな、カタカナ)を検出する(サーバーは、gosmopolitan。テストのファイル、`cmd/server`、`adapter/postgres/pgtest` は、対象から除く。クライアントは、ESLint の no-restricted-syntax。テストのファイル、`src/main.tsx`、`src/application/testPorts.ts`、`src/ui/languageNames.ts` は、対象から除く。ADR-028) |
 | `make check-catalogs` | 日本語と英語の、文言の一式(`Makefile` の `CATALOG_DIRS` に挙げたディレクトリの、`ja.json` と `en.json`)が、揃っていること。一方にしかないキー、差し込みの印が異なる文言、日本語の文字を含む英語の文言を、検出する(`scripts/check-catalogs.go`)。違反は、検査の記録には、追記しない |
 | `make check-catalogs-selftest` | 文言の検査が、規則に違反する見本(`scripts/check-catalogs-samples/`。サーバーは、ビルドタグ `catalogcheck_sample` を付けたファイル。クライアントは、`src/ui/__catalogcheck__/`)を、すべて検出すること。差し込みと、日時の見本が、クライアントとサーバーで、同じ内容であること。検査のスクリプトの、差し込みの印の解釈が、差し込みの見本と一致すること |
-| `make test-server` | domain、usecase、adapter のテスト(`adapter/postgres` は、一覧と履歴の問い合わせが読んだ行の数を、`pg_stat_xact_user_tables` で確かめる)と、サーバーの振る舞いのテスト(`cmd/server`。実際の PostgreSQL を使い、秘密の計算も、実際に行う。時刻の源と、案内の送信は、差し替える。定期の知らせの間隔は、それを確かめるテストだけが、短い値を与える)。`smtpmail` のテストは、Mailpit を使う |
-| `make test-client` | application のテスト(ブラウザのAPIのない環境)と、adapter、ui、`tools/` のテスト(jsdom)。時刻の基準は、`Asia/Tokyo` に固定する(`vite.config.ts`)。application のテストは、時間を、テスト用の `Timer` で進め、adapter のテストは、Vitest の、時間を進める手段で進める(途絶えたことの判定)。画面のテストは、既存のもの(`App.test.tsx`)を、日本語の表示言語で行い、両方の表示言語で確かめるもの(`language.test.tsx`、画面のすべての文字の出どころを確かめる `screenTexts.test.tsx`)を、別に置く |
-| `make e2e` | サーバーとクライアントをつないだ動作(Playwright。Chromium)。案内は、Mailpit の API で読む。既存の経路は、日本語のブラウザ(言語の設定が `ja-JP`)で行い、届いた案内が、日本語であることを確かめる(表示言語を表す値の、サーバーとクライアントの食い違いを検出する)。英語のブラウザの経路が、1つある。会話の一覧と、遡る取得の経路が、1つある。開発者ツールが使う命令(`Network.emulateNetworkConditions`)で、タブをオフラインにして、切断の検知と、復帰を確かめる経路が、1つある(検知を待つため、25秒以上かかる。ADR-037)(上限は、すべて当たらない値で起動する) |
+| `make test-server` | domain、usecase、adapter のテスト(`adapter/postgres` は、一覧と履歴の問い合わせが読んだ行の数を、`pg_stat_xact_user_tables` で確かめる)と、サーバーの振る舞いのテスト(`cmd/server`。実際の PostgreSQL を使い、秘密の計算も、実際に行う。時刻の源と、案内の送信は、差し替える。定期の知らせと、ping の間隔、pong を待つ時間は、それを確かめるテストだけが、短い値を与える。猶予は、時刻の源を進め、猶予の確認を、直接に呼んで確かめる。接続の登録と解除は、そのまま呼び、接続の終わりの回数だけを数える)。`smtpmail` のテストは、Mailpit を使う |
+| `make test-client` | application のテスト(ブラウザのAPIのない環境)と、adapter、ui、`tools/` のテスト(jsdom)。時刻の基準は、`Asia/Tokyo` に固定する(`vite.config.ts`)。application のテストは、時間を、テスト用の `Timer` で進め、adapter のテストは、Vitest の、時間を進める手段で進める(途絶えたことの判定)。画面のテストは、既存のもの(`App.test.tsx`)を、日本語の表示言語で行い、両方の表示言語で確かめるもの(`language.test.tsx`、画面のすべての文字の出どころを確かめる `screenTexts.test.tsx`、プレゼンスの表示 `presence.test.tsx`)を、別に置く |
+| `make e2e` | サーバーとクライアントをつないだ動作(Playwright。Chromium)。案内は、Mailpit の API で読む。既存の経路は、日本語のブラウザ(言語の設定が `ja-JP`)で行い、届いた案内が、日本語であることを確かめる(表示言語を表す値の、サーバーとクライアントの食い違いを検出する)。英語のブラウザの経路が、1つある。会話の一覧と、遡る取得の経路が、1つある。開発者ツールが使う命令(`Network.emulateNetworkConditions`)で、タブをオフラインにして、切断の検知と、復帰を確かめる経路が、1つある(検知を待つため、25秒以上かかる。ADR-037)。プレゼンスが、会話の成立、ログアウト、ログイン、再読み込みで、操作なしに変わる経路が、1つある(時間を待つ経路は、通らない)(上限は、すべて当たらない値で起動する) |
 | `make secrets-scan` | リポジトリの履歴に、秘密が含まれないこと(gitleaks) |
 
 `main` に向けたPRでは、GitHub Actions(`.github/workflows/ci.yml`)が、2つのジョブを実行します。check は、`make check`(上の表の、`make e2e` を除くすべて)を、e2e は、`make e2e` を実行します。ジョブは、`make` の手順を呼ぶだけで、検査とテストの内容を持ちません。

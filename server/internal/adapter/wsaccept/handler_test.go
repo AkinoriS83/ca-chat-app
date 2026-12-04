@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/AkinoriS83/ca-chat-app/server/internal/application/usecase"
 )
 
 func TestHeaderHasToken(t *testing.T) {
@@ -49,7 +51,7 @@ func TestWriteError_HasOnlyCode(t *testing.T) {
 
 func TestNewHandler_RejectsInvalidAppOrigin(t *testing.T) {
 	for _, origin := range []string{"", "localhost:5173", "://"} {
-		if _, err := NewHandler(nil, origin, KeepaliveInterval, nil); err == nil {
+		if _, err := NewHandler(nil, origin, DefaultTimings(), nil); err == nil {
 			t.Errorf("正しくないオリジン(%q)を受け付けた", origin)
 		}
 	}
@@ -69,13 +71,46 @@ func TestKeepaliveInterval_IsFixed(t *testing.T) {
 	}
 }
 
-func TestNewHandler_RejectsInvalidKeepaliveInterval(t *testing.T) {
-	for _, interval := range []time.Duration{0, -time.Second} {
-		if _, err := NewHandler(nil, "http://localhost:5173", interval, nil); err == nil {
-			t.Errorf("正しくない間隔(%v)を受け付けた", interval)
+func TestNewHandler_RejectsInvalidTimings(t *testing.T) {
+	for _, change := range []func(*Timings){
+		func(t *Timings) { t.Keepalive = 0 },
+		func(t *Timings) { t.Keepalive = -time.Second },
+		func(t *Timings) { t.Ping = 0 },
+		func(t *Timings) { t.PongWait = 0 },
+	} {
+		timings := DefaultTimings()
+		change(&timings)
+		if _, err := NewHandler(nil, "http://localhost:5173", timings, nil); err == nil {
+			t.Errorf("正しくない時間(%+v)を受け付けた", timings)
 		}
 	}
-	if _, err := NewHandler(nil, "http://localhost:5173", time.Millisecond, nil); err != nil {
-		t.Errorf("正しい間隔を拒否した: %v", err)
+	if _, err := NewHandler(nil, "http://localhost:5173", Timings{Keepalive: time.Millisecond, Ping: time.Millisecond, PongWait: time.Millisecond}, nil); err != nil {
+		t.Errorf("正しい時間を拒否した: %v", err)
+	}
+}
+
+// ADR-038、DD-03、PS-04: ping の間隔と、pong を待つ時間を、値に固定する。2つの和は、29秒以下である。
+// 猶予を確かめる間隔との和(30秒以下)は、cmd/server のテストが確かめる(DD-13)。
+func TestPingTimings_AreFixed(t *testing.T) {
+	if PingInterval != 15*time.Second || PongWait != 10*time.Second {
+		t.Fatalf("ping の間隔か、pong を待つ時間が違う: %v, %v", PingInterval, PongWait)
+	}
+	if PingInterval+PongWait > 29*time.Second {
+		t.Fatalf("検知までの最長の時間が、29秒を超える: %v", PingInterval+PongWait)
+	}
+	if got := DefaultTimings(); got != (Timings{Keepalive: KeepaliveInterval, Ping: PingInterval, PongWait: PongWait}) {
+		t.Fatalf("既定の値が、定数と違う: %+v", got)
+	}
+}
+
+// ADR-040: 知らせは、プレゼンスの一覧を運ぶ。空の一覧は、空の配列として書く。
+func TestEncodeReady(t *testing.T) {
+	data, err := encodeReady(nil)
+	if err != nil || string(data) != `{"presences":[],"type":"ready"}` {
+		t.Fatalf("空の一覧の知らせが違う: %s, %v", data, err)
+	}
+	data, err = encodeReady([]usecase.PresenceView{{Handle: "Bob", Online: true}, {Handle: "carol", Online: false}})
+	if err != nil || string(data) != `{"presences":[{"handle":"Bob","online":true},{"handle":"carol","online":false}],"type":"ready"}` {
+		t.Fatalf("知らせが違う: %s, %v", data, err)
 	}
 }

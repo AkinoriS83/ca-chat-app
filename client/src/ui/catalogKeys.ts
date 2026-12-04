@@ -1,4 +1,4 @@
-import type { FormError, InputField, RejectionCode, SignedOutNotice } from '../application/model'
+import type { FormError, InputField, Presence, RejectionCode, SignedOutNotice } from '../application/model'
 import type { CatalogKey } from './catalog'
 
 // サーバーが拒否した理由(code)、完了できなかったこと、入力の項目、知らせから、文言のキーを選ぶ。
@@ -135,4 +135,9 @@ export function noticeKey(notice: SignedOutNotice): CatalogKey {
     case 'signupCompleted':
       return 'notice.signupCompleted'
   }
+}
+
+/** 相手のプレゼンス(PS-16)。 */
+export function presenceKey(presence: Presence): CatalogKey {
+  return presence === 'online' ? 'presence.online' : 'presence.offline'
 }

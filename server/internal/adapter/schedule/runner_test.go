@@ -14,7 +14,7 @@ func TestRun(t *testing.T) {
 	third := make(chan struct{})
 	runner := &Runner{
 		interval: 5 * time.Millisecond,
-		sweep: func(context.Context) error {
+		call: func(context.Context) error {
 			if calls.Add(1) == 3 {
 				close(third)
 			}
@@ -47,7 +47,7 @@ func TestRun_SweepsImmediately(t *testing.T) {
 	first := make(chan struct{}, 1)
 	runner := &Runner{
 		interval: time.Hour,
-		sweep: func(context.Context) error {
+		call: func(context.Context) error {
 			first <- struct{}{}
 			return nil
 		},
@@ -66,5 +66,12 @@ func TestRun_SweepsImmediately(t *testing.T) {
 func TestInterval(t *testing.T) {
 	if Interval != time.Minute {
 		t.Fatalf("片付けの間隔が違う: %v", Interval)
+	}
+}
+
+// ADR-039、DD-13: 猶予を確かめる間隔は、1秒である。
+func TestPresenceInterval(t *testing.T) {
+	if PresenceInterval != time.Second {
+		t.Fatalf("猶予を確かめる間隔が違う: %v", PresenceInterval)
 	}
 }

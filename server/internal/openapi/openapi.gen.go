@@ -117,6 +117,21 @@ func (e MessageEventType) Valid() bool {
 	}
 }
 
+// Defines values for PresenceEventType.
+const (
+	PresenceEventTypePresence PresenceEventType = "presence"
+)
+
+// Valid indicates whether the value is a known member of the PresenceEventType enum.
+func (e PresenceEventType) Valid() bool {
+	switch e {
+	case PresenceEventTypePresence:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ReadyEventType.
 const (
 	Ready ReadyEventType = "ready"
@@ -247,9 +262,33 @@ type MessageList struct {
 	Messages []Message `json:"messages"`
 }
 
+// Presence 利用者のプレゼンス。識別名と、オンラインかどうかだけを持つ(PS-13)。
+// 前後を判定するための値と、日時を持たない
+type Presence struct {
+	// Handle 識別名。登録した通りの、大文字と小文字
+	Handle string `json:"handle"`
+
+	// Online オンラインであるか
+	Online bool `json:"online"`
+}
+
+// PresenceEvent プレゼンスの配信(ADR-040)
+type PresenceEvent struct {
+	// Presence 利用者のプレゼンス。識別名と、オンラインかどうかだけを持つ(PS-13)。
+	// 前後を判定するための値と、日時を持たない
+	Presence Presence          `json:"presence"`
+	Type     PresenceEventType `json:"type"`
+}
+
+// PresenceEventType defines model for PresenceEvent.Type.
+type PresenceEventType string
+
 // ReadyEvent 受信を開始できたことの知らせ
 type ReadyEvent struct {
-	Type ReadyEventType `json:"type"`
+	// Presences プレゼンスの一覧。接続した利用者と、成立した会話を共有する、すべての利用者を含む。分割しない。
+	// 利用者自身は、含めない。順は、定めない。該当する利用者が居なければ、空の配列である(ADR-040)
+	Presences []Presence     `json:"presences"`
+	Type      ReadyEventType `json:"type"`
 }
 
 // ReadyEventType defines model for ReadyEvent.Type.
@@ -447,6 +486,40 @@ func (t *ServerEvent) MergeKeepaliveEvent(v KeepaliveEvent) error {
 	return err
 }
 
+// AsPresenceEvent returns the union data inside the ServerEvent as a PresenceEvent
+func (t ServerEvent) AsPresenceEvent() (PresenceEvent, error) {
+	var body PresenceEvent
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromPresenceEvent overwrites any union data inside the ServerEvent as the provided PresenceEvent
+func (t *ServerEvent) FromPresenceEvent(v PresenceEvent) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"presence"}`))
+	t.union = b
+	return err
+}
+
+// MergePresenceEvent performs a merge with any union data inside the ServerEvent, using the provided PresenceEvent
+func (t *ServerEvent) MergePresenceEvent(v PresenceEvent) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"presence"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t ServerEvent) Discriminator() (string, error) {
 	var discriminator struct {
 		Discriminator string `json:"type"`
@@ -465,6 +538,8 @@ func (t ServerEvent) ValueByDiscriminator() (interface{}, error) {
 		return t.AsKeepaliveEvent()
 	case "message":
 		return t.AsMessageEvent()
+	case "presence":
+		return t.AsPresenceEvent()
 	case "ready":
 		return t.AsReadyEvent()
 	default:

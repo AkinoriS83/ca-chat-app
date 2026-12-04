@@ -68,7 +68,7 @@ async function findAndOpen(context: Context, name: keyof typeof users): Promise<
 /** alice として、bob との会話を開き、履歴を取得し終えた状態にする。 */
 async function openConversation(history = [] as ReturnType<typeof message>[]) {
   const context = await signedIn()
-  await happen(() => context.realtime.latest.listener.onReady())
+  await happen(() => context.realtime.latest.listener.onReady([]))
   await findAndOpen(context, 'bob')
   await happen(() => context.api.historyCalls[0]?.resolve({ kind: 'loaded', messages: history, hasOlder: false }))
   return context
@@ -356,7 +356,7 @@ describe('ログアウトと、ログイン状態の終わり(RL-17、RL-19、RL
     await happen(() => asAlice.listener.onClosed(true))
 
     await loginAs(context, 'carol')
-    await happen(() => context.realtime.latest.listener.onReady())
+    await happen(() => context.realtime.latest.listener.onReady([]))
     await findAndOpen(context, 'bob')
     await happen(() => {
       asAlice.listener.onMessage(delivery([alice, bob], message(2, bob, '前の接続に届いた')))
@@ -373,7 +373,7 @@ describe('ログアウトと、ログイン状態の終わり(RL-17、RL-19、RL
 describe('相手の特定(RL-24〜RL-26、RL-31)', () => {
   it('識別名を入力して探すと、相手の識別名(登録した通り)と表示名を示す。会話は、開くまで、示さない', async () => {
     const { api, realtime } = await signedIn()
-    await happen(() => realtime.latest.listener.onReady())
+    await happen(() => realtime.latest.listener.onReady([]))
 
     fill('相手の識別名', 'BOB_SMITH')
     click('探す')
@@ -410,7 +410,7 @@ describe('相手の特定(RL-24〜RL-26、RL-31)', () => {
 
   it('履歴の取得が、上限によって拒否された場合は、理由を示す(RL-31)', async () => {
     const context = await signedIn()
-    await happen(() => context.realtime.latest.listener.onReady())
+    await happen(() => context.realtime.latest.listener.onReady([]))
     await findAndOpen(context, 'bob')
 
     await happen(() => context.api.historyCalls[0]?.resolve({ kind: 'rejected', code: 'rate_limited' }))
@@ -426,7 +426,7 @@ describe('画面の構造やプログラムとして解釈されうる表示名�
     const evil = { handle: 'evil_user', displayName: markup }
     const { auth, api, realtime, container } = renderApp()
     await happen(() => auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: { sessionId: 's', user: evil } }))
-    await happen(() => realtime.latest.listener.onReady())
+    await happen(() => realtime.latest.listener.onReady([]))
 
     expect(screen.getByTestId('current-user').textContent).toBe(markup)
 
@@ -459,7 +459,7 @@ describe('会話', () => {
 
   it('取得中であることを示す', async () => {
     const context = await signedIn()
-    await happen(() => context.realtime.latest.listener.onReady())
+    await happen(() => context.realtime.latest.listener.onReady([]))
 
     await findAndOpen(context, 'bob')
 
@@ -511,7 +511,7 @@ describe('会話', () => {
   it('履歴を取得できなかった場合は、そのことと、「取得し直す」ボタンを示す', async () => {
     const context = await signedIn()
     const { api, realtime } = context
-    await happen(() => realtime.latest.listener.onReady())
+    await happen(() => realtime.latest.listener.onReady([]))
     await findAndOpen(context, 'bob')
     await happen(() => api.historyCalls[0]?.resolve({ kind: 'failed' }))
 
@@ -787,7 +787,7 @@ describe('切断からの復帰(RC-01、RC-05、RC-11、RC-15)', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: '送信' }).disabled).toBe(false)
 
     // 受信を開始しても、復帰の取得を終えるまでは、除かない(RC-05)。
-    await happen(() => context.realtime.latest.listener.onReady())
+    await happen(() => context.realtime.latest.listener.onReady([]))
     expect(disconnectedBanner()).not.toBeNull()
     await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: [], nextCursor: null }))
     expect(disconnectedBanner()).not.toBeNull()
@@ -809,7 +809,7 @@ describe('切断からの復帰(RC-01、RC-05、RC-11、RC-15)', () => {
   it('RC-11: 復帰の取得が、認証の拒否のほかの拒否を受けると、メッセージの並びの後ろに、理由を示す', async () => {
     const context = await openConversation([message(1, bob, 'hello')])
     await happen(() => context.realtime.latest.listener.onClosed(false))
-    await happen(() => context.realtime.latest.listener.onReady())
+    await happen(() => context.realtime.latest.listener.onReady([]))
     await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: [], nextCursor: null }))
     await happen(() => context.api.afterCalls.at(-1)?.resolve({ kind: 'rejected', code: 'rate_limited' }))
 

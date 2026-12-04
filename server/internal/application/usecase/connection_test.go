@@ -13,7 +13,7 @@ func TestAccept_RegistersConnectionWithSession(t *testing.T) {
 	w := newWorld().loginAll()
 	sink := &fakeSink{}
 
-	if err := w.connectionKeeper().Accept(context.Background(), AcceptConnectionInput{Actor: as("alice"), Source: source, Connection: sink}); err != nil {
+	if _, err := w.connectionKeeper().Accept(context.Background(), AcceptConnectionInput{Actor: as("alice"), Source: source, Connection: sink}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -34,7 +34,7 @@ func TestAccept_RejectsUnauthenticatedWithoutRegistering(t *testing.T) {
 		for _, actor := range []Actor{as(""), as("mallory"), {Credential: as("alice").Credential, SessionID: as("bob").SessionID}} {
 			w := newWorld().loginAll()
 
-			err := w.connectionKeeper().Accept(context.Background(), AcceptConnectionInput{Actor: actor, Source: source, Malformed: malformed, Connection: &fakeSink{}})
+			_, err := w.connectionKeeper().Accept(context.Background(), AcceptConnectionInput{Actor: actor, Source: source, Malformed: malformed, Connection: &fakeSink{}})
 
 			requireRejection(t, err, Unauthenticated)
 			if len(w.registry.registered) != 0 {
@@ -49,10 +49,10 @@ func TestAccept_RejectsUnauthenticatedWithoutRegistering(t *testing.T) {
 func TestAccept_RejectsMalformedAfterAuthentication(t *testing.T) {
 	w := newWorld().loginAll()
 
-	err := w.connectionKeeper().Accept(context.Background(), AcceptConnectionInput{Actor: as("alice"), Source: source, Malformed: true, Connection: &fakeSink{}})
+	_, err := w.connectionKeeper().Accept(context.Background(), AcceptConnectionInput{Actor: as("alice"), Source: source, Malformed: true, Connection: &fakeSink{}})
 
 	requireRejection(t, err, InvalidInput)
-	if len(w.registry.registered) != 0 || len(w.registry.unregistered) != 0 {
+	if len(w.registry.registered) != 0 || len(w.registry.unregistered) != 0 || len(w.registry.canceled) != 0 {
 		t.Fatal("形式に合わない要求の接続を、登録した")
 	}
 }
@@ -66,14 +66,18 @@ func TestAccept_SessionRevokedBetweenVerificationAndRegistration(t *testing.T) {
 		delete(w.sessions.byCredential, as("alice").Credential)
 	}
 
-	err := w.connectionKeeper().Accept(context.Background(), AcceptConnectionInput{Actor: as("alice"), Source: source, Connection: sink})
+	_, err := w.connectionKeeper().Accept(context.Background(), AcceptConnectionInput{Actor: as("alice"), Source: source, Connection: sink})
 
 	requireRejection(t, err, Unauthenticated)
 	if len(w.registry.registered) != 0 {
 		t.Fatal("無効なログイン状態の接続が、登録されたまま残った")
 	}
-	if len(w.registry.unregistered) != 1 || w.registry.unregistered[0] != port.ConnectionSink(sink) {
-		t.Fatalf("登録を解いた接続が違う: %v", w.registry.unregistered)
+	// PS-05、DD-17: 登録の取り消しであり、接続の終わりではない(猶予に入れない)。
+	if len(w.registry.canceled) != 1 || w.registry.canceled[0] != port.ConnectionSink(sink) || len(w.registry.unregistered) != 0 {
+		t.Fatalf("登録を取り消した接続が違う: %v, %v", w.registry.canceled, w.registry.unregistered)
+	}
+	if len(w.presence.announced) != 0 {
+		t.Fatal("無効になったログイン状態による接続のために、オンラインを届けた")
 	}
 }
 
@@ -83,7 +87,7 @@ func TestAccept_SessionStoreFailure(t *testing.T) {
 		w := newWorld().loginAll()
 		w.sessions.failFindFrom = failFrom
 
-		err := w.connectionKeeper().Accept(context.Background(), AcceptConnectionInput{Actor: as("alice"), Source: source, Connection: &fakeSink{}})
+		_, err := w.connectionKeeper().Accept(context.Background(), AcceptConnectionInput{Actor: as("alice"), Source: source, Connection: &fakeSink{}})
 
 		requireFailure(t, err)
 		if len(w.registry.registered) != 0 {
@@ -98,7 +102,7 @@ func TestClose_UnregistersConnection(t *testing.T) {
 	keeper := w.connectionKeeper()
 	sink := &fakeSink{}
 	ctx := context.Background()
-	if err := keeper.Accept(ctx, AcceptConnectionInput{Actor: as("alice"), Source: source, Connection: sink}); err != nil {
+	if _, err := keeper.Accept(ctx, AcceptConnectionInput{Actor: as("alice"), Source: source, Connection: sink}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -109,5 +113,9 @@ func TestClose_UnregistersConnection(t *testing.T) {
 	}
 	if len(w.registry.unregistered) != 1 || w.registry.unregistered[0] != port.ConnectionSink(sink) {
 		t.Fatalf("登録を解いた接続が違う: %v", w.registry.unregistered)
+	}
+	// ADR-039: 接続の終わりの時刻は、時刻の源から得る。
+	if !w.registry.unregisterAt[0].Equal(w.clock.now) {
+		t.Fatalf("接続の終わりの時刻が違う: %v", w.registry.unregisterAt)
 	}
 }

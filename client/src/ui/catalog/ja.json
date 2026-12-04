@@ -26,6 +26,8 @@
   "notice.sessionEnded": "ログインし直してください(ログイン状態が、無効になりました)。",
   "notice.signupRequested": "案内を送りました。届いた案内に従って、登録を続けてください。",
   "notice.signupCompleted": "登録を完了しました。登録した連絡先と、秘密で、ログインしてください。",
+  "presence.online": "オンライン",
+  "presence.offline": "オフライン",
   "auth.toLogin": "ログインの画面へ",
   "signupRequest.title": "登録の申し込み",
   "signupRequest.lead": "連絡先に、登録を続けるための案内を送ります。",

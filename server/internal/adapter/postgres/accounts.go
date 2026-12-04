@@ -55,6 +55,24 @@ func (s *Store) FindByHandle(ctx context.Context, handle domain.Handle) (domain.
 	return toUser(row.ID, row.Handle, row.DisplayName), true, nil
 }
 
+// FindByID は、識別子が一致する利用者を探す。
+func (s *Store) FindByID(ctx context.Context, id domain.UserID) (domain.User, bool, error) {
+	const op = "find user by id"
+
+	userID, err := toUUID(string(id))
+	if err != nil {
+		return domain.User{}, false, newOpError(op, err)
+	}
+	row, err := sqlcgen.New(s.pool).FindUserByID(ctx, userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, false, nil
+	}
+	if err != nil {
+		return domain.User{}, false, newOpError(op, err)
+	}
+	return toUser(row.ID, row.Handle, row.DisplayName), true, nil
+}
+
 // FindByContact は、連絡先が一致する利用者と、保管した秘密を探す。
 func (s *Store) FindByContact(ctx context.Context, contact domain.Contact) (domain.User, domain.SecretHash, bool, error) {
 	row, err := sqlcgen.New(s.pool).FindUserByContact(ctx, contact.String())

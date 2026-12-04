@@ -23,6 +23,8 @@ type ports struct {
 	Delivery      port.MessageDelivery
 	Registry      port.ConnectionRegistry
 	Connections   port.SessionConnections
+	Tracker       port.PresenceTracker
+	Presence      port.PresenceDelivery
 	Credentials   port.CredentialSource
 	Hasher        port.SecretHasher
 	CommonSecrets port.CommonSecretList
@@ -39,6 +41,9 @@ type assembled struct {
 	// Housekeeper は、片付けのユースケースである。main は、一定の間隔で呼ぶ adapter に渡す。
 	// テストは、直接に呼ぶ。
 	Housekeeper *usecase.Housekeeper
+	// PresenceWatcher は、猶予を確かめるユースケースである。main は、一定の間隔で呼ぶ adapter に渡す。
+	// テストは、時刻の源を進めて、直接に呼ぶ(DD-12)。
+	PresenceWatcher *usecase.PresenceWatcher
 }
 
 // assemble は、ポートの実装、上限の値、ログの出力先を受け取って、ユースケースと、サーバーの http.Handler を組み立てる。
@@ -46,27 +51,31 @@ type assembled struct {
 // main は、組み立てだけを行う。adapter には、そのパッケージが import してよい層のものだけを渡す(ADR-005)。
 // ユースケースを呼ぶ adapter(httpapi、wsaccept、schedule)には、ユースケースだけを渡し、ポートの実装を渡さない。
 // logger は、接続への書き込みの失敗を出力する、接続の受け付けの adapter だけが受け取る(ADR-021)。
-// keepaliveInterval は、定期の知らせの間隔である(ADR-034)。main は、wsaccept.KeepaliveInterval を渡す。
-// サーバーの振る舞いのテストは、定期の知らせを確かめるものだけが、短い値を渡す(10秒を待たずに、確かめるためである)。
-func assemble(p ports, limits domain.LimitRules, appOrigin string, keepaliveInterval time.Duration, logger *slog.Logger) (assembled, error) {
+// timings は、定期の知らせの間隔、ping の間隔、pong を待つ時間である(ADR-034、ADR-038)。main は、
+// wsaccept.DefaultTimings() を渡す。サーバーの振る舞いのテストは、定期の知らせと、途絶えた接続の検知を確かめる
+// ものだけが、短い値を渡す(定めた時間を待たずに、確かめるためである)。
+func assemble(p ports, limits domain.LimitRules, appOrigin string, timings wsaccept.Timings, logger *slog.Logger) (assembled, error) {
 	// ログイン状態の確認は、1つにまとめ、認証を要するユースケースに渡す(ADR-019)。
 	gate := usecase.NewSessionGate(p.Sessions, p.Clock)
+	// プレゼンスの変化を届ける手順も、1つにまとめ、ログアウト、ログインし直し、猶予の確認に渡す(DD-15)。
+	announcer := usecase.NewPresenceAnnouncer(p.Users, p.Reader, p.Presence, p.Clock)
 
 	usecases := httpapi.Usecases{
 		SignupRequester: usecase.NewSignupRequester(p.Users, p.Signups, p.Credentials, p.Notices, p.Limiter, limits, p.Clock, p.Events),
 		SignupCompleter: usecase.NewSignupCompleter(p.Signups, p.CommonSecrets, p.Hasher, p.Tx, p.Limiter, limits, p.Clock, p.Events),
-		Authenticator:   usecase.NewAuthenticator(p.Users, p.Hasher, p.Sessions, p.Connections, p.Credentials, p.Limiter, limits, p.Clock, p.Events),
-		SessionKeeper:   usecase.NewSessionKeeper(gate, p.Sessions, p.Connections, p.Clock, p.Events),
+		Authenticator:   usecase.NewAuthenticator(p.Users, p.Hasher, p.Sessions, p.Connections, announcer, p.Credentials, p.Limiter, limits, p.Clock, p.Events),
+		SessionKeeper:   usecase.NewSessionKeeper(gate, p.Sessions, p.Connections, announcer, p.Clock, p.Events),
 		PeerFinder:      usecase.NewPeerFinder(gate, p.Users, p.Reader, p.Limiter, limits, p.Clock, p.Events),
-		MessageSender:   usecase.NewMessageSender(gate, p.Users, p.Reader, p.Tx, p.Delivery, p.Limiter, limits, p.Clock, p.Events),
+		MessageSender:   usecase.NewMessageSender(gate, p.Users, p.Reader, p.Tx, p.Delivery, p.Presence, p.Limiter, limits, p.Clock, p.Events),
 		HistoryReader:   usecase.NewHistoryReader(gate, p.Users, p.Reader, p.Limiter, limits, p.Clock, p.Events),
 
 		ConversationLister: usecase.NewConversationLister(gate, p.Reader, p.Events),
 	}
-	keeper := usecase.NewConnectionKeeper(gate, p.Registry, p.Events)
+	keeper := usecase.NewConnectionKeeper(gate, p.Registry, p.Reader, p.Tracker, p.Presence, p.Clock, p.Events)
 	housekeeper := usecase.NewHousekeeper(p.Connections, p.Sessions, p.Signups, p.Clock, p.Events)
+	watcher := usecase.NewPresenceWatcher(p.Tracker, announcer, p.Clock, p.Events)
 
-	realtime, err := wsaccept.NewHandler(keeper, appOrigin, keepaliveInterval, logger)
+	realtime, err := wsaccept.NewHandler(keeper, appOrigin, timings, logger)
 	if err != nil {
 		return assembled{}, err
 	}
@@ -84,7 +93,7 @@ func assemble(p ports, limits domain.LimitRules, appOrigin string, keepaliveInte
 		return assembled{}, err
 	}
 	handler := requireAppHost(httpapi.RequireAppOrigin(appOrigin)(httpapi.RequireCanonicalPath(mux)))
-	return assembled{Handler: handler, Housekeeper: housekeeper}, nil
+	return assembled{Handler: handler, Housekeeper: housekeeper, PresenceWatcher: watcher}, nil
 }
 
 // newHTTPServer は、handler を使う http.Server を作る。

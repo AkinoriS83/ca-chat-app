@@ -58,7 +58,7 @@ type ScreenProps = {
 
 /** 1つの画面を、ログイン状態によって切り替える(ログイン、登録の申し込み、登録の完了、チャット)。 */
 function Screen({ app, state }: ScreenProps) {
-  const { session, peerSearch, conversation, conversations, disconnected } = state
+  const { session, peerSearch, conversation, conversations, disconnected, presences } = state
   const { t } = useCatalog()
 
   switch (session.kind) {
@@ -134,6 +134,7 @@ function Screen({ app, state }: ScreenProps) {
           <PeerFinder search={peerSearch} opened={opened} onFind={app.findPeer} onOpen={app.openFoundPeer} />
           <ConversationList
             list={conversations}
+            presences={presences}
             opened={opened}
             onOpen={app.openConversation}
             onLoadMore={app.loadMoreConversations}
@@ -145,6 +146,7 @@ function Screen({ app, state }: ScreenProps) {
             <ConversationView
               self={session.user}
               conversation={conversation}
+              presence={presences.get(conversation.peer.handle) ?? null}
               onResend={app.resend}
               onRetryHistory={app.retryHistory}
               onLoadOlder={app.loadOlderMessages}

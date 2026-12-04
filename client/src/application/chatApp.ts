@@ -11,6 +11,7 @@ import type {
   FormError,
   Outgoing,
   PeerSearch,
+  Presence,
   RejectionCode,
   SessionState,
   SignedOutNotice,
@@ -21,7 +22,7 @@ import type { ChatApi, SendResult } from './port/chatApi'
 import type { DisplayLanguageStore } from './port/displayLanguageStore'
 import type { EntryLink } from './port/entryLink'
 import type { LanguagePreferences } from './port/languagePreferences'
-import type { DeliveredMessage, RealtimeChannel, RealtimeConnection } from './port/realtimeChannel'
+import type { DeliveredMessage, PeerPresence, RealtimeChannel, RealtimeConnection } from './port/realtimeChannel'
 import type { SendIdSource } from './port/sendIdSource'
 import type { Timer } from './port/timer'
 
@@ -72,8 +73,24 @@ type Kept = { draft: string; outgoing: Outgoing[]; rejection: RejectionCode | nu
 
 const noPeerSearch: PeerSearch = { pending: false, found: null, error: null }
 
+/** 保持していないプレゼンス(C-1、C-34)。 */
+const noPresences: ReadonlyMap<string, Presence> = new Map()
+
 /** 会話の一覧の、最初の値(C-23)。 */
 const initialConversations: ConversationListState = { status: 'loading', entries: [], more: 'unknown' }
+
+/** 2つのプレゼンスの保持が、同じ内容であるかを返す。 */
+function samePresences(a: ReadonlyMap<string, Presence>, b: ReadonlyMap<string, Presence>): boolean {
+  if (a.size !== b.size) {
+    return false
+  }
+  for (const [handle, presence] of a) {
+    if (b.get(handle) !== presence) {
+      return false
+    }
+  }
+  return true
+}
 
 /** 完了したメッセージと、その相手から、一覧の項目を作る。 */
 function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
@@ -92,8 +109,8 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  * 振る舞いの規則は、次の通りである。コメントとテストは、この番号(C-1 など)で参照する。
  * C-2〜C-12 の「利用者」は、ログイン中の利用者を指す。
  *
- * - C-1(RL-19、RL-41、CH-26、RC-06、RC-17): ログイン状態の終わりでは、接続を閉じ、会話、相手の特定の結果、
- *   入力中の本文、会話の一覧と、続きを始める位置、会話ごとに保つ内容(C-33)、ログイン状態の識別子を捨て、
+ * - C-1(RL-19、RL-20、RL-41、CH-26、RC-06、RC-17): ログイン状態の終わりでは、接続を閉じ、会話、相手の特定の結果、
+ *   入力中の本文、会話の一覧と、続きを始める位置、会話ごとに保つ内容(C-33)、プレゼンス(C-34)、ログイン状態の識別子を捨て、
  *   ログインを求める画面に切り替える。待っている再接続の試みと、時間の計測を、すべてやめ、復帰の回を捨てる
  *   (C-28〜C-30)。それより前の、接続、一覧の取得、履歴の取得、送信、相手の特定、確かめる操作に対して、
  *   後から届いた結果は、すべて捨てる。表示言語は、捨てない(C-20)。
@@ -234,6 +251,16 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  *   通りに、そうでなければ、保っている内容に、同じ規則で反映する(完了は、outgoing を除き、メッセージは、加えない)。
  *   送信の試行は、会話を切り替えても、捨てない。保っている内容は、一覧にも、状態にも、出さない。保存の仕組みには、
  *   置かない。
+ *
+ * C-34 は、「プレゼンス」の仕様と、ADR-040 による。
+ *
+ * - C-34(PS-07〜PS-10、PS-14、ADR-040): 今の接続が、受信を開始するたびに(最初の接続、再接続のどちらも)、
+ *   presences を、届いた一覧で、置き換える。一覧にない相手の分は、持たない。置き換えは、復帰の回を始める前に行う。
+ *   今の接続からの、プレゼンスの通知を受けたら、その識別名の分を、届いた通りに改める(一覧と会話にない相手の分も、
+ *   保持する。メッセージの配信と、順が前後しうるため)。切断している間は、変えない。前の接続からの通知は、捨てる
+ *   (C-28)。同じ内容であれば、状態を変えない。一覧の取得、復帰の置き換え(C-32)、会話を開く操作では、変えない。
+ *   知らせを受ける前と、切断中に成立した会話の相手は、保持していない相手であり、どちらとも示さない(PS-10)。
+ *   保存の仕組みには、置かない。
  */
 export class ChatApp {
   private readonly ports: ChatAppPorts
@@ -337,6 +364,7 @@ export class ChatApp {
       conversations: initialConversations,
       peerSearch: noPeerSearch,
       conversation: null,
+      presences: noPresences,
     }
   }
 
@@ -739,6 +767,7 @@ export class ChatApp {
       conversations: initialConversations,
       peerSearch: noPeerSearch,
       conversation: null,
+      presences: noPresences,
     })
 
     // C-23: 一覧の先頭は、接続が ready を受けた後に取得する。接続が、確立の途中で失敗した場合も、取得する。
@@ -759,6 +788,7 @@ export class ChatApp {
       conversations: initialConversations,
       peerSearch: noPeerSearch,
       conversation: null,
+      presences: noPresences,
     })
   }
 
@@ -816,14 +846,21 @@ export class ChatApp {
       this.connectionLost(false)
     })
     const connection = this.ports.realtime.connect(sessionId, {
-      onReady: () => {
+      onReady: (presences) => {
         if (isCurrent() && this.link === 'connecting') {
+          // C-34: 保持するプレゼンスを、届いた一覧で置き換える。復帰の回を始める前に行う。
+          this.replacePresences(presences)
           this.connectionReady()
         }
       },
       onMessage: (delivered) => {
         if (isCurrent()) {
           this.receiveDelivery(delivered)
+        }
+      },
+      onPresence: (presence) => {
+        if (isCurrent()) {
+          this.receivePresence(presence)
         }
       },
       onClosed: (sessionEnded) => {
@@ -841,6 +878,30 @@ export class ChatApp {
     if (isCurrent()) {
       this.connection = connection
     }
+  }
+
+  // ---- プレゼンス(C-34) ----
+
+  /** C-34: 保持するプレゼンスを、受信を開始した接続の知らせが運んだ一覧で、置き換える。 */
+  private replacePresences(presences: PeerPresence[]): void {
+    const next = new Map<string, Presence>()
+    for (const p of presences) {
+      next.set(p.handle, p.presence)
+    }
+    if (samePresences(this.state.presences, next)) {
+      return
+    }
+    this.setState({ ...this.state, presences: next })
+  }
+
+  /** C-34: プレゼンスの配信で、その識別名の分を、届いた通りに改める。一覧と会話にない相手の分も、保持する。 */
+  private receivePresence(presence: PeerPresence): void {
+    if (this.state.presences.get(presence.handle) === presence.presence) {
+      return
+    }
+    const next = new Map(this.state.presences)
+    next.set(presence.handle, presence.presence)
+    this.setState({ ...this.state, presences: next })
   }
 
   /** 今の接続が、受信を開始した。 */

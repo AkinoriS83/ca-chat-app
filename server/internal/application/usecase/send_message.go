@@ -18,6 +18,7 @@ type MessageSender struct {
 	reader   port.ConversationReader
 	tx       port.Transactor
 	delivery port.MessageDelivery
+	presence port.PresenceDelivery
 	limiter  port.AttemptLimiter
 	rules    domain.LimitRules
 	clock    port.Clock
@@ -25,13 +26,14 @@ type MessageSender struct {
 }
 
 // NewMessageSender は、MessageSender を作る。
-func NewMessageSender(gate *SessionGate, users port.UserDirectory, reader port.ConversationReader, tx port.Transactor, delivery port.MessageDelivery, limiter port.AttemptLimiter, rules domain.LimitRules, clock port.Clock, events port.EventRecorder) *MessageSender {
+func NewMessageSender(gate *SessionGate, users port.UserDirectory, reader port.ConversationReader, tx port.Transactor, delivery port.MessageDelivery, presence port.PresenceDelivery, limiter port.AttemptLimiter, rules domain.LimitRules, clock port.Clock, events port.EventRecorder) *MessageSender {
 	return &MessageSender{
 		gate:     gate,
 		resolver: &peerResolver{users: users, reader: reader, limiter: limiter, rules: rules, clock: clock},
 		reader:   reader,
 		tx:       tx,
 		delivery: delivery,
+		presence: presence,
 		limiter:  limiter,
 		rules:    rules,
 		clock:    clock,
@@ -122,6 +124,11 @@ func (s *MessageSender) Send(ctx context.Context, in SendMessageInput) (out Send
 
 	// 配信は、保管が確定した後に行う。配信の時点で、期限を過ぎたログイン状態による接続には、届かない。
 	s.delivery.Deliver(ctx, s.clock.Now(), []domain.User{actor, peer}, stored)
+	// 会話が成立した場合は、双方の端末に、相手のプレゼンスを届ける(ADR-040)。保管済みのメッセージの送り直しは、
+	// ここを通らない。
+	if stored.First() {
+		s.presence.Introduce(ctx, s.clock.Now(), actor, peer)
+	}
 
 	view, err := toMessageView(stored, actor, peer)
 	if err != nil {

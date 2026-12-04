@@ -81,7 +81,7 @@ async function atLogin({ auth }: AppContext): Promise<void> {
 
 async function signedIn(context: AppContext): Promise<void> {
   await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: sessionOf(alice) }))
-  await happen(() => context.realtime.latest.listener.onReady())
+  await happen(() => context.realtime.latest.listener.onReady([]))
 }
 
 async function findBob(context: AppContext): Promise<void> {
@@ -364,6 +364,23 @@ const scenarios: Scenario[] = [
       await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'failed' }))
     },
   },
+  // プレゼンス(PS-16)。一覧に、オンラインと、オフラインの相手。開いた会話の中にも示す。
+  {
+    name: '一覧と会話(相手のプレゼンスがある)',
+    given: (language) => [...listGiven(language), 'latest', formatDateTime(language, new Date(message(3, bob).sentAt))],
+    arrange: async (context) => {
+      await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: sessionOf(alice) }))
+      await happen(() =>
+        context.realtime.latest.listener.onReady([
+          { handle: 'bob', presence: 'online' },
+          { handle: 'carol', presence: 'offline' },
+        ]),
+      )
+      await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: listed, nextCursor: null }))
+      await happen(() => context.app.openConversation('bob'))
+      await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(3, bob, 'latest')], hasOlder: false }))
+    },
+  },
   // 遡る取得(CH-20)。
   {
     name: '会話(遡れる)',
@@ -424,7 +441,7 @@ const scenarios: Scenario[] = [
       arrange: async (context) => {
         await conversationWith(context)
         await happen(() => context.realtime.latest.listener.onClosed(false))
-        await happen(() => context.realtime.latest.listener.onReady())
+        await happen(() => context.realtime.latest.listener.onReady([]))
         await happen(() => context.api.afterCalls.at(-1)?.resolve({ kind: 'rejected', code }))
       },
     }),

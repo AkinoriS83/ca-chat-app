@@ -68,3 +68,20 @@ FROM (
 JOIN users u ON u.id = m.peer_id
 ORDER BY m.last_message_at DESC, m.id DESC
 LIMIT sqlc.arg(row_limit);
+
+-- name: ListDirectPeers :many
+-- 利用者と、成立した会話を共有する利用者の、すべてを読む(プレゼンスの一覧と、変化の宛先。ADR-041)。
+-- 分割しない。順は、定めない。会話の一覧のための、2つの索引の、利用者ごとの範囲を読む。
+SELECT u.id, u.handle, u.display_name
+FROM (
+    SELECT c.user_high AS peer_id
+    FROM conversations c
+    WHERE c.user_low = sqlc.arg(user_id)::uuid
+      AND c.last_message_at IS NOT NULL
+    UNION ALL
+    SELECT c.user_low AS peer_id
+    FROM conversations c
+    WHERE c.user_high = sqlc.arg(user_id)::uuid
+      AND c.last_message_at IS NOT NULL
+) AS p
+JOIN users u ON u.id = p.peer_id;
