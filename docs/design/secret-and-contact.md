@@ -24,7 +24,7 @@
 | DD-05 | 英語の文言、案内の文面 | 仕様 | 7 の表の通り | 7 |
 | DD-06 | 期限を過ぎた申し込みを消す仕組み | 仕様、ADR-045 | 既存の片付け(`Housekeeper.Sweep`。1分ごと)に、2つの表の削除を加える。24時間以内(仕様)に、収まる | 5 |
 | DD-07 | 上限の値を設定する名前 | 仕様 | 2 の「値の一覧」の通り。形(`回数/時間`)と、読み込みは、既存の上限と同じである | 2 |
-| DD-08 | 時間の経過と、同時の完了を、自動テストで確かめる手段 | 仕様、ADR-044 | 時間は、時刻の源を進める(既存と同じ)。同じ資格と、同じ連絡先の、同時の完了は、`cmd/server` と `adapter/postgres` のテストが、並行に呼んで、完了が1つであることを確かめる(RL-05 と同じ形)。置き換えと前後する書き込み(SC-08)は、`adapter/postgres` のテストが、置き換えのトランザクションを、関数の中で止めておき、別の接続から、書き込みを行って、置き換えの確定の後に、作られない・残らないことを確かめる。usecase のテストは、前提が成り立たなかった場合の分岐を確かめる。`cmd/server` のテストでは、前後する場合を作らない(包みに、操作を挟む振る舞いを、加えない) | 9 |
+| DD-08 | 時間の経過と、同時の完了を、自動テストで確かめる手段 | 仕様、ADR-044 | 時間は、時刻の源を進める(既存と同じ)。同じ資格と、同じ連絡先の、同時の完了は、`cmd/server` と `adapter/postgres` のテストが、並行に呼んで、完了が1つであることを確かめる(RL-05 と同じ形)。置き換えと前後する書き込み(SC-08)は、`adapter/postgres` のテストが、置き換えのトランザクションを、関数の中で止めておき、別の接続から、書き込みを行って、置き換えの確定の後に、作られない・残らないことを確かめる。別の接続の書き込みが、排他を待っていることは、保管先の、接続の一覧(`pg_stat_activity`。そのテストのデータベースの、排他を待つ接続)を読んで確かめ、待ちが見えてから、置き換えを確定する(時間を置いて待つ形は、採らない。待ちを確かめずに確定すると、書き込みが、確定の後に行われた場合にも通り、共有の排他を欠いた問い合わせを、検出できない)。書き込みが、待たずに終わった場合は、そのまま確定し、作られたものが残ることで、失敗する。usecase のテストは、前提が成り立たなかった場合の分岐を確かめる。`cmd/server` のテストでは、前後する場合を作らない(包みに、操作を挟む振る舞いを、加えない) | 9 |
 | DD-09 | 案内を待つ申し込みの型と、ポートの形 | ADR-043 | 型は、`domain.PendingNotice`。ポートは、`PendingNotices`(`Hold`、`Take`)。取り出すのは、1件ずつとする。預かっている分が、取り出すまで、adapter の中に留まり、預かる数の上限が、そのまま働く。実装は、新しいパッケージ `adapter/noticequeue` に置く | 5 |
 | DD-10 | 預かる数の上限 | ADR-043 | 100件。adapter の定数とし、設定(環境変数)には、しない。想定規模(利用者数十人)が、同じ1秒のうちに、1件ずつ申し込んでも収まる数として定めた(根拠となる計測は、ない。「レビューで確かめたい事項」5)。1件が持つのは、連絡先(254文字まで)と、数個の値である | 2 |
 | DD-11 | サーバーを止めるときの、預かっている分の扱い | ADR-043 | 行わない。預かっている分は、失われる(ADR-043 の Consequences の通り)。止める前に、1回行う形は、採らない。HTTP の待ち受けを終えた後に、呼ぶ順が要り、`schedule` の繰り返しを、main が待つ仕組みが加わる。引き渡しは、1件に、10秒までかかり、待つ時間の上限も要る。預かっているのは、通常、1秒以内の分であり、申し込み直せる(「レビューで確かめたい事項」2) | — |
@@ -46,7 +46,7 @@
 | ID | 判断 | 理由 |
 |---|---|---|
 | DD-24 | 確かめ直しの手順(上限、本人の読み取り、照合、記録)は、usecase の `Reauthenticator` に、1つだけ置く。main が1つ作り、秘密の変更と、連絡先の変更の申し込みのユースケースに渡す。手順は、公開しない | 2つのユースケースが、同じ手順と、同じ計数を使う(SC-14)。ログイン状態の確認(`SessionGate`)と、同じ持ち方である |
-| DD-25 | 確かめ直しは、照合の前に、失敗として数え(`Admit`)、成功したときに、0に戻す(`Reset`)。ログインの、連絡先ごとの計数と、同じ形である | 確かめることと数えることを分けると、同時の要求が、上限を超えて、照合に進む(`Authenticator` と同じ理由) |
+| DD-25 | 確かめ直しは、照合の前に、失敗として数え(`Admit`)、成功したときに、0に戻す(`Reset`)。ログインの、連絡先ごとの計数と、同じ形である。計数は、既存の `AttemptLimiter`(`ratelimit`)に、種類を加えて持つ(仕様「技術要素の決定」の5行目が、設計に送った事項。ADR-016 が、そのまま当てはまり、新たなADRは、起こさない。計数は、サーバーの再起動で失われてよい) | 確かめることと数えることを分けると、同時の要求が、上限を超えて、照合に進む(`Authenticator` と同じ理由) |
 | DD-26 | 新しい秘密が、現在の秘密と同じかどうかは、秘密の変更では、入力された現在の秘密(照合に成功したもの)との、文字列の比較で、再設定の完了では、保管した秘密との照合(`SecretHasher.Verify`)で、確かめる。どちらも、ほかの規則(`domain.NewSecret`、よく使われる秘密の一覧)を満たした後に行う | 再設定は、現在の秘密の入力を、持たない。照合は、秘密の計算を、1回行うため、規則を満たさない入力には、行わない。確かめる時点は、SC-D4 の通りである(確かめ直しの後、資格の確認の後) |
 | DD-27 | 要求の本文の項目は、決める秘密を `secret`、宛先の連絡先を `contact`、現在の秘密を `currentSecret` とする。`invalid_fields` の `fields` は、既存の値(`secret`、`contact`)を、そのまま使い、入力の項目の種類を、加えない | `fields` の値と、要求の項目の名前が、登録の操作と同じく、一致する。1つの要求に、検証する秘密と連絡先は、1つずつである(現在の秘密は、規則で検証しない) |
 | DD-28 | 拒否の `code` を、4つ加える(3 の表)。`current_secret_mismatch` の状態は、403 とする | 401 は、ログイン状態が有効でないことと、ログインの照合の失敗に使っている。確かめ直しの失敗では、ログイン状態は、有効なままである(クライアントは、`code` で判定する) |
@@ -90,16 +90,16 @@
 | サーバー | ポート `SecretResetStore`、`ContactChangeStore`(加える) | DD-19 |
 | サーバー | ポート `PendingNotices`(加える) | DD-09 |
 | サーバー | ポート `NoticeSender` | `SendSecretResetNotice`、`SendContactChangeNotice` を加える |
-| サーバー | ポート `SessionConnections`、`AttemptLimiter`、`SignupStore`、そのほか | 変えない |
+| サーバー | ポート `SessionConnections` | 変えない(ADR-044) |
 | サーバー | ユースケース | 7つを加える(5 の表)。`Authenticator.Login` と `Housekeeper.Sweep` を変える |
 | サーバー | ユースケースの入力と出力 | 6つの入力と、1つの出力を加える(5.1) |
 | サーバー | 拒否の種類 | `InvalidSecretResetCredential`、`InvalidContactChangeCredential`、`CurrentSecretMismatch`、`ContactUnchanged` を加える。入力の項目(`InputField`)は、変えない(DD-27) |
-| サーバー | domain の型 | `Account`、`SecretReset`、`ContactChange`、`PendingNotice`(`NoticeKind`)、上限の種類6つ、出来事の種類8つ、有効期限2つを加える。`User`、`Session` は、変えない |
+| サーバー | domain の型 | `Account`、`SecretReset`、`ContactChange`、`PendingNotice`(`NoticeKind`)、上限の種類6つ、出来事の種類8つ、有効期限2つを加える。`User` は、変えない(DD-22) |
 | クライアント | ポート `AccountApi`(加える) | 6.2 |
 | クライアント | ポート `AuthApi` | `requestSecretReset`、`completeSecretReset` を加える |
 | クライアント | ポート `EntryLink` | `takeSignupCredential` を、`takeEntryCredential` に改める(DD-32) |
 | クライアント | 状態の型 | `ChatState.account` を加える。`SignedOutScreen`、`SignedOutNotice`、`RejectionCode` に、値を加える |
-| クライアント | ポート `ChatApi`、`RealtimeChannel`、そのほか | 変えない |
+| クライアント | 組み立てに渡すポートの一式(`ChatAppPorts`) | `account: AccountApi` を加える |
 
 変えた時点で、変更が及んだ層と、ファイルの数とともに、観察記録に追記します。
 
@@ -302,6 +302,8 @@
 | `AuthApi` | `requestSecretReset(contact: string, displayLanguage: DisplayLanguage): Promise<CommandResult>`。`completeSecretReset(request: { credential: string; secret: string }): Promise<CommandResult>` |
 | `AccountApi`(加える) | `ownContact(sessionId: string): Promise<OwnContactResult>`(`loaded` と連絡先、`rejected` と `code`、`failed` のどれか)。`changeSecret(sessionId: string, currentSecret: string, secret: string): Promise<CommandResult>`。`requestContactChange(sessionId: string, currentSecret: string, contact: string, displayLanguage: DisplayLanguage): Promise<CommandResult>`。`completeContactChange(sessionId: string, credential: string): Promise<CommandResult>` |
 
+`ChatAppPorts` に、`account: AccountApi` を加えます。`main.tsx` が、`httpAccountApi.ts` の実装を渡します。`testPorts.ts` に、`AccountApi` のテスト用の実装を加え、`FakeEntryLink` を、`takeEntryCredential` の形に改めます。
+
 ### 6.3 adapter
 
 | ファイル | 変更 |
@@ -316,7 +318,7 @@
 規則 C-35〜C-39 を加え、C-1、C-13、C-19、C-22 を改めます。どの操作でも、認証の拒否は、C-14 によります。
 
 - C-35(SC-01、SC-06): 再設定の申し込みと完了は、登録の申し込みと完了(C-17)と、同じ形で行う。申し込みは、その時点の表示言語を添え、完了で、案内を送ったことを示す。完了の操作は、完了で、再設定の資格を捨て、ログインの画面に、再設定を完了したことを示す。拒否では、理由を示し、同じ画面に留まる。
-- C-36(SC-23、DD-02、DD-21): アカウントの画面を開く操作は、変更の資格を保持していれば、確認を続ける画面を、そうでなければ、アカウントの画面を示し、連絡先を取得する。閉じる操作と、会話を開く操作(C-2)は、表示を閉じ、連絡先を、状態から捨てる。3つの操作の状態(`AccountAction`)は、表示を閉じても保ち、結果は、表示に依らず、反映する。開いている会話は、変えない。
+- C-36(SC-23、DD-02、DD-21): アカウントの画面を開く操作は、変更の資格を保持していれば、確認を続ける画面を、そうでなければ、アカウントの画面を示し、連絡先を取得する。閉じる操作と、会話を開く操作(C-2)は、表示を閉じ、連絡先を、状態から捨てる。3つの操作の状態(`AccountAction`)は、表示を閉じても保ち、結果は、表示に依らず、反映する。開く操作は、結果を待っていない操作の状態を、最初の値に戻す(入力欄の内容は、部品とともに失われており〈DD-33〉、以前の、拒否の理由と、完了したことだけを、示し続けないためである。結果を待っている操作は、そのままとする)。開いている会話は、変えない。
 - C-37(SC-10、SC-12、SC-13): 秘密の変更は、結果を待つ間、重ねて行わない。完了で、完了したことを示す。ログイン状態と、接続は、変えない。
 - C-38(SC-15、SC-22): 連絡先の変更の申し込みは、その時点の表示言語を添える。完了で、案内を送ったことを示す。示している連絡先は、変えない。
 - C-39(SC-16、DD-03、DD-04): 変更の資格は、状態の外に保持する。完了の操作は、完了で、資格を捨て、アカウントの画面に、連絡先を変更したことを示して、連絡先を取得し直す。資格が無効である拒否では、理由を示し、同じ画面に留まる(資格は、保持したまま)。「やめる」は、資格を捨て、表示を閉じる。
@@ -412,7 +414,7 @@
 | `secretResetNotice.expiry` | このアドレスは、申し込みから1時間、有効です({expiresAt} まで)。 | This link is valid for 1 hour from the request (until {expiresAt}). |
 | `secretResetNotice.noAction` | 心当たりがない場合は、何もする必要はありません。秘密は、変わりません。 | If you did not make this request, you do not need to do anything. Your password will not change. |
 | `contactChangeNotice.subject` | 連絡先(メールアドレス)の変更の確認 | Confirm your new email address |
-| `contactChangeNotice.accepted` | 連絡先を、このメールアドレスに変更する申し込みを受け付けました。 | We received a request to change an account's email address to this one. |
+| `contactChangeNotice.accepted` | アカウントの連絡先を、この連絡先に変更する申し込みを受け付けました。 | We received a request to change an account's email address to this one. |
 | `contactChangeNotice.open` | 次のアドレスを開いて、変更を完了してください(ログインが必要です)。 | Open the following link to complete the change (you need to be logged in). |
 | `contactChangeNotice.expiry` | このアドレスは、申し込みから24時間、有効です({expiresAt} まで)。 | This link is valid for 24 hours from the request (until {expiresAt}). |
 
@@ -480,18 +482,20 @@
 
 | # | 手順 | 内容 |
 |---|---|---|
-| 0 | 事前の確認 | 本書を書く中で、確かめたこと(2026-12-05。開発者の端末の PostgreSQL 18.7 の、使い捨てのデータベースと、sqlc v1.31.1)。(1) 4 の表の、条件付きの作成と、再設定の申し込みを置く文は、sqlc が、コードを生成でき、保管先が、受け付ける。条件に合わない場合は、行を返さない。(2) 秘密の置き換え(直列にする排他、更新、削除)が確定する前に始めた、条件付きの作成は、確定を待ち、作られなかった。同じ間の、利用者を参照する行の追加は、待たなかった。(3) 条件付きの作成が先の場合、置き換えは、その確定を待ち、作られたログイン状態を削除した。(4) 連絡先の置き換えと、再設定の申し込みを置く文も、どちらの順でも、置き換えの後に、申し込みが残らなかった。実装の中で確かめること。(5) 連絡先の置き換えが、一意性の制約に当たった場合に、`postgres` の、既存の判定(`isUniqueViolation`)で、`ErrContactTaken` に置き換えられ、トランザクションが取り消されること。(6) E2Eテストの、案内を読む補助が、宛先ごとに、最も新しい案内を読めること(再設定と、登録の案内が、同じ宛先に届く)。(7) 置き換えを止めておくテスト(DD-08)が、時間を待たずに、結果だけで判定できること |
+| 0 | 事前の確認 | 本書を書く中で、確かめたこと(2026-12-05。開発者の端末の PostgreSQL 18.7 の、使い捨てのデータベースと、sqlc v1.31.1)。(1) 4 の表の、条件付きの作成と、再設定の申し込みを置く文は、sqlc が、コードを生成でき、保管先が、受け付ける。条件に合わない場合は、行を返さない。(2) 秘密の置き換え(直列にする排他、更新、削除)が確定する前に始めた、条件付きの作成は、確定を待ち、作られなかった。同じ間の、利用者を参照する行の追加は、待たなかった。(3) 条件付きの作成が先の場合、置き換えは、その確定を待ち、作られたログイン状態を削除した。(4) 連絡先の置き換えと、再設定の申し込みを置く文も、どちらの順でも、置き換えの後に、申し込みが残らなかった。(5) 置き換えを止めている間に、別の接続から行った、条件付きの作成は、`pg_stat_activity` の、同じデータベースの、排他を待つ接続(`wait_event_type` が `Lock`)として見えた。確定の後、作られなかった。共有の排他を外した文は、待たずに作られ、確定の後に残った(詳細設計のレビューの反映の中で、同じ手段で確かめた)。実装の中で確かめること。(6) 連絡先の置き換えが、一意性の制約に当たった場合に、`postgres` の、既存の判定(`isUniqueViolation`)で、`ErrContactTaken` に置き換えられ、トランザクションが取り消されること。(7) E2Eテストの、案内を読む補助が、宛先ごとに、最も新しい案内を読めること(再設定と、登録の案内が、同じ宛先に届く)。(8) 置き換えを止めておくテスト(DD-08)が、条件付きの作成と、再設定の申し込みを置く文から、共有の排他を外すと、失敗すること(1度、外して確かめ、戻す) |
 | 1 | サーバー: 保管 | domain(有効期限、`SecretReset`、`ContactChange`、`Account`)、マイグレーション、ポート(`FindAccount`、2つの申し込みのポート、`AccountWriter`、`InAccountTransaction`)、`postgres`、片付け。動作検証のデータを除くスクリプト(DD-36) |
 | 2 | サーバー: ログイン状態を作る操作の条件 | `SessionStore.Create`、`Authenticator.Login`、前後する場合のテスト(SC-08) |
-| 3 | サーバー: 案内 | `NoticeSender` の2つの操作と、文言。`PendingNotice`、`PendingNotices`、`noticequeue`(依存規則の設定と、見本)。`NoticeDispatcher`、`schedule`、組み立て |
-| 4 | サーバー: 再設定 | 通信の形式(再設定の2つの操作と、`code`)、上限と出来事の種類、設定、`SecretResetRequester`、`SecretResetCompleter`、`httpapi` |
-| 5 | サーバー: 確かめ直し、秘密の変更、連絡先 | 通信の形式(残りの4つの操作と、`code`)、`Reauthenticator`、`SecretChanger`、`OwnContactReader`、`ContactChangeRequester`、`ContactChangeCompleter`、`httpapi` |
-| 6 | クライアント: 型、ポート、adapter、振る舞い | 6.1〜6.4。`EntryLink` を使う、既存のテストを直す |
-| 7 | クライアント: ui と、文言 | 6.5、7 |
+| 3 | サーバー: 案内 | `NoticeSender` の2つの操作と、文言。`PendingNotice`、`PendingNotices`、`noticequeue`(依存規則の設定と、見本)。出来事の種類2つ(`secret_reset_notice_failed`、`contact_change_notice_failed`)。`NoticeDispatcher`、`schedule`、組み立て |
+| 4 | サーバー: 再設定 | 通信の形式(再設定の2つの操作と、`invalid_secret_reset_credential`)、上限の種類3つ(再設定)と設定、出来事の種類2つ(`secret_reset_requested`、`secret_reset_completed`)、`SecretResetRequester`、`SecretResetCompleter`、`httpapi` |
+| 5 | サーバー: 確かめ直し、秘密の変更、連絡先 | 通信の形式(残りの4つの操作と、3つの `code`)、上限の種類3つ(確かめ直し、連絡先の変更)と設定、出来事の種類4つ(`reauthentication_failed`、`secret_changed`、`contact_change_requested`、`contact_changed`)、`Reauthenticator`、`SecretChanger`、`OwnContactReader`、`ContactChangeRequester`、`ContactChangeCompleter`、`httpapi` |
+| 6 | クライアント: 再設定の流れ(application から、ui と文言まで) | `EntryLink`(3種類を見分ける形に改め、使っている既存のテストを直す。変更の資格は、この手順では、読み取って、捨てる)。`AuthApi` の2つの操作、`httpAuthApi.ts`、`wire.ts`(4つの `code`)。`RejectionCode`、`SignedOutScreen`、`SignedOutNotice`(再設定の2つ)。C-35、C-13(再設定の資格)、C-19、C-22(再設定の申し込み)。`LoginForm.tsx`、再設定の2つの画面、`App.tsx`、`catalogKeys.ts`、`screenTexts.test.tsx`。文言は、`login.toSecretResetRequest`、`secretResetRequest.*`、`secretResetComplete.*`、`secretReset.*`、`notice.secretReset*`、`field.newSecret.*` |
+| 7 | クライアント: アカウントの流れ(同じく) | `AccountApi`、`httpAccountApi.ts`、`ChatAppPorts`、`main.tsx`、`testPorts.ts`。`AccountState`、`SignedOutNotice`(`contactChangeLoginRequired`)。C-36〜C-39、C-1、C-13(変更の資格)、C-22(連絡先の変更の申し込み)。`Header.tsx`、`AccountPanel.tsx` と2つのフォーム、`ContactChangeConfirm.tsx`、`App.tsx`、`catalogKeys.ts`、`screenTexts.test.tsx`。7 の、残りの文言 |
 | 8 | E2Eテスト | 9 の経路。`make e2e` |
 | 9 | 文書 | 11 のうち、実装とともに直すもの(取得する個人データの一覧、手順書の設定) |
 
 通信の形式の操作は、手順4と5に分けて加えます。生成したコードのインターフェイスが、操作ごとのハンドラーを求めるため、まとめて加えると、手順4が、`make check` が通る状態で終わりません。手順5までの間、現在のクライアントは、加わった操作を、呼ばずに動きます(DD-34)。
+
+クライアントの手順(6、7)は、層ではなく、流れで分けます。application の型(`SignedOutNotice`、`SignedOutScreen`)に値を加えると、ui の、種類からキーを選ぶ関数(`catalogKeys.ts` の `noticeKey`)と、画面の切り替え(`App.tsx`)が、型の検査で失敗し、直すには、文言のキーが要ります。キーを加えると、すべてのキーが、どれかの状態で示されることを確かめるテスト(`screenTexts.test.tsx`)が、画面を求めます。application だけを先に変える手順は、`make check` が通る状態で、終われません。
 
 ## 11. 完了時に行うこと
 
