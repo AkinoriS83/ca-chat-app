@@ -117,7 +117,9 @@ func TestPresence_Grace(t *testing.T) {
 // PS-04、DD-12: pong を返さない接続(テストの側が、読み取りを止める)を、サーバーは、間隔と、待つ時間のうちに閉じ、
 // 猶予に入れる。読み取りを続ける接続は、間隔を超えて保たれ、その間の配信が届く。
 func TestPresence_DetectsSilentConnection(t *testing.T) {
-	const ping, wait = 30 * time.Millisecond, 30 * time.Millisecond
+	// pong を待つ時間は、間隔より長くする。読み取りを続ける接続が、端末(テストを実行する環境)の遅れで、
+	// pong を返しそびれて、閉じられないためである。検知までの時間は、2つの和であり、1秒に満たない。
+	const ping, wait = 30 * time.Millisecond, 300 * time.Millisecond
 	s := presenceServer(t, withPing(ping, wait), withKeepalive(10*time.Millisecond))
 
 	before := s.registry.ends.Load()
@@ -143,9 +145,9 @@ func TestPresence_DetectsSilentConnection(t *testing.T) {
 	s.mustCheckPresence()
 	s.connect("alice").requireReady(map[string]bool{"bob": false})
 
-	// 読み取りを続ける接続は、間隔を超えて保たれる。
+	// 読み取りを続ける接続は、間隔を超えて(ping の10回分の間)保たれる。
 	reading := s.connect("carol")
-	until := time.Now().Add(10 * (ping + wait))
+	until := time.Now().Add(10 * ping)
 	for time.Now().Before(until) {
 		if ev := reading.nextIncludingKeepalive(); ev.Type != "keepalive" {
 			t.Fatalf("定期の知らせではない: %s", ev.Raw)

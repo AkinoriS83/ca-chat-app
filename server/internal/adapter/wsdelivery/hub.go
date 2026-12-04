@@ -2,7 +2,7 @@
 // port.MessageDelivery、port.ConnectionRegistry、port.SessionConnections、port.PresenceTracker、
 // port.PresenceDelivery を実装する(ADR-005、ADR-014、ADR-039、ADR-040)。
 //
-// 接続中の端末と、配信の宛先と、接続とログイン状態の対応と、プレゼンスの判定に要る状態を保持する状態は、
+// 接続中の端末、配信の宛先、接続とログイン状態の対応、プレゼンスの判定に要る状態は、
 // このパッケージだけが持つ(PERF-3、WS-35、RL-39、PS-18)。domain の型を、通信の形式に変換し、接続への
 // 書き込み口に渡す。WebSocket のライブラリは、使わない。
 //

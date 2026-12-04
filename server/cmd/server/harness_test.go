@@ -991,7 +991,7 @@ func (c *wsClient) requireSessionEnded() {
 	ctx, cancel := context.WithTimeout(context.Background(), eventTimeout)
 	defer cancel()
 	_, data, err := c.conn.Read(ctx)
-	for err == nil && (string(data) == `{"type":"keepalive"}` || bytes.Contains(data, []byte(`"type":"presence"`))) {
+	for err == nil && skippedBeforeClose(data) {
 		// 定期の知らせと、プレゼンスの配信は、読み飛ばす。
 		_, data, err = c.conn.Read(ctx)
 	}
@@ -1002,6 +1002,17 @@ func (c *wsClient) requireSessionEnded() {
 	if !errors.As(err, &closeErr) || closeErr.Code != statusSessionEnded {
 		c.t.Fatalf("終了コードが違う: %v", err)
 	}
+}
+
+// skippedBeforeClose は、イベントが、定期の知らせか、プレゼンスの配信であるかを返す。種類は、復号して見分ける。
+func skippedBeforeClose(data []byte) bool {
+	var head struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
+		return false
+	}
+	return head.Type == "keepalive" || head.Type == "presence"
 }
 
 // next は、次のイベントを待って返す。定期の知らせ(ADR-034)と、プレゼンスの配信(ADR-040)は、読み飛ばす。
