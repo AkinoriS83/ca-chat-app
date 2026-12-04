@@ -102,7 +102,12 @@ func failureCases() []failureCase {
 	}
 	accept := func(_ *testing.T, w *world) error {
 		w.loginAll()
-		return w.connectionKeeper().Accept(ctx, AcceptConnectionInput{Actor: as("alice"), Source: source, Connection: &fakeSink{}})
+		_, err := w.connectionKeeper().Accept(ctx, AcceptConnectionInput{Actor: as("alice"), Source: source, Connection: &fakeSink{}})
+		return err
+	}
+	checkPresence := func(_ *testing.T, w *world) error {
+		w.presence.undelivered = []domain.UserID{bob.ID}
+		return w.presenceWatcher().Check(ctx)
 	}
 
 	return []failureCase{
@@ -153,6 +158,10 @@ func failureCases() []failureCase {
 
 		{"接続の受け付け/確認", "accept connection", func(w *world) { w.sessions.findErr = errBoom }, accept},
 		{"接続の受け付け/登録の後の確認", "accept connection", func(w *world) { w.sessions.failFindFrom = 2 }, accept},
+		{"接続の受け付け/会話を共有する利用者", "accept connection", func(w *world) { w.store.peersErr = errBoom }, accept},
+
+		{"猶予の確認/利用者", "check presence", func(w *world) { w.users.idErr = errBoom }, checkPresence},
+		{"猶予の確認/宛先", "check presence", func(w *world) { w.store.peersErr = errBoom }, checkPresence},
 
 		{"片付け/ログイン状態", "sweep", func(w *world) { w.sessions.deleteErr = errBoom }, sweep},
 		{"片付け/申し込み", "sweep", func(w *world) { w.signups.deleteErr = errBoom }, sweep},

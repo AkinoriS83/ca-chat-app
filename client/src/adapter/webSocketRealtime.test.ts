@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { RealtimeListener } from '../application/port/realtimeChannel'
+import type { PeerPresence, RealtimeListener } from '../application/port/realtimeChannel'
 import { SILENCE_LIMIT_MS, WebSocketRealtime } from './webSocketRealtime'
 
 /** ブラウザの WebSocket の、テスト用の代わり。 */
@@ -41,12 +41,18 @@ class FakeWebSocket extends EventTarget {
 
 function recordingListener() {
   const events: unknown[] = []
+  /** 受信の開始の通知が運んだ、プレゼンスの一覧。通知ごとに1つ。 */
+  const readies: PeerPresence[][] = []
   const listener: RealtimeListener = {
-    onReady: () => events.push('ready'),
+    onReady: (presences) => {
+      readies.push(presences)
+      events.push('ready')
+    },
     onMessage: (delivered) => events.push(delivered),
+    onPresence: (presence) => events.push({ presence }),
     onClosed: (sessionEnded) => events.push(sessionEnded ? 'session-ended' : 'closed'),
   }
-  return { events, listener }
+  return { events, readies, listener }
 }
 
 const wireMessage = {
@@ -71,14 +77,79 @@ describe('WebSocketRealtime', () => {
   })
 
   function connect(sessionId = 'session-1') {
-    const { events, listener } = recordingListener()
+    const { events, readies, listener } = recordingListener()
     const connection = new WebSocketRealtime().connect(sessionId, listener)
     const socket = FakeWebSocket.instances.at(-1)
     if (!socket) {
       throw new Error('WebSocket が、作られていない')
     }
-    return { events, connection, socket }
+    return { events, readies, connection, socket }
   }
+
+  // ADR-040、PS-10: 知らせの、プレゼンスの一覧と、プレゼンスの配信。
+  describe('プレゼンス', () => {
+    it('知らせのプレゼンスの一覧を、受信の開始の通知に渡す。識別名と、プレゼンスだけを写す', () => {
+      const { readies, socket } = connect()
+
+      socket.receive(
+        JSON.stringify({
+          type: 'ready',
+          presences: [
+            { handle: 'Bob', online: true, extra: 'ignored' },
+            { handle: 'carol', online: false },
+          ],
+        }),
+      )
+
+      expect(readies).toEqual([
+        [
+          { handle: 'Bob', presence: 'online' },
+          { handle: 'carol', presence: 'offline' },
+        ],
+      ])
+    })
+
+    it('一覧の、形式に合わない要素は除き、受信の開始は、通知する', () => {
+      const { events, readies, socket } = connect()
+
+      socket.receive(
+        JSON.stringify({
+          type: 'ready',
+          presences: [{ handle: 'bob', online: 'yes' }, { online: true }, null, 'carol', { handle: 'dave', online: true }],
+        }),
+      )
+
+      expect(events).toEqual(['ready'])
+      expect(readies).toEqual([[{ handle: 'dave', presence: 'online' }]])
+    })
+
+    it('一覧が、配列でなければ、空として、受信の開始を通知する', () => {
+      for (const presences of [undefined, null, { handle: 'bob', online: true }, 'bob']) {
+        const { readies, socket } = connect()
+
+        socket.receive(JSON.stringify({ type: 'ready', presences }))
+
+        expect(readies).toEqual([[]])
+      }
+    })
+
+    it('プレゼンスの配信を、通知する。形式に合わないものは、捨てる', () => {
+      const { events, socket } = connect()
+      socket.receive(JSON.stringify({ type: 'ready', presences: [] }))
+
+      socket.receive(JSON.stringify({ type: 'presence', presence: { handle: 'bob', online: false } }))
+      socket.receive(JSON.stringify({ type: 'presence', presence: { handle: 'bob' } }))
+      socket.receive(JSON.stringify({ type: 'presence', presence: { handle: 1, online: true } }))
+      socket.receive(JSON.stringify({ type: 'presence' }))
+      socket.receive(JSON.stringify({ type: 'presence', presence: { handle: 'carol', online: true } }))
+
+      expect(events).toEqual([
+        'ready',
+        { presence: { handle: 'bob', presence: 'offline' } },
+        { presence: { handle: 'carol', presence: 'online' } },
+      ])
+    })
+  })
 
   it('接続先を、表示中のページのオリジンから作り、ログイン状態の識別子を、クエリで添える', () => {
     const { socket } = connect()

@@ -10,6 +10,7 @@
   --own: #e3eeff;
   --danger: #b3261e;
   --danger-bg: #fdecea;
+  --online: #1e7a3c;
   font-family: system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Yu Gothic UI', Meiryo, sans-serif;
   color: var(--text);
   background: var(--bg);
@@ -263,11 +264,51 @@ button[type='submit'] {
   font-weight: 700;
 }
 
-.conversation-peer {
-  margin: 0;
+.conversation-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.6rem;
   padding: 0.5rem 1rem;
   border-bottom: 1px solid var(--border);
+}
+
+.conversation-peer {
+  margin: 0;
   font-size: 1rem;
+}
+
+/* 相手のプレゼンス。文字で示し、印の色と形は、添えるだけである(色だけでは、示さない)。 */
+.presence {
+  margin-inline-start: 0.4rem;
+  font-size: 0.85em;
+  white-space: nowrap;
+}
+
+.presence::before {
+  content: '';
+  display: inline-block;
+  width: 0.6em;
+  height: 0.6em;
+  margin-inline-end: 0.3em;
+  border-radius: 50%;
+  vertical-align: 0.05em;
+}
+
+.presence-online {
+  color: var(--online);
+}
+
+.presence-online::before {
+  background: var(--online);
+}
+
+.presence-offline {
+  color: var(--muted);
+}
+
+.presence-offline::before {
+  border: 1px solid var(--muted);
 }
 
 .current-user {

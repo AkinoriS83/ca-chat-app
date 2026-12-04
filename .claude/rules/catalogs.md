@@ -27,7 +27,7 @@ paths:
 
 ## 書き方
 
-- キーは、`<まとまり>.<名前>` とする。まとまりは、文を示す部品か、案内である(`login`、`signupRequest`、`signupComplete`、`peerFinder`、`conversationList`、`conversation`、`message`、`composer`、`header`、`app`、`language`。案内は、`signupNotice`、`registeredNotice`)。複数の部品や、複数の案内が使う文は、`field`、`auth`、`notice`、`signup` に置く。語は、英字で始まる英数字で、2語目からを、大文字で始める。
+- キーは、`<まとまり>.<名前>` とする。まとまりは、文を示す部品か、案内である(`login`、`signupRequest`、`signupComplete`、`peerFinder`、`conversationList`、`conversation`、`message`、`composer`、`header`、`app`、`language`。案内は、`signupNotice`、`registeredNotice`)。複数の部品や、複数の案内が使う文は、`field`、`auth`、`notice`、`signup`、`presence` に置く。語は、英字で始まる英数字で、2語目からを、大文字で始める。
 - 拒否とエラーの文言は、`<まとまり>.error.<種類>` とする。種類は、通信の形式の `code` を、同じ書き方に直した名前とする(`rate_limited` は、`rateLimited`)。完了できなかったことは `failed`、そのほかの拒否は `rejected` とする。選び分けずに示す、1つだけのエラーの表示も、同じ形とする(`app.error.failed` など)。
 - 一方の言語で、同じ文になる、拒否とエラーの文言は、他方の言語でも、同じ文にする。区別して示す文言は、どちらの言語でも、区別する(ML-11。存在の秘匿に関わる。ログインの失敗、案内が無効である理由、相手が見つからない理由を、文言で区別しない)。
 - 1つの文は、文の全体を、1つの文言として持つ。断片をつなげて、文を作らない。語順が、言語によって異なるためである。
@@ -80,5 +80,6 @@ paths:
 | 表示言語 | display language | |
 | 接続 | connection | リアルタイムの接続(切断の表示) |
 | 再接続する | reconnect | |
+| オンライン、オフライン | online、offline | 相手のプレゼンスの表示。状態を示す短い表示であり、先頭を大文字にし(Online、Offline)、終止符を付けない |
 
 語を加えるときは、この表に加えます。既存の語を変えるときは、画面と案内の、すべての文言を、併せて直します。

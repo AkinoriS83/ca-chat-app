@@ -4,6 +4,7 @@ package main
 //
 // 実際の adapter を使うサーバーを、main と同じ関数で組み立て、httptest.Server で起動する。
 // 差し替えるのは、時刻の源(テストから進める)と、案内の送信(送った案内を、覚える)である。
+// 接続の登録と解除は、配信の adapter を、そのまま呼び、接続の終わりの回数だけを数える(observedRegistry)。
 // 秘密の計算は、実際に行う(ADR-015)。上限は、既定では、当たらない値にする。
 // 保管先は、テストごとに、雛形から複製したデータベースである(make test-server)。
 // 要求と接続は、クライアントを介さずに、サーバーへ直接に行う(WS-12、WS-26)。
@@ -17,11 +18,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -161,6 +164,8 @@ type testServer struct {
 	clock       *testClock
 	notices     *recordingNotices
 	housekeeper *usecase.Housekeeper
+	watcher     *usecase.PresenceWatcher
+	registry    *observedRegistry
 	options     serverOptions
 
 	mu       sync.Mutex
@@ -172,8 +177,10 @@ type serverOption func(*serverOptions)
 type serverOptions struct {
 	wrapTx       func(port.Transactor) port.Transactor
 	wrapSessions func(port.SessionStore) port.SessionStore
+	wrapReader   func(port.ConversationReader) port.ConversationReader
+	wrapUsers    func(port.UserDirectory) port.UserDirectory
 	limits       domain.LimitRules
-	keepalive    time.Duration // 定期の知らせの間隔(ADR-034)
+	timings      wsaccept.Timings // 定期の知らせ、ping の間隔、pong を待つ時間(ADR-034、ADR-038)
 }
 
 // withTransactor は、トランザクションのポートを、差し替えた実装で包む(WS-31)。
@@ -186,9 +193,25 @@ func withSessionStore(wrap func(port.SessionStore) port.SessionStore) serverOpti
 	return func(o *serverOptions) { o.wrapSessions = wrap }
 }
 
+// withReader は、保管先を読むポートを、差し替えた実装で包む(PS-09)。
+func withReader(wrap func(port.ConversationReader) port.ConversationReader) serverOption {
+	return func(o *serverOptions) { o.wrapReader = wrap }
+}
+
+// withUsers は、利用者を調べるポートを、差し替えた実装で包む(PS-09)。
+func withUsers(wrap func(port.UserDirectory) port.UserDirectory) serverOption {
+	return func(o *serverOptions) { o.wrapUsers = wrap }
+}
+
 // withKeepalive は、定期の知らせの間隔を変える。定期の知らせを確かめるテストだけが使う(10秒を待たずに、確かめるためである)。
 func withKeepalive(interval time.Duration) serverOption {
-	return func(o *serverOptions) { o.keepalive = interval }
+	return func(o *serverOptions) { o.timings.Keepalive = interval }
+}
+
+// withPing は、ping の間隔と、pong を待つ時間を変える。途絶えた接続の検知を確かめるテストだけが使う
+// (定めた時間を待たずに、確かめるためである)。
+func withPing(interval, wait time.Duration) serverOption {
+	return func(o *serverOptions) { o.timings.Ping, o.timings.PongWait = interval, wait }
 }
 
 // withLimits は、上限の値を変える(RL-28)。
@@ -213,7 +236,7 @@ func unlimited() domain.LimitRules {
 // startServer は、実際の adapter を使うサーバーを、main と同じ関数で組み立てて、起動する。
 func startServer(t *testing.T, opts ...serverOption) *testServer {
 	t.Helper()
-	options := serverOptions{limits: unlimited(), keepalive: wsaccept.KeepaliveInterval}
+	options := serverOptions{limits: unlimited(), timings: wsaccept.DefaultTimings()}
 	for _, opt := range opts {
 		opt(&options)
 	}
@@ -242,17 +265,29 @@ func startServerOn(t *testing.T, pool *pgxpool.Pool, clock *testClock, options s
 	if options.wrapSessions != nil {
 		sessions = options.wrapSessions(sessions)
 	}
+	var reader port.ConversationReader = store
+	if options.wrapReader != nil {
+		reader = options.wrapReader(store)
+	}
+	var users port.UserDirectory = store
+	if options.wrapUsers != nil {
+		users = options.wrapUsers(store)
+	}
 	notices := &recordingNotices{}
 
+	registry := &observedRegistry{ConnectionRegistry: hub}
+
 	app, err := assemble(ports{
-		Users:         store,
-		Reader:        store,
+		Users:         users,
+		Reader:        reader,
 		Tx:            tx,
 		Sessions:      sessions,
 		Signups:       store.Signups(),
 		Delivery:      hub,
-		Registry:      hub,
+		Registry:      registry,
 		Connections:   hub,
+		Tracker:       hub,
+		Presence:      hub,
 		Credentials:   system.CredentialSource{},
 		Hasher:        testHasher,
 		CommonSecrets: commonsecrets.NewList(),
@@ -260,7 +295,7 @@ func startServerOn(t *testing.T, pool *pgxpool.Pool, clock *testClock, options s
 		Limiter:       ratelimit.NewLimiter(),
 		Clock:         clock,
 		Events:        eventlog.NewRecorder(logger),
-	}, options.limits, testAppOrigin, options.keepalive, logger)
+	}, options.limits, testAppOrigin, options.timings, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +310,7 @@ func startServerOn(t *testing.T, pool *pgxpool.Pool, clock *testClock, options s
 
 	s := &testServer{
 		t: t, url: ts.URL, pool: pool, logs: logs, http: client,
-		clock: clock, notices: notices, housekeeper: app.Housekeeper, options: options,
+		clock: clock, notices: notices, housekeeper: app.Housekeeper, watcher: app.PresenceWatcher, registry: registry, options: options,
 		browsers: map[string]*browser{},
 	}
 	// あらかじめ置く利用者の行は、最初から置く。相手として指定されるためである。
@@ -297,6 +332,52 @@ func (s *testServer) sweep() {
 	s.t.Helper()
 	if err := s.housekeeper.Sweep(context.Background()); err != nil {
 		s.t.Fatalf("片付けが、完了しなかった: %v", err)
+	}
+}
+
+// checkPresence は、猶予の確認を、1回行う(テストは、時刻の源を進めて、直接に呼ぶ)。エラーは、返す(PS-09 のテストが、失敗を確かめる)。
+func (s *testServer) checkPresence() error {
+	return s.watcher.Check(context.Background())
+}
+
+// mustCheckPresence は、猶予の確認を、1回行う。
+func (s *testServer) mustCheckPresence() {
+	s.t.Helper()
+	if err := s.checkPresence(); err != nil {
+		s.t.Fatalf("猶予の確認が、完了しなかった: %v", err)
+	}
+}
+
+// observedRegistry は、配信の adapter の、接続の登録と解除を、そのまま呼び、接続の終わりの回数を数える。
+// 端末が閉じた接続の終わりは、サーバーの中で、非同期に処理される。テストが、その処理を待ってから、時刻を進めるため
+// である(PS-03)。振る舞いは、変えない。
+type observedRegistry struct {
+	port.ConnectionRegistry
+	ends atomic.Int64
+}
+
+func (r *observedRegistry) Unregister(ctx context.Context, sink port.ConnectionSink, now time.Time) {
+	r.ConnectionRegistry.Unregister(ctx, sink, now)
+	r.ends.Add(1)
+}
+
+// closeAndWait は、端末の側から、接続を閉じ、サーバーが、接続の終わりを処理するまで待つ。
+func (s *testServer) closeAndWait(c *wsClient) {
+	s.t.Helper()
+	before := s.registry.ends.Load()
+	c.close()
+	s.waitConnectionEnd(before)
+}
+
+// waitConnectionEnd は、接続の終わりの回数が、before を超えるまで待つ。
+func (s *testServer) waitConnectionEnd(before int64) {
+	s.t.Helper()
+	deadline := time.Now().Add(eventTimeout)
+	for s.registry.ends.Load() <= before {
+		if time.Now().After(deadline) {
+			s.t.Fatal("接続の終わりが、処理されない")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -809,15 +890,19 @@ func newSendID(t *testing.T) string {
 type wsClient struct {
 	t    *testing.T
 	conn *websocket.Conn
+	// ready は、受信を開始できたことの知らせが運んだ、プレゼンスの一覧である(ADR-040)。
+	ready []openapi.Presence
 }
 
 // wsEvent は、端末が受け取ったイベントである。
 type wsEvent struct {
-	Type     string
-	Message  openapi.Message
-	Profiles []openapi.UserProfile // 参加者2人の、識別名と表示名(participantProfiles)
-	Raw      []byte                // イベントの全体
-	RawMsg   json.RawMessage       // message の項目
+	Type      string
+	Message   openapi.Message
+	Profiles  []openapi.UserProfile // 参加者2人の、識別名と表示名(participantProfiles)
+	Presence  openapi.Presence      // プレゼンスの配信(presence)
+	Presences []openapi.Presence    // 知らせ(ready)の、プレゼンスの一覧
+	Raw       []byte                // イベントの全体
+	RawMsg    json.RawMessage       // message の項目
 }
 
 // realtimeURLOf は、b の、WebSocket の接続先を返す。ログイン状態の識別子を、クエリで添える。
@@ -872,10 +957,11 @@ func (s *testServer) connectAs(b *browser) *wsClient {
 	c := &wsClient{t: s.t, conn: conn}
 	s.t.Cleanup(func() { _ = conn.CloseNow() })
 
-	first := c.next()
-	if first.Type != "ready" || string(first.Raw) != `{"type":"ready"}` {
+	first := c.nextIncludingKeepalive()
+	if first.Type != "ready" {
 		s.t.Fatalf("最初のイベントが、ready ではない: %s", first.Raw)
 	}
+	c.ready = first.Presences
 	return c
 }
 
@@ -906,8 +992,8 @@ func (c *wsClient) requireSessionEnded() {
 	ctx, cancel := context.WithTimeout(context.Background(), eventTimeout)
 	defer cancel()
 	_, data, err := c.conn.Read(ctx)
-	for err == nil && string(data) == `{"type":"keepalive"}` {
-		// 定期の知らせは、読み飛ばす。
+	for err == nil && skippedBeforeClose(data) {
+		// 定期の知らせと、プレゼンスの配信は、読み飛ばす。
 		_, data, err = c.conn.Read(ctx)
 	}
 	if err == nil {
@@ -919,9 +1005,31 @@ func (c *wsClient) requireSessionEnded() {
 	}
 }
 
-// next は、次のイベントを待って返す。定期の知らせ(ADR-034)は、読み飛ばす(DD の手順2)。
-// 定期の知らせを確かめるテストは、nextIncludingKeepalive を使う。
+// skippedBeforeClose は、イベントが、定期の知らせか、プレゼンスの配信であるかを返す。種類は、復号して見分ける。
+func skippedBeforeClose(data []byte) bool {
+	var head struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
+		return false
+	}
+	return head.Type == "keepalive" || head.Type == "presence"
+}
+
+// next は、次のイベントを待って返す。定期の知らせ(ADR-034)と、プレゼンスの配信(ADR-040)は、読み飛ばす。
+// 定期の知らせを確かめるテストは、nextIncludingKeepalive を、プレゼンスを確かめるテストは、nextIncludingPresence を使う。
 func (c *wsClient) next() wsEvent {
+	c.t.Helper()
+	for {
+		ev := c.nextIncludingPresence()
+		if ev.Type != "presence" {
+			return ev
+		}
+	}
+}
+
+// nextIncludingPresence は、定期の知らせだけを読み飛ばして、次のイベントを待って返す。
+func (c *wsClient) nextIncludingPresence() wsEvent {
 	c.t.Helper()
 	for {
 		ev := c.nextIncludingKeepalive()
@@ -963,6 +1071,20 @@ func (c *wsClient) nextIncludingKeepalive() wsEvent {
 		ev.RawMsg = body.Message
 		decodeStrict(c.t, body.Message, &ev.Message)
 	}
+	// PS-13: 知らせと、プレゼンスの配信は、厳密に復号する。定めた項目だけを持つ。
+	if head.Type == "ready" {
+		var body openapi.ReadyEvent
+		decodeStrict(c.t, data, &body)
+		if body.Presences == nil {
+			c.t.Fatalf("知らせが、プレゼンスの一覧を持たない: %s", data)
+		}
+		ev.Presences = body.Presences
+	}
+	if head.Type == "presence" {
+		var body openapi.PresenceEvent
+		decodeStrict(c.t, data, &body)
+		ev.Presence = body.Presence
+	}
 	return ev
 }
 
@@ -981,6 +1103,42 @@ func (c *wsClient) requireNext(want openapi.Message) wsEvent {
 		c.t.Fatalf("次に受け取ったイベントが違う:\n got %s\nwant %+v", ev.Raw, want)
 	}
 	return ev
+}
+
+// requirePresence は、端末が次に受け取るイベント(定期の知らせを除く)が、handle の、online のプレゼンスの
+// 配信であることを確かめる。
+func (c *wsClient) requirePresence(handle string, online bool) {
+	c.t.Helper()
+	ev := c.nextIncludingPresence()
+	if ev.Type != "presence" || ev.Presence != (openapi.Presence{Handle: handle, Online: online}) {
+		c.t.Fatalf("プレゼンスの配信が違う: %s, want %s %v", ev.Raw, handle, online)
+	}
+}
+
+// requireNextIncludingPresence は、端末が次に受け取るイベント(定期の知らせを除く)が、want のメッセージである
+// ことを確かめる。プレゼンスが届かないことの判定に使う(番兵。requireNext と同じ考え方である)。
+// プレゼンスの配信は、送信待ちの列に加えるまでを、変化を起こした操作か、猶予の確認の中で終える。
+func (c *wsClient) requireNextIncludingPresence(want openapi.Message) {
+	c.t.Helper()
+	ev := c.nextIncludingPresence()
+	if ev.Type != "message" || !sameMessage(ev.Message, want) {
+		c.t.Fatalf("次に受け取ったイベントが違う:\n got %s\nwant %+v", ev.Raw, want)
+	}
+}
+
+// requireReady は、知らせが運んだ、プレゼンスの一覧が、want(識別名から、オンラインかどうか)と一致することを確かめる。
+func (c *wsClient) requireReady(want map[string]bool) {
+	c.t.Helper()
+	got := map[string]bool{}
+	for _, p := range c.ready {
+		if _, dup := got[p.Handle]; dup {
+			c.t.Fatalf("プレゼンスの一覧に、同じ利用者が、重ねて含まれる: %+v", c.ready)
+		}
+		got[p.Handle] = p.Online
+	}
+	if !maps.Equal(got, want) {
+		c.t.Fatalf("プレゼンスの一覧が違う: %v, want %v", got, want)
+	}
 }
 
 func (c *wsClient) close() {

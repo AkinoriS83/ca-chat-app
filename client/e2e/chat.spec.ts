@@ -466,3 +466,44 @@ test('切断からの復帰: タブをオフラインにすると、切断の表
   await expect(browser2.getByText('接続が切れています。再接続を試みています…')).toHaveCount(0)
   expect(bobSockets).toEqual([])
 })
+
+test('プレゼンス: 会話が成立すると、双方に相手のプレゼンスが示され、ログアウトとログインで、操作なしに変わる', async ({ browser }) => {
+  // 時間を待たない経路だけを通る(猶予と、途絶えた接続の検知は、サーバーの振る舞いのテストが確かめる。ADR-042)。
+  const alice = account('Alice_e2e', 'Alice')
+  const bob = account('Bob_e2e', 'Bob')
+  const { page: browser1 } = await registerAndLogin(browser, alice)
+  const { page: browser2 } = await registerAndLogin(browser, bob)
+  const aliceList = browser1.getByRole('navigation', { name: '会話の一覧' })
+  const bobList = browser2.getByRole('navigation', { name: '会話の一覧' })
+  const presenceIn = (page: Page) => page.getByRole('region').filter({ has: page.getByTestId('conversation-peer') }).getByTestId('presence')
+
+  // 相手を特定して、会話を開いただけでは、どちらにも、示されない(PS-08)。
+  await openConversation(browser1, bob.handle, bob)
+  await expect(browser1.getByTestId('presence')).toHaveCount(0)
+  await expect(browser2.getByTestId('presence')).toHaveCount(0)
+
+  // alice が送信すると、alice の、一覧と会話に、bob の一覧に、オンラインと示される(PS-01、PS-07、PS-08)。
+  await send(browser1, 'はじめまして')
+  await expect(aliceList.getByTestId('presence')).toHaveText('オンライン')
+  await expect(presenceIn(browser1)).toHaveText('オンライン')
+  await expect(bobList.getByTestId('presence')).toHaveText('オンライン')
+
+  // bob が、一覧から会話を開くと、会話の中にも示される。
+  await bobList.getByTestId('conversation-entry').click()
+  await expect(presenceIn(browser2)).toHaveText('オンライン')
+
+  // bob がログアウトすると、alice に、操作なしに、オフラインと示される(PS-02)。
+  await browser2.getByRole('button', { name: 'ログアウト' }).click()
+  await expectLoginScreen(browser2)
+  await expect(aliceList.getByTestId('presence')).toHaveText('オフライン')
+  await expect(presenceIn(browser1)).toHaveText('オフライン')
+
+  // bob が、ログインし直すと、オンラインと示される(PS-01)。
+  await login(browser2, bob)
+  await expect(aliceList.getByTestId('presence')).toHaveText('オンライン')
+
+  // alice が、再読み込みすると、一覧に、オンラインと示される(知らせの一覧。ADR-040)。
+  await browser1.reload()
+  await expect(browser1.getByTestId('current-user')).toHaveText('Alice')
+  await expect(aliceList.getByTestId('presence')).toHaveText('オンライン')
+})

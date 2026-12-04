@@ -188,6 +188,50 @@ func (q *Queries) ListConversationsFromStart(ctx context.Context, arg ListConver
 	return items, nil
 }
 
+const listDirectPeers = `-- name: ListDirectPeers :many
+SELECT u.id, u.handle, u.display_name
+FROM (
+    SELECT c.user_high AS peer_id
+    FROM conversations c
+    WHERE c.user_low = $1::uuid
+      AND c.last_message_at IS NOT NULL
+    UNION ALL
+    SELECT c.user_low AS peer_id
+    FROM conversations c
+    WHERE c.user_high = $1::uuid
+      AND c.last_message_at IS NOT NULL
+) AS p
+JOIN users u ON u.id = p.peer_id
+`
+
+type ListDirectPeersRow struct {
+	ID          pgtype.UUID
+	Handle      string
+	DisplayName string
+}
+
+// 利用者と、成立した会話を共有する利用者の、すべてを読む(プレゼンスの一覧と、変化の宛先。ADR-041)。
+// 分割しない。順は、定めない。会話の一覧のための、2つの索引の、利用者ごとの範囲を読む。
+func (q *Queries) ListDirectPeers(ctx context.Context, userID pgtype.UUID) ([]ListDirectPeersRow, error) {
+	rows, err := q.db.Query(ctx, listDirectPeers, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDirectPeersRow
+	for rows.Next() {
+		var i ListDirectPeersRow
+		if err := rows.Scan(&i.ID, &i.Handle, &i.DisplayName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockConversation = `-- name: LockConversation :one
 SELECT id
 FROM conversations

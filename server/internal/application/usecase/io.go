@@ -97,6 +97,19 @@ type AcceptConnectionInput struct {
 	Connection port.ConnectionSink
 }
 
+// AcceptConnectionOutput は、「リアルタイムの接続を受け付ける」の出力である。
+type AcceptConnectionOutput struct {
+	// Presences は、プレゼンスの一覧である。接続した利用者と、成立した会話を共有する、すべての利用者を含む。
+	// 利用者自身は、含めない。順は、定めない(ADR-040)。
+	Presences []PresenceView
+}
+
+// PresenceView は、ユースケースが出力する、利用者のプレゼンスである。識別名と、オンラインかどうかだけを持つ(PS-13)。
+type PresenceView struct {
+	Handle string
+	Online bool
+}
+
 // CloseConnectionInput は、「接続の終わりを受ける」の入力である。
 type CloseConnectionInput struct {
 	Connection port.ConnectionSink

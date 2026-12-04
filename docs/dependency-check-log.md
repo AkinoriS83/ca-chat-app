@@ -18,3 +18,22 @@ internal/application/usecase/paging_test.go:6:2: import 'fmt' is not allowed fro
 1 issues:
 * depguard: 1
 ```
+
+## 2026-12-04T17:38:45+09:00 サーバー(depguard)
+
+```
+internal/application/usecase/presence_test.go:5:2: import 'fmt' is not allowed from list 'application-usecase' (depguard)
+	"fmt"
+	^
+1 issues:
+* depguard: 1
+```
+
+## 2026-12-04T17:43:21+09:00 クライアント(dependency-cruiser)
+
+```
+
+  error ui-not-to-port: src/ui/presence.test.tsx → src/application/port/realtimeChannel.ts
+
+x 1 dependency violations (1 errors, 0 warnings). 77 modules, 221 dependencies cruised.
+```

@@ -127,7 +127,7 @@ async function openPeer(name: Name): Promise<void> {
 async function setupOpenConversation() {
   const created = setup()
   await signIn('alice')
-  created.realtime.latest.listener.onReady()
+  created.realtime.latest.listener.onReady([])
   await openPeer('bob')
   created.api.historyCalls[0]?.resolve({ kind: 'loaded', messages: [], hasOlder: false })
   await settled()
@@ -141,6 +141,7 @@ const signedOutLogin: ChatState = {
   conversations: { status: 'loading', entries: [], more: 'unknown' },
   peerSearch: { pending: false, found: null, error: null },
   conversation: null,
+  presences: new Map(),
 }
 
 describe('アプリを開く(C-13、RL-21、RL-23)', () => {
@@ -533,6 +534,7 @@ describe('ログイン状態が無効になった(C-1、C-14、RL-19、RL-20)', 
     conversations: { status: 'loading', entries: [], more: 'unknown' },
     peerSearch: { pending: false, found: null, error: null },
     conversation: null,
+    presences: new Map(),
   }
 
   it('接続が、ログイン状態が無効になったことを示して閉じられると、操作なしに、ログインの画面に切り替える', async () => {
@@ -598,7 +600,7 @@ describe('ログイン状態が無効になった(C-1、C-14、RL-19、RL-20)', 
     const { app, api, realtime, timer } = setup()
     await signIn('alice')
     const asAlice = realtime.latest
-    asAlice.listener.onReady()
+    asAlice.listener.onReady([])
     await openPeer('bob')
     app.findPeer('carol')
     api.historyCalls[0]?.resolve({ kind: 'loaded', messages: [], hasOlder: false })
@@ -608,7 +610,7 @@ describe('ログイン状態が無効になった(C-1、C-14、RL-19、RL-20)', 
 
     asAlice.listener.onClosed(true)
     asAlice.listener.onMessage(delivery([alice, bob], message(1, bob)))
-    asAlice.listener.onReady()
+    asAlice.listener.onReady([])
     asAlice.listener.onClosed(false)
     api.peerCalls[1]?.resolve({ kind: 'found', peer: carol })
     api.sendCalls[0]?.resolve({ kind: 'completed', message: message(2, alice, 'hello') })
@@ -715,7 +717,7 @@ describe('相手の特定(C-18、RL-24〜RL-26、RL-31)', () => {
   it('履歴の取得が拒否された場合は、理由を示す。取得し直せる', async () => {
     const { app, api, realtime, conversation } = setup()
     await signIn('alice')
-    realtime.latest.listener.onReady()
+    realtime.latest.listener.onReady([])
     await openPeer('bob')
 
     api.historyCalls[0]?.resolve({ kind: 'rejected', code: 'rate_limited' })
@@ -747,7 +749,7 @@ describe('会話を開く(C-2、ADR-010)', () => {
   it('ready を受けた後であれば、すぐに履歴を取得する', async () => {
     const { api, realtime, conversation } = setup()
     await signIn('alice')
-    realtime.latest.listener.onReady()
+    realtime.latest.listener.onReady([])
 
     await openPeer('bob')
 
@@ -774,7 +776,7 @@ describe('会話を開く(C-2、ADR-010)', () => {
     expect(conversation().history).toBe('loading')
     expect(api.historyCalls).toHaveLength(0)
 
-    realtime.latest.listener.onReady()
+    realtime.latest.listener.onReady([])
 
     expect(api.historyCalls).toHaveLength(1)
   })
@@ -802,7 +804,7 @@ describe('会話を開く(C-2、ADR-010)', () => {
   it('履歴を取得すると、連番の順に示す(WS-20)。メッセージがなければ、空のままである(WS-21)', async () => {
     const { api, realtime, conversation, seqs } = setup()
     await signIn('alice')
-    realtime.latest.listener.onReady()
+    realtime.latest.listener.onReady([])
     await openPeer('bob')
 
     api.historyCalls[0]?.resolve({ kind: 'loaded', messages: [message(1, alice), message(2, bob), message(3, alice)], hasOlder: false })
@@ -822,7 +824,7 @@ describe('会話を開く(C-2、ADR-010)', () => {
   it('履歴を取得できなかった場合は、failed にする', async () => {
     const first = setup()
     await signIn('alice')
-    first.realtime.latest.listener.onReady()
+    first.realtime.latest.listener.onReady([])
     await openPeer('bob')
     first.api.historyCalls[0]?.resolve({ kind: 'failed' })
     await settled()
@@ -830,7 +832,7 @@ describe('会話を開く(C-2、ADR-010)', () => {
 
     const second = setup()
     await signIn('alice')
-    second.realtime.latest.listener.onReady()
+    second.realtime.latest.listener.onReady([])
     await openPeer('bob')
     second.api.historyCalls[0]?.reject(new Error('network'))
     await settled()
@@ -860,7 +862,7 @@ describe('履歴と配信の統合(C-3、C-4、WS-22)', () => {
   it('会話を開いていないときの配信は、捨てる', async () => {
     const { app, realtime } = setup()
     await signIn('alice')
-    realtime.latest.listener.onReady()
+    realtime.latest.listener.onReady([])
 
     realtime.latest.listener.onMessage(delivery([alice, bob], message(1, bob)))
     await openPeer('bob')
@@ -871,7 +873,7 @@ describe('履歴と配信の統合(C-3、C-4、WS-22)', () => {
   it('履歴の取得中に届いた配信を、すぐに加え、履歴と統合する。欠けず、重複しない', async () => {
     const { api, realtime, seqs } = setup()
     await signIn('alice')
-    realtime.latest.listener.onReady()
+    realtime.latest.listener.onReady([])
     await openPeer('bob')
 
     // 履歴の読み取りと前後して、連番3と4が保管された。3は、履歴にも、配信にも現れる。
@@ -888,7 +890,7 @@ describe('履歴と配信の統合(C-3、C-4、WS-22)', () => {
   it('履歴の後に、同じメッセージが配信で届いても、重複しない', async () => {
     const { api, realtime, seqs } = setup()
     await signIn('alice')
-    realtime.latest.listener.onReady()
+    realtime.latest.listener.onReady([])
     await openPeer('bob')
     api.historyCalls[0]?.resolve({ kind: 'loaded', messages: [message(1, alice), message(2, bob)], hasOlder: false })
     await settled()
@@ -1333,7 +1335,7 @@ describe('別の会話を開く(C-11)', () => {
   it('前の会話の履歴の取得の結果は、捨てる', async () => {
     const { api, realtime, conversation, seqs } = setup()
     await signIn('alice')
-    realtime.latest.listener.onReady()
+    realtime.latest.listener.onReady([])
     await openPeer('bob')
     await openPeer('carol')
 
@@ -1382,7 +1384,7 @@ describe('同じ相手を、もう一度指定する(C-12)', () => {
   it('履歴の取得中は、何もしない', async () => {
     const { api, realtime } = setup()
     await signIn('alice')
-    realtime.latest.listener.onReady()
+    realtime.latest.listener.onReady([])
     await openPeer('bob')
 
     await openPeer('bob')
@@ -1393,7 +1395,7 @@ describe('同じ相手を、もう一度指定する(C-12)', () => {
   it('履歴を取得できなかった場合は、会話の状態を保ったまま、取得し直す', async () => {
     const { app, api, realtime, conversation, seqs } = setup()
     await signIn('alice')
-    realtime.latest.listener.onReady()
+    realtime.latest.listener.onReady([])
     await openPeer('bob')
     api.historyCalls[0]?.resolve({ kind: 'failed' })
     await settled()
@@ -1447,7 +1449,7 @@ describe('変化の通知', () => {
     expect(afterSignIn).toBeGreaterThan(0)
     expect(app.getState()).not.toBe(before)
 
-    realtime.latest.listener.onReady()
+    realtime.latest.listener.onReady([])
     expect(notified).toBe(afterSignIn)
     app.setDraft('会話を開いていなければ、変わらない')
     expect(notified).toBe(afterSignIn)
@@ -1601,7 +1603,7 @@ describe('表示言語(C-20〜C-22、UC-36)', () => {
     await settled()
     expect(app.getState().session).toMatchObject({ kind: 'signedIn', user: alice })
 
-    realtime.latest.listener.onReady()
+    realtime.latest.listener.onReady([])
     app.findPeer('bob')
     app.selectDisplayLanguage('en')
     api.peerCalls[0]?.resolve({ kind: 'found', peer: bob })

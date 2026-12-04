@@ -26,6 +26,8 @@
   "notice.sessionEnded": "Please log in again (your session is no longer valid).",
   "notice.signupRequested": "We sent you an email. Follow the instructions in it to continue signing up.",
   "notice.signupCompleted": "Sign-up is complete. Log in with the email address and password you registered.",
+  "presence.online": "Online",
+  "presence.offline": "Offline",
   "auth.toLogin": "Go to login",
   "signupRequest.title": "Request sign-up",
   "signupRequest.lead": "We will send an email to your email address with instructions to continue signing up.",

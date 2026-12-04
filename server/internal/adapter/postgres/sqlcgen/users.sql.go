@@ -56,6 +56,26 @@ func (q *Queries) FindUserByHandle(ctx context.Context, handle string) (FindUser
 	return i, err
 }
 
+const findUserByID = `-- name: FindUserByID :one
+SELECT id, handle, display_name
+FROM users
+WHERE id = $1
+`
+
+type FindUserByIDRow struct {
+	ID          pgtype.UUID
+	Handle      string
+	DisplayName string
+}
+
+// プレゼンスの変化を届けるときに、変わった利用者の識別名を読む(ADR-041)。主キーで引く。
+func (q *Queries) FindUserByID(ctx context.Context, id pgtype.UUID) (FindUserByIDRow, error) {
+	row := q.db.QueryRow(ctx, findUserByID, id)
+	var i FindUserByIDRow
+	err := row.Scan(&i.ID, &i.Handle, &i.DisplayName)
+	return i, err
+}
+
 const insertUser = `-- name: InsertUser :one
 INSERT INTO users (contact, handle, display_name, secret_hash)
 VALUES ($1, $2, $3, $4)

@@ -145,8 +145,8 @@ func TestDeliver_DoesNotSendToUnregisteredConnection(t *testing.T) {
 	hub.Register(ctx, sessionOf(alice), gone)
 	hub.Register(ctx, sessionOf(alice), staying)
 
-	hub.Unregister(ctx, gone)
-	hub.Unregister(ctx, gone) // 登録されていない接続には、何もしない
+	hub.Unregister(ctx, gone, testNow)
+	hub.Unregister(ctx, gone, testNow) // 登録されていない接続には、何もしない
 	hub.Deliver(ctx, testNow, []domain.User{alice, bob}, testMessage(bob, "hello"))
 
 	if len(gone.sent) != 0 {
@@ -215,13 +215,19 @@ func TestHub_ConcurrentUse(t *testing.T) {
 			for j := 0; j < 50; j++ {
 				s := newRecordingSink()
 				hub.Register(ctx, sessionOf(alice), s)
-				hub.Unregister(ctx, s)
+				if j%2 == 0 {
+					hub.Unregister(ctx, s, testNow)
+				} else {
+					hub.Cancel(ctx, s)
+				}
 			}
 		}()
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 50; j++ {
 				hub.Deliver(ctx, testNow, []domain.User{alice, bob}, testMessage(alice, "hello"))
+				hub.Announce(ctx, testNow, alice, []domain.User{bob})
+				hub.Expire(ctx, testNow)
 			}
 		}()
 	}

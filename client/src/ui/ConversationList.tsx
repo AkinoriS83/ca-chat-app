@@ -1,9 +1,12 @@
-import type { ConversationListState } from '../application/model'
+import type { ConversationListState, Presence } from '../application/model'
+import { PresenceLabel } from './PresenceLabel'
 import { formatTimestamp } from './dateTime'
 import { useCatalog } from './useCatalog'
 
 type Props = {
   list: ConversationListState
+  /** 相手のプレゼンス。保持していない相手は、キーを持たない(C-34)。 */
+  presences: ReadonlyMap<string, Presence>
   /** 会話を開いている相手の識別名。 */
   opened: string | null
   onOpen: (handle: string) => void
@@ -17,8 +20,9 @@ type Props = {
  *
  * 表示名と識別名は、React の文字列として描画する。文言には、差し込まない(CH-21)。
  * 先頭の取得を完了できなかった場合は、「会話がない」とは示さない(CH-07)。
+ * 相手のプレゼンスを保持していれば、識別名の後ろに示す(PS-07)。保持していなければ、示さない(PS-10)。
  */
-export function ConversationList({ list, opened, onOpen, onLoadMore, onRetry }: Props) {
+export function ConversationList({ list, presences, opened, onOpen, onLoadMore, onRetry }: Props) {
   const { t, language } = useCatalog()
   const { status, entries, more } = list
 
@@ -53,6 +57,7 @@ export function ConversationList({ list, opened, onOpen, onLoadMore, onRetry }: 
               >
                 <span className="conversation-list-name">{entry.peer.displayName}</span>
                 <span className="user-handle">{`@${entry.peer.handle}`}</span>
+                {presenceOf(presences, entry.peer.handle)}
                 <time className="conversation-list-time" dateTime={entry.lastMessageAt}>
                   {formatTimestamp(language, entry.lastMessageAt)}
                 </time>
@@ -76,4 +81,9 @@ export function ConversationList({ list, opened, onOpen, onLoadMore, onRetry }: 
       )}
     </nav>
   )
+}
+
+function presenceOf(presences: ReadonlyMap<string, Presence>, handle: string) {
+  const presence = presences.get(handle)
+  return presence === undefined ? null : <PresenceLabel presence={presence} />
 }

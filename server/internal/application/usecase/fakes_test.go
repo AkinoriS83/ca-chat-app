@@ -57,8 +57,10 @@ type fakeUsers struct {
 	users    []domain.User
 	accounts map[string]fakeAccount // 連絡先から、利用者と、保管した秘密
 	err      error
+	idErr    error // FindByID だけが返すエラー
 
 	handleLookups int // FindByHandle が呼ばれた回数
+	idLookups     int // FindByID が呼ばれた回数
 }
 
 type fakeAccount struct {
@@ -97,6 +99,19 @@ func (f *fakeUsers) FindByHandle(_ context.Context, handle domain.Handle) (domai
 	return domain.User{}, false, nil
 }
 
+func (f *fakeUsers) FindByID(_ context.Context, id domain.UserID) (domain.User, bool, error) {
+	f.idLookups++
+	if f.idErr != nil {
+		return domain.User{}, false, f.idErr
+	}
+	for _, u := range f.users {
+		if u.ID == id {
+			return u, true, nil
+		}
+	}
+	return domain.User{}, false, nil
+}
+
 // fakeStore は、port.ConversationReader、port.Transactor、port.ConversationWriter の、
 // テスト用の実装である。メモリの上に保持する。取り消しは、再現しない(ADR-012)。
 type fakeStore struct {
@@ -104,9 +119,12 @@ type fakeStore struct {
 	messages      []domain.Message
 	now           time.Time
 
-	findDirectErr error // FindDirect が返すエラー
-	listErr       error // ListMessages が返すエラー
-	listConvErr   error // ListDirectConversations が返すエラー
+	findDirectErr error                   // FindDirect が返すエラー
+	listErr       error                   // ListMessages が返すエラー
+	listConvErr   error                   // ListDirectConversations が返すエラー
+	peersErr      error                   // ListDirectPeers が返すエラー
+	peersErrFor   map[domain.UserID]error // ListDirectPeers が、利用者ごとに返すエラー
+	peerReads     []domain.UserID         // ListDirectPeers に渡された利用者
 
 	// 会話ごとの、最後のメッセージ(ADR-031)。AppendMessage が改める。
 	lastMessages map[domain.ConversationID]domain.Message
@@ -247,6 +265,38 @@ func (f *fakeStore) ListDirectConversations(_ context.Context, user domain.UserI
 	return out, nil
 }
 
+// ListDirectPeers は、最後のメッセージを持つ(成立した)会話の相手を、会話の順に返す。
+func (f *fakeStore) ListDirectPeers(_ context.Context, user domain.UserID) ([]domain.User, error) {
+	f.peerReads = append(f.peerReads, user)
+	if f.peersErr != nil {
+		return nil, f.peersErr
+	}
+	if err := f.peersErrFor[user]; err != nil {
+		return nil, err
+	}
+	var peers []domain.User
+	for _, c := range f.conversations {
+		if _, ok := f.lastMessages[c.ID]; !ok {
+			continue
+		}
+		var peerID domain.UserID
+		switch user {
+		case c.Pair.Low():
+			peerID = c.Pair.High()
+		case c.Pair.High():
+			peerID = c.Pair.Low()
+		default:
+			continue
+		}
+		for _, u := range f.accounts.users {
+			if u.ID == peerID {
+				peers = append(peers, u)
+			}
+		}
+	}
+	return peers, nil
+}
+
 func (f *fakeStore) FindMessageBySend(_ context.Context, sender domain.UserID, sendID domain.SendID) (domain.Message, bool, error) {
 	if f.findErr != nil {
 		return domain.Message{}, false, f.findErr
@@ -323,22 +373,90 @@ func (f *fakeDelivery) Deliver(_ context.Context, now time.Time, participants []
 }
 
 // fakeRegistry は、port.ConnectionRegistry の、テスト用の実装である。
+// 利用者の、最初の登録で、オンラインになったと返す。
 type fakeRegistry struct {
+	log          *callLog
 	registered   map[port.ConnectionSink]domain.Session
 	unregistered []port.ConnectionSink
+	unregisterAt []time.Time
+	canceled     []port.ConnectionSink
 }
 
-func newFakeRegistry() *fakeRegistry {
-	return &fakeRegistry{registered: map[port.ConnectionSink]domain.Session{}}
-}
-
-func (f *fakeRegistry) Register(_ context.Context, session domain.Session, sink port.ConnectionSink) {
+func (f *fakeRegistry) Register(_ context.Context, session domain.Session, sink port.ConnectionSink) bool {
+	f.log.add("registry.Register")
+	cameOnline := true
+	for _, s := range f.registered {
+		if s.UserID == session.UserID {
+			cameOnline = false
+		}
+	}
 	f.registered[sink] = session
+	return cameOnline
 }
 
-func (f *fakeRegistry) Unregister(_ context.Context, sink port.ConnectionSink) {
+func (f *fakeRegistry) Unregister(_ context.Context, sink port.ConnectionSink, now time.Time) {
+	f.log.add("registry.Unregister")
 	delete(f.registered, sink)
 	f.unregistered = append(f.unregistered, sink)
+	f.unregisterAt = append(f.unregisterAt, now)
+}
+
+func (f *fakeRegistry) Cancel(_ context.Context, sink port.ConnectionSink) {
+	f.log.add("registry.Cancel")
+	delete(f.registered, sink)
+	f.canceled = append(f.canceled, sink)
+}
+
+// fakePresence は、port.PresenceTracker と、port.PresenceDelivery の、テスト用の実装である。
+type fakePresence struct {
+	log *callLog
+
+	online      map[domain.UserID]bool // Lookup が返す状態
+	undelivered []domain.UserID        // Expire が返す利用者
+	expiredAt   []time.Time
+
+	announced  []announcement
+	introduced []introduction
+}
+
+type announcement struct {
+	now        time.Time
+	subject    domain.User
+	recipients []domain.User
+}
+
+type introduction struct {
+	now  time.Time
+	a, b domain.User
+}
+
+func newFakePresence(log *callLog) *fakePresence {
+	return &fakePresence{log: log, online: map[domain.UserID]bool{}}
+}
+
+func (f *fakePresence) Expire(_ context.Context, now time.Time) []domain.UserID {
+	f.log.add("presence.Expire")
+	f.expiredAt = append(f.expiredAt, now)
+	return f.undelivered
+}
+
+func (f *fakePresence) Lookup(_ context.Context, users []domain.User) []domain.Presence {
+	f.log.add("presence.Lookup")
+	out := make([]domain.Presence, len(users))
+	for i, u := range users {
+		out[i] = domain.Presence{User: u, Online: f.online[u.ID]}
+	}
+	return out
+}
+
+func (f *fakePresence) Announce(_ context.Context, now time.Time, subject domain.User, recipients []domain.User) {
+	f.log.add("presence.Announce")
+	f.announced = append(f.announced, announcement{now: now, subject: subject, recipients: recipients})
+}
+
+func (f *fakePresence) Introduce(_ context.Context, now time.Time, a, b domain.User) {
+	f.log.add("presence.Introduce")
+	f.introduced = append(f.introduced, introduction{now: now, a: a, b: b})
 }
 
 // fakeSink は、port.ConnectionSink の、テスト用の実装である。
@@ -781,11 +899,14 @@ type fakeConnections struct {
 
 	closedSessions  []domain.SessionID
 	closedExpiredAt []time.Time
+	// wentOffline は、CloseBySession が返す、オフラインになった利用者である。
+	wentOffline []domain.UserID
 }
 
-func (f *fakeConnections) CloseBySession(_ context.Context, id domain.SessionID) {
+func (f *fakeConnections) CloseBySession(_ context.Context, id domain.SessionID) []domain.UserID {
 	f.log.add("connections.CloseBySession")
 	f.closedSessions = append(f.closedSessions, id)
+	return f.wentOffline
 }
 
 func (f *fakeConnections) CloseExpired(_ context.Context, now time.Time) {
@@ -828,6 +949,7 @@ type world struct {
 	log         *callLog
 	delivery    *fakeDelivery
 	registry    *fakeRegistry
+	presence    *fakePresence
 	users       *fakeUsers
 	store       *fakeStore
 	sessions    *fakeSessions
@@ -858,7 +980,8 @@ func newWorld() *world {
 	return &world{
 		log:         log,
 		delivery:    &fakeDelivery{store: store},
-		registry:    newFakeRegistry(),
+		registry:    &fakeRegistry{log: log, registered: map[port.ConnectionSink]domain.Session{}},
+		presence:    newFakePresence(log),
 		users:       users,
 		store:       store,
 		sessions:    sessions,
@@ -885,11 +1008,19 @@ func (w *world) signupCompleter() *SignupCompleter {
 }
 
 func (w *world) authenticator() *Authenticator {
-	return NewAuthenticator(w.users, w.hasher, w.sessions, w.connections, w.credentials, w.limiter, w.rules, w.clock, w.events)
+	return NewAuthenticator(w.users, w.hasher, w.sessions, w.connections, w.announcer(), w.credentials, w.limiter, w.rules, w.clock, w.events)
 }
 
 func (w *world) sessionKeeper() *SessionKeeper {
-	return NewSessionKeeper(w.gate, w.sessions, w.connections, w.clock, w.events)
+	return NewSessionKeeper(w.gate, w.sessions, w.connections, w.announcer(), w.clock, w.events)
+}
+
+func (w *world) announcer() *PresenceAnnouncer {
+	return NewPresenceAnnouncer(w.users, w.store, w.presence, w.clock)
+}
+
+func (w *world) presenceWatcher() *PresenceWatcher {
+	return NewPresenceWatcher(w.presence, w.announcer(), w.clock, w.events)
 }
 
 func (w *world) housekeeper() *Housekeeper {
@@ -910,7 +1041,7 @@ func (w *world) loginAll() *world {
 }
 
 func (w *world) messageSender() *MessageSender {
-	return NewMessageSender(w.gate, w.users, w.store, w.store, w.delivery, w.limiter, w.rules, w.clock, w.events)
+	return NewMessageSender(w.gate, w.users, w.store, w.store, w.delivery, w.presence, w.limiter, w.rules, w.clock, w.events)
 }
 
 func (w *world) historyReader() *HistoryReader {
@@ -926,5 +1057,5 @@ func (w *world) peerFinder() *PeerFinder {
 }
 
 func (w *world) connectionKeeper() *ConnectionKeeper {
-	return NewConnectionKeeper(w.gate, w.registry, w.events)
+	return NewConnectionKeeper(w.gate, w.registry, w.store, w.presence, w.presence, w.clock, w.events)
 }

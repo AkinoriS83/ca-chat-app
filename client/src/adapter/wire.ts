@@ -9,6 +9,7 @@ import type {
   UserProfile,
 } from '../application/model'
 import type { SessionInfo } from '../application/port/authApi'
+import type { PeerPresence } from '../application/port/realtimeChannel'
 import type { components } from './generated/openapi'
 
 type WireMessage = components['schemas']['Message']
@@ -17,6 +18,7 @@ type WireInputField = components['schemas']['InputField']
 type WireUserProfile = components['schemas']['UserProfile']
 type WireSession = components['schemas']['Session']
 type WireConversationSummary = components['schemas']['ConversationSummary']
+type WirePresence = components['schemas']['Presence']
 
 /** ログイン状態の識別子を添える、要求ヘッダーの名前(ADR-014)。サーバー(httpapi)と、同じ値を持つ。 */
 export const sessionIdHeader = 'X-Session-Id'
@@ -112,6 +114,16 @@ export function isWireUserProfile(value: unknown): value is WireUserProfile {
 /** 通信の形式の UserProfile を、application の UserProfile に詰め替える。識別名と表示名だけを写す。 */
 export function toUserProfile(wire: WireUserProfile): UserProfile {
   return { handle: wire.handle, displayName: wire.displayName }
+}
+
+/** 値が、通信の形式の Presence であるかを返す。 */
+export function isWirePresence(value: unknown): value is WirePresence {
+  return isRecord(value) && typeof value.handle === 'string' && typeof value.online === 'boolean'
+}
+
+/** 通信の形式の Presence を、application の PeerPresence に詰め替える(ADR-040)。 */
+export function toPeerPresence(wire: WirePresence): PeerPresence {
+  return { handle: wire.handle, presence: wire.online ? 'online' : 'offline' }
 }
 
 /** 値が、通信の形式の ConversationSummary であるかを返す。 */

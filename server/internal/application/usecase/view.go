@@ -43,3 +43,8 @@ func toMessageView(msg domain.Message, a, b domain.User) (MessageView, error) {
 func toUserView(user domain.User) UserView {
 	return UserView{Handle: user.Handle.String(), DisplayName: user.DisplayName.String()}
 }
+
+// toPresenceView は、domain のプレゼンスを、出力のデータ構造に詰め替える。識別名だけを含める(PS-13)。
+func toPresenceView(p domain.Presence) PresenceView {
+	return PresenceView{Handle: p.User.Handle.String(), Online: p.Online}
+}

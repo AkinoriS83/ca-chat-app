@@ -14,6 +14,8 @@ import (
 type UserDirectory interface {
 	// FindByHandle は、識別名が一致する利用者を探す。大文字と小文字を、区別しない。
 	FindByHandle(ctx context.Context, handle domain.Handle) (user domain.User, found bool, err error)
+	// FindByID は、識別子が一致する利用者を探す(ADR-041)。
+	FindByID(ctx context.Context, id domain.UserID) (user domain.User, found bool, err error)
 	// FindByContact は、連絡先が一致する利用者と、保管した秘密を探す。
 	FindByContact(ctx context.Context, contact domain.Contact) (user domain.User, secret domain.SecretHash, found bool, err error)
 }
@@ -30,6 +32,9 @@ type ConversationReader interface {
 	// メッセージのない会話は、含めない(D-3)。
 	ListDirectConversations(ctx context.Context, user domain.UserID, position domain.ConversationListPosition, limit int) ([]domain.ConversationSummary, error)
 	FindMessageBySend(ctx context.Context, sender domain.UserID, sendID domain.SendID) (msg domain.Message, found bool, err error)
+	// ListDirectPeers は、user と、成立した1on1会話を共有する利用者の、すべてを返す。分割しない。順は、定めない
+	// (ADR-041)。メッセージのない会話の相手は、含めない(D-3)。
+	ListDirectPeers(ctx context.Context, user domain.UserID) ([]domain.User, error)
 }
 
 // Transactor は、一体として行う操作を、1つの関数として受ける。
@@ -99,9 +104,38 @@ type ConnectionSink interface {
 
 // ConnectionRegistry は、接続中の端末の登録と解除である。配信の adapter が実装する。
 // 接続を、利用者に加えて、ログイン状態と対応付ける(ADR-014)。
+// 登録した接続は、プレゼンスの判定に数える(ADR-039)。
 type ConnectionRegistry interface {
-	Register(ctx context.Context, session domain.Session, sink ConnectionSink)
-	Unregister(ctx context.Context, sink ConnectionSink)
+	// Register は、接続を登録する。その利用者が、オフラインであった場合は、オンラインとし、真を返す。
+	Register(ctx context.Context, session domain.Session, sink ConnectionSink) (cameOnline bool)
+	// Unregister は、接続の終わりである。その接続を、now から、猶予の間にある接続とする。
+	// 判定した状態は、変えない。登録されていない接続には、何もしない。
+	Unregister(ctx context.Context, sink ConnectionSink, now time.Time)
+	// Cancel は、登録の取り消しである。接続を、猶予に入れずに、数えなくする(ADR-039)。
+	// 登録されていない接続には、何もしない。
+	Cancel(ctx context.Context, sink ConnectionSink)
+}
+
+// PresenceTracker は、プレゼンスの、判定した状態を扱う。配信の adapter が実装する(ADR-039)。
+type PresenceTracker interface {
+	// Expire は、now の時点で、猶予が過ぎた接続と、ログイン状態の期限を過ぎた、猶予の間にある接続を、数えなくする。
+	// 届け終えていない利用者(この回に変わった利用者を含む)の、すべてを返す。
+	Expire(ctx context.Context, now time.Time) (undelivered []domain.UserID)
+	// Lookup は、users のそれぞれの、判定した状態を、同じ順で返す。
+	Lookup(ctx context.Context, users []domain.User) []domain.Presence
+}
+
+// PresenceDelivery は、プレゼンスの配信である。配信の adapter が実装する(ADR-040)。
+// どちらの操作も、送信待ちの列に加える時点の、判定した状態を運ぶ。列に加えるまでを、呼び出しの中で終え、
+// エラーを返さない(MessageDelivery と同じ)。now の時点で、期限を過ぎたログイン状態による接続には、
+// 届けずに、閉じる。列に加えられなかった接続は、閉じる。
+type PresenceDelivery interface {
+	// Announce は、subject の状態を、recipients の、登録されている接続に届け、subject を、届け終えたものとする。
+	// recipients が空でも、届け終えたものとする。
+	Announce(ctx context.Context, now time.Time, subject domain.User, recipients []domain.User)
+	// Introduce は、会話の成立のときの配信である。a の接続に、b の状態を、b の接続に、a の状態を届ける。
+	// 届け終えたものとは、しない。
+	Introduce(ctx context.Context, now time.Time, a, b domain.User)
 }
 
 // SessionStore は、ログイン状態を保持する(ADR-016)。
@@ -130,8 +164,9 @@ type SignupStore interface {
 
 // SessionConnections は、ログイン状態による接続を閉じる。配信の adapter が実装する(ADR-014)。
 type SessionConnections interface {
-	// CloseBySession は、そのログイン状態による接続を、すべて閉じる。
-	CloseBySession(ctx context.Context, id domain.SessionID)
+	// CloseBySession は、そのログイン状態による接続を、すべて閉じる。そのログイン状態による、猶予の間にある接続も、
+	// 数えなくする。オフラインになった利用者を返す(ADR-039)。
+	CloseBySession(ctx context.Context, id domain.SessionID) (wentOffline []domain.UserID)
 	// CloseExpired は、now の時点で、期限を過ぎたログイン状態による接続を、すべて閉じる。
 	CloseExpired(ctx context.Context, now time.Time)
 }

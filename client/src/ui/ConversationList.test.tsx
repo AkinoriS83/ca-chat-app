@@ -19,7 +19,7 @@ const listed = [entry(carol, 2, 2_000_000), entry(bob, 5, 1_000_000)]
 async function signedIn(preferred = ['ja']): Promise<AppContext> {
   const context = renderApp(null, { preferred })
   await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: sessionOf(alice) }))
-  await happen(() => context.realtime.latest.listener.onReady())
+  await happen(() => context.realtime.latest.listener.onReady([]))
   return context
 }
 

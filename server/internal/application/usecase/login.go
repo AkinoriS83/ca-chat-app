@@ -13,6 +13,7 @@ type Authenticator struct {
 	hasher      port.SecretHasher
 	sessions    port.SessionStore
 	connections port.SessionConnections
+	announcer   *PresenceAnnouncer
 	credentials port.CredentialSource
 	limiter     port.AttemptLimiter
 	rules       domain.LimitRules
@@ -21,8 +22,8 @@ type Authenticator struct {
 }
 
 // NewAuthenticator は、Authenticator を作る。
-func NewAuthenticator(users port.UserDirectory, hasher port.SecretHasher, sessions port.SessionStore, connections port.SessionConnections, credentials port.CredentialSource, limiter port.AttemptLimiter, rules domain.LimitRules, clock port.Clock, events port.EventRecorder) *Authenticator {
-	return &Authenticator{users: users, hasher: hasher, sessions: sessions, connections: connections, credentials: credentials, limiter: limiter, rules: rules, clock: clock, events: events}
+func NewAuthenticator(users port.UserDirectory, hasher port.SecretHasher, sessions port.SessionStore, connections port.SessionConnections, announcer *PresenceAnnouncer, credentials port.CredentialSource, limiter port.AttemptLimiter, rules domain.LimitRules, clock port.Clock, events port.EventRecorder) *Authenticator {
+	return &Authenticator{users: users, hasher: hasher, sessions: sessions, connections: connections, announcer: announcer, credentials: credentials, limiter: limiter, rules: rules, clock: clock, events: events}
 }
 
 // Login は、連絡先と秘密を照合し、新しいログイン状態を与える。
@@ -80,7 +81,7 @@ func (l *Authenticator) Login(ctx context.Context, in LoginInput) (out LoginOutp
 			return LoginOutput{}, err
 		}
 		if found {
-			l.connections.CloseBySession(ctx, previous)
+			announcePresence(ctx, a, l.announcer, l.connections.CloseBySession(ctx, previous))
 		}
 	}
 
@@ -125,13 +126,14 @@ type SessionKeeper struct {
 	gate        *SessionGate
 	sessions    port.SessionStore
 	connections port.SessionConnections
+	announcer   *PresenceAnnouncer
 	clock       port.Clock
 	events      port.EventRecorder
 }
 
 // NewSessionKeeper は、SessionKeeper を作る。
-func NewSessionKeeper(gate *SessionGate, sessions port.SessionStore, connections port.SessionConnections, clock port.Clock, events port.EventRecorder) *SessionKeeper {
-	return &SessionKeeper{gate: gate, sessions: sessions, connections: connections, clock: clock, events: events}
+func NewSessionKeeper(gate *SessionGate, sessions port.SessionStore, connections port.SessionConnections, announcer *PresenceAnnouncer, clock port.Clock, events port.EventRecorder) *SessionKeeper {
+	return &SessionKeeper{gate: gate, sessions: sessions, connections: connections, announcer: announcer, clock: clock, events: events}
 }
 
 // Current は、資格に当たる、ログイン中の利用者を返す。
@@ -167,8 +169,23 @@ func (k *SessionKeeper) Logout(ctx context.Context, in LogoutInput) (err error) 
 	if _, _, err := k.sessions.Revoke(ctx, in.Actor.Credential); err != nil {
 		return err
 	}
-	k.connections.CloseBySession(ctx, session.ID)
+	announcePresence(ctx, a, k.announcer, k.connections.CloseBySession(ctx, session.ID))
 
 	a.record(ctx, domain.EventLoggedOut)
 	return nil
+}
+
+// announcePresenceOperation は、変化を届ける手順が、エラーになった場合に、記録する操作の名前である。
+const announcePresenceOperation = "announce presence"
+
+// announcePresence は、ログイン状態を無効にしたことで、オフラインになった利用者の変化を届ける。
+// 手順がエラーになっても、操作の結果は、変えない(ログイン状態は、既に無効である)。エラーは、変化を届ける手順の
+// 名前で、完了できなかったこととして記録する。変化は、届け終えていない利用者に残り、次の、猶予を確かめる操作が、
+// やり直す(ADR-039)。エラーを返すと、端末に、ログアウトできなかったと示されるため、返さない。
+func announcePresence(ctx context.Context, a *attempt, announcer *PresenceAnnouncer, wentOffline []domain.UserID) {
+	for _, id := range wentOffline {
+		if err := announcer.announce(ctx, id); err != nil {
+			a.failed(ctx, announcePresenceOperation, err)
+		}
+	}
 }

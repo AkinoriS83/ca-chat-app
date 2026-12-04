@@ -156,6 +156,25 @@ func (s *Store) ListDirectConversations(ctx context.Context, user domain.UserID,
 	return summaries, nil
 }
 
+// ListDirectPeers は、user と、成立した1on1会話を共有する利用者の、すべてを返す。分割しない。順は、定めない。
+func (s *Store) ListDirectPeers(ctx context.Context, user domain.UserID) ([]domain.User, error) {
+	const op = "list direct peers"
+
+	userID, err := toUUID(string(user))
+	if err != nil {
+		return nil, newOpError(op, err)
+	}
+	rows, err := sqlcgen.New(s.pool).ListDirectPeers(ctx, userID)
+	if err != nil {
+		return nil, newOpError(op, err)
+	}
+	peers := make([]domain.User, len(rows))
+	for i, row := range rows {
+		peers[i] = toUser(row.ID, row.Handle, row.DisplayName)
+	}
+	return peers, nil
+}
+
 // errInvalidLimit は、読む件数が、問い合わせに渡せる値でないことを示す。
 var errInvalidLimit = errors.New("invalid row limit")
 

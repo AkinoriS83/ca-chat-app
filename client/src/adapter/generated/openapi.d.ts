@@ -289,6 +289,30 @@ export interface components {
              * @enum {string}
              */
             type: "ready";
+            /**
+             * @description プレゼンスの一覧。接続した利用者と、成立した会話を共有する、すべての利用者を含む。分割しない。
+             *     利用者自身は、含めない。順は、定めない。該当する利用者が居なければ、空の配列である(ADR-040)
+             */
+            presences: components["schemas"]["Presence"][];
+        };
+        /**
+         * @description 利用者のプレゼンス。識別名と、オンラインかどうかだけを持つ(PS-13)。
+         *     前後を判定するための値と、日時を持たない
+         */
+        Presence: {
+            /** @description 識別名。登録した通りの、大文字と小文字 */
+            handle: string;
+            /** @description オンラインであるか */
+            online: boolean;
+        };
+        /** @description プレゼンスの配信(ADR-040) */
+        PresenceEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "presence";
+            presence: components["schemas"]["Presence"];
         };
         /** @description メッセージの配信 */
         MessageEvent: {
@@ -313,7 +337,7 @@ export interface components {
             type: "keepalive";
         };
         /** @description サーバーが、WebSocket で端末に届けるメッセージ */
-        ServerEvent: components["schemas"]["ReadyEvent"] | components["schemas"]["MessageEvent"] | components["schemas"]["KeepaliveEvent"];
+        ServerEvent: components["schemas"]["ReadyEvent"] | components["schemas"]["MessageEvent"] | components["schemas"]["KeepaliveEvent"] | components["schemas"]["PresenceEvent"];
     };
     responses: {
         /** @description 拒否、または、エラー */
