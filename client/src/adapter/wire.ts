@@ -173,6 +173,10 @@ const rejectionCodes: Partial<Record<WireErrorCode, RejectionCode>> = {
   invalid_signup_credential: 'invalid_signup_credential',
   login_failed: 'login_failed',
   rate_limited: 'rate_limited',
+  invalid_secret_reset_credential: 'invalid_secret_reset_credential',
+  invalid_contact_change_credential: 'invalid_contact_change_credential',
+  current_secret_mismatch: 'current_secret_mismatch',
+  contact_unchanged: 'contact_unchanged',
 }
 
 const inputFields: Record<WireInputField, InputField> = {
@@ -219,6 +223,11 @@ export async function toRejection(response: Response): Promise<{ code: Rejection
   const body: unknown = await response.json()
   const code = toRejectionCode(body)
   return code ? { code, fields: toInputFields(body) } : undefined
+}
+
+/** 値が、本人の連絡先の応答(OwnContact。ADR-046)であるかを返す。 */
+export function isWireOwnContact(value: unknown): value is { contact: string } {
+  return isRecord(value) && typeof value.contact === 'string'
 }
 
 export { isRecord }

@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 
 import { BrowserTimer } from './adapter/browserTimer'
 import { CryptoSendIdSource } from './adapter/cryptoSendIdSource'
+import { HttpAccountApi } from './adapter/httpAccountApi'
 import { HttpAuthApi } from './adapter/httpAuthApi'
 import { HttpChatApi } from './adapter/httpChatApi'
 import { LocalStorageDisplayLanguageStore } from './adapter/localStorageDisplayLanguageStore'
@@ -16,6 +17,7 @@ import './ui/style.css'
 
 const app = new ChatApp({
   auth: new HttpAuthApi(),
+  account: new HttpAccountApi(),
   api: new HttpChatApi(),
   realtime: new WebSocketRealtime(),
   timer: new BrowserTimer(),

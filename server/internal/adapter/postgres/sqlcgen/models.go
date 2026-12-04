@@ -10,6 +10,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type ContactChange struct {
+	UserID           pgtype.UUID
+	NewContact       string
+	CredentialDigest []byte
+	ExpiresAt        time.Time
+}
+
 type Conversation struct {
 	ID             pgtype.UUID
 	UserLow        pgtype.UUID
@@ -25,6 +32,12 @@ type Message struct {
 	SendID         pgtype.UUID
 	Body           string
 	SentAt         time.Time
+}
+
+type SecretReset struct {
+	UserID           pgtype.UUID
+	CredentialDigest []byte
+	ExpiresAt        time.Time
 }
 
 type Session struct {

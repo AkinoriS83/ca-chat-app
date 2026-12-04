@@ -6,6 +6,16 @@
  */
 export type DisplayLanguage = 'ja' | 'en'
 
+/**
+ * 案内のアドレスから読み取った資格と、その種類(ADR-045)。ポート(EntryLink)が返し、画面のテストが、開くアドレスを
+ * 与えるために使う。資格は、ChatApp が、状態の外に持ち、ui には渡さない。
+ */
+export type EntryCredential = {
+  /** signup は、登録の確認、secretReset は、秘密の再設定、contactChange は、連絡先の変更の確認である。 */
+  kind: 'signup' | 'secretReset' | 'contactChange'
+  credential: string
+}
+
 /** 利用者。他の利用者に見せるのは、識別名と表示名だけである(RL-27)。 */
 export type UserProfile = {
   /** 識別名。登録した通りの、大文字と小文字で持つ。 */
@@ -80,12 +90,16 @@ export type RejectionCode =
   | 'invalid_signup_credential'
   | 'login_failed'
   | 'rate_limited'
+  | 'invalid_secret_reset_credential'
+  | 'invalid_contact_change_credential'
+  | 'current_secret_mismatch'
+  | 'contact_unchanged'
   | 'other'
 
 /** 入力の項目。拒否が、正しくない項目を挙げるために使う。 */
 export type InputField = 'contact' | 'handle' | 'displayName' | 'secret'
 
-/** 登録とログインの操作が、完了しなかった理由。'failed' は、完了できなかったこと(拒否ではない)を表す。 */
+/** 登録、ログイン、秘密と連絡先の操作が、完了しなかった理由。'failed' は、完了できなかったこと(拒否ではない)を表す。 */
 export type FormError = {
   code: RejectionCode | 'failed'
   /** 正しくない項目のすべて。code が invalid_fields の場合だけ。 */
@@ -93,10 +107,17 @@ export type FormError = {
 }
 
 /** ログインしていないときに示す画面。 */
-export type SignedOutScreen = 'login' | 'signupRequest' | 'signupComplete'
+export type SignedOutScreen = 'login' | 'signupRequest' | 'signupComplete' | 'secretResetRequest' | 'secretResetComplete'
 
 /** ログインしていないときに示す知らせ。 */
-export type SignedOutNotice = 'sessionEnded' | 'signupRequested' | 'signupCompleted'
+export type SignedOutNotice =
+  | 'sessionEnded'
+  | 'signupRequested'
+  | 'signupCompleted'
+  | 'secretResetRequested'
+  | 'secretResetCompleted'
+  /** 案内から開いた、連絡先の変更の確認を続けるには、ログインが要る(DD-03)。 */
+  | 'contactChangeLoginRequired'
 
 /** ログイン状態。 */
 export type SessionState =
@@ -145,6 +166,32 @@ export type Conversation = {
   catchUpRejection: RejectionCode | null
 }
 
+/** アカウントの画面の、1つの操作の状態(DD-33)。入力欄の内容は、ui の部品が持つ。 */
+export type AccountAction = {
+  /** 結果を待っている。 */
+  pending: boolean
+  error: FormError | null
+  /** 完了したことを示す。 */
+  done: boolean
+}
+
+/**
+ * アカウントの画面の状態(C-36〜C-39)。ログインしていない間は、最初の値(閉じている)である。
+ * 変更の資格は、ここには持たない(状態の外に持ち、ui に渡さない)。
+ */
+export type AccountState = {
+  /** 右の列に示す表示。closed は、会話を示す。 */
+  view: 'closed' | 'settings' | 'contactChangeConfirm'
+  /**
+   * 本人の、現在の連絡先(SC-23)。settings を示している間だけ、値を持つ。取得できなかった場合は、「ない」とは
+   * 示さない(DD-21)。保存の仕組みには、置かない。
+   */
+  contact: { status: 'loading' | 'loaded' | 'failed'; value: string | null }
+  secretChange: AccountAction
+  contactChangeRequest: AccountAction
+  contactChangeConfirm: AccountAction
+}
+
 export type ChatState = {
   /** 端末の表示言語。ログイン状態に依らない(D-13)。 */
   displayLanguage: DisplayLanguage
@@ -163,4 +210,6 @@ export type ChatState = {
    * キーを持たない(PS-D4)。ログインしていない間は、空である(C-1)。
    */
   presences: ReadonlyMap<string, Presence>
+  /** アカウントの画面(C-36)。ログインしていない間は、閉じている。 */
+  account: AccountState
 }

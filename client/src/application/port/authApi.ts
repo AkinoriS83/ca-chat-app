@@ -21,7 +21,7 @@ export type Failed = { kind: 'failed' }
 
 export type LoginResult = { kind: 'completed'; session: SessionInfo } | Rejected | Failed
 
-/** 本文のない完了を返す操作(登録の申し込み、登録の完了、ログアウト)の結果。 */
+/** 本文のない完了を返す操作(登録、再設定、ログアウト、秘密と連絡先の変更)の結果。 */
 export type CommandResult = { kind: 'completed' } | Rejected | Failed
 
 export type CompleteSignupRequest = {
@@ -43,4 +43,14 @@ export interface AuthApi {
   /** displayLanguage は、端末の表示言語である。サーバーは、案内の言語を選ぶことに使う(ADR-027)。 */
   requestSignup(contact: string, displayLanguage: DisplayLanguage): Promise<CommandResult>
   completeSignup(request: CompleteSignupRequest): Promise<CommandResult>
+  /** 秘密の再設定を申し込む。displayLanguage の扱いは、requestSignup と同じである(ADR-027)。 */
+  requestSecretReset(contact: string, displayLanguage: DisplayLanguage): Promise<CommandResult>
+  completeSecretReset(request: CompleteSecretResetRequest): Promise<CommandResult>
+}
+
+export type CompleteSecretResetRequest = {
+  /** 案内に含まれる、再設定の資格。 */
+  credential: string
+  /** 新しい秘密。 */
+  secret: string
 }

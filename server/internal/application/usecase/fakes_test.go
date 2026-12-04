@@ -61,6 +61,8 @@ type fakeUsers struct {
 
 	handleLookups int // FindByHandle が呼ばれた回数
 	idLookups     int // FindByID が呼ばれた回数
+	// accountLookups は、FindAccount が呼ばれた回数である。
+	accountLookups int
 }
 
 type fakeAccount struct {
@@ -144,6 +146,15 @@ type fakeStore struct {
 	signups       *fakeSignups
 	consumeErr    error // ConsumeSignup が返すエラー
 	createUserErr error // CreateUser が返すエラー
+
+	// 秘密と連絡先の置き換えのトランザクションが使う(account_fakes_test.go)。
+	sessions *fakeSessions
+	resets   *fakeSecretResets
+	changes  *fakeContactChanges
+	// accountErrs は、置き換えの操作ごとに返すエラーである。
+	accountErrs map[string]error
+	// beforeAccountTx は、置き換えのトランザクションを始める直前に呼ばれる。確かめた後に、状態が変わる場合を作る。
+	beforeAccountTx func()
 }
 
 type historyRead struct {
@@ -734,7 +745,8 @@ type fakeNotices struct {
 }
 
 type fakeNotice struct {
-	registered bool // 登録済みであることを伝える案内
+	kind       domain.NoticeKind // 再設定と、連絡先の変更の案内。登録の案内は、ゼロ値
+	registered bool              // 登録済みであることを伝える案内
 	to         string
 	language   domain.DisplayLanguage
 	credential string
@@ -757,6 +769,22 @@ func (f *fakeNotices) SendAlreadyRegisteredNotice(_ context.Context, to domain.C
 	return nil
 }
 
+func (f *fakeNotices) SendSecretResetNotice(_ context.Context, to domain.Contact, language domain.DisplayLanguage, credential string, expiresAt time.Time) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.sent = append(f.sent, fakeNotice{kind: domain.NoticeSecretReset, to: to.String(), language: language, credential: credential, expiresAt: expiresAt})
+	return nil
+}
+
+func (f *fakeNotices) SendContactChangeNotice(_ context.Context, to domain.Contact, language domain.DisplayLanguage, credential string, expiresAt time.Time) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.sent = append(f.sent, fakeNotice{kind: domain.NoticeContactChange, to: to.String(), language: language, credential: credential, expiresAt: expiresAt})
+	return nil
+}
+
 // fakeSessions は、port.SessionStore の、テスト用の実装である。
 type fakeSessions struct {
 	users *fakeUsers
@@ -774,16 +802,27 @@ type fakeSessions struct {
 	deletedAt    []time.Time
 	// afterFind は、Find が戻る直前に呼ばれる。確かめた後に、状態が変わる場合を作るために使う。
 	afterFind func()
+	// beforeCreate は、Create の始めに呼ばれる。照合の後に、秘密が置き換わる場合を作るために使う。
+	beforeCreate func()
 }
 
 func newFakeSessions(users *fakeUsers) *fakeSessions {
 	return &fakeSessions{users: users, byCredential: map[string]domain.Session{}}
 }
 
-func (f *fakeSessions) Create(_ context.Context, credential string, user domain.UserID, expiresAt time.Time) (domain.Session, error) {
+// Create は、保管した秘密が、verified のままであれば、作る。users が nil であれば、確かめない。
+func (f *fakeSessions) Create(_ context.Context, credential string, user domain.UserID, verified domain.SecretHash, expiresAt time.Time) (domain.Session, bool, error) {
 	f.log.add("sessions.Create")
+	if f.beforeCreate != nil {
+		f.beforeCreate()
+	}
 	if f.createErr != nil {
-		return domain.Session{}, f.createErr
+		return domain.Session{}, false, f.createErr
+	}
+	if f.users != nil {
+		if contact := f.users.contactOf(user); contact != "" && f.users.accounts[contact].secret != verified {
+			return domain.Session{}, false, nil
+		}
 	}
 	f.created++
 	session := domain.Session{
@@ -792,7 +831,7 @@ func (f *fakeSessions) Create(_ context.Context, credential string, user domain.
 		ExpiresAt: expiresAt,
 	}
 	f.byCredential[credential] = session
-	return session, nil
+	return session, true, nil
 }
 
 func (f *fakeSessions) Find(_ context.Context, credential string, now time.Time) (domain.Session, domain.User, bool, error) {
@@ -839,7 +878,9 @@ func (f *fakeSessions) DeleteExpired(_ context.Context, now time.Time) error {
 
 // login は、テストの準備として、利用者のログイン状態を置き、操作を行う利用者(Actor)を返す。
 func (f *fakeSessions) login(user domain.User, credential string) Actor {
-	session, _ := f.Create(context.Background(), credential, user.ID, testNow.Add(domain.SessionLifetime))
+	f.created++
+	session := domain.Session{ID: domain.SessionID("session-" + string(rune('0'+f.created))), UserID: user.ID, ExpiresAt: testNow.Add(domain.SessionLifetime)}
+	f.byCredential[credential] = session
 	return Actor{Credential: credential, SessionID: string(session.ID)}
 }
 
@@ -954,11 +995,14 @@ type world struct {
 	store       *fakeStore
 	sessions    *fakeSessions
 	signups     *fakeSignups
+	resets      *fakeSecretResets
+	changes     *fakeContactChanges
 	connections *fakeConnections
 	credentials *fakeCredentials
 	hasher      *fakeHasher
 	common      fakeCommonSecrets
 	notices     *fakeNotices
+	pending     *fakePending
 	limiter     *fakeLimiter
 	clock       *fakeClock
 	events      *fakeEvents
@@ -974,8 +1018,16 @@ func newWorld() *world {
 	sessions.log = log
 	signups := newFakeSignups()
 	signups.log = log
+	resets := newFakeSecretResets(users)
+	resets.log = log
+	changes := newFakeContactChanges()
+	changes.log = log
 	store.accounts = users
 	store.signups = signups
+	store.sessions = sessions
+	store.resets = resets
+	store.changes = changes
+	store.accountErrs = map[string]error{}
 	clock := newFakeClock()
 	return &world{
 		log:         log,
@@ -986,11 +1038,14 @@ func newWorld() *world {
 		store:       store,
 		sessions:    sessions,
 		signups:     signups,
+		resets:      resets,
+		changes:     changes,
 		connections: &fakeConnections{log: log},
 		credentials: &fakeCredentials{},
 		hasher:      &fakeHasher{store: store},
 		common:      fakeCommonSecrets{},
 		notices:     &fakeNotices{},
+		pending:     &fakePending{capacity: 100},
 		limiter:     newFakeLimiter(),
 		clock:       clock,
 		events:      &fakeEvents{},
@@ -1024,7 +1079,7 @@ func (w *world) presenceWatcher() *PresenceWatcher {
 }
 
 func (w *world) housekeeper() *Housekeeper {
-	return NewHousekeeper(w.connections, w.sessions, w.signups, w.clock, w.events)
+	return NewHousekeeper(w.connections, w.sessions, w.signups, w.resets, w.changes, w.clock, w.events)
 }
 
 // loginAll は、alice、bob、carol の、ログイン状態を置く。as が返す Actor に当たる。

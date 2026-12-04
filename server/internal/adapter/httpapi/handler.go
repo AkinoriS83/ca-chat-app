@@ -28,7 +28,7 @@ const (
 	// maxRequestBodyBytes は、送信の要求の本文の大きさの上限である(1 MiB)。
 	// 正しい送信の要求は、最大でも約48KBである(4,000文字が、すべてエスケープされた場合)。
 	maxRequestBodyBytes = 1 << 20
-	// maxAccountBodyBytes は、登録とログインの要求の本文の大きさの上限である(16 KiB)。
+	// maxAccountBodyBytes は、登録、ログイン、秘密と連絡先の要求の本文の大きさの上限である(16 KiB)。
 	// 正しい要求は、最大でも約3KBである(128文字の秘密と、50文字の表示名が、すべてエスケープされた場合)。
 	// 照合の計算に渡す入力の大きさも、これで限られる。
 	maxAccountBodyBytes = 16 << 10
@@ -45,6 +45,14 @@ type Usecases struct {
 	HistoryReader   *usecase.HistoryReader
 	// ConversationLister は、会話の一覧を取得する。
 	ConversationLister *usecase.ConversationLister
+
+	// 秘密と連絡先(account.go)。
+	SecretResetRequester   *usecase.SecretResetRequester
+	SecretResetCompleter   *usecase.SecretResetCompleter
+	SecretChanger          *usecase.SecretChanger
+	OwnContactReader       *usecase.OwnContactReader
+	ContactChangeRequester *usecase.ContactChangeRequester
+	ContactChangeCompleter *usecase.ContactChangeCompleter
 }
 
 // Handler は、生成した openapi.ServerInterface を実装する。
@@ -438,6 +446,14 @@ func codeOf(kind usecase.Rejection) openapi.ErrorCode {
 		return openapi.HandleTaken
 	case usecase.LoginFailed:
 		return openapi.LoginFailed
+	case usecase.InvalidSecretResetCredential:
+		return openapi.InvalidSecretResetCredential
+	case usecase.InvalidContactChangeCredential:
+		return openapi.InvalidContactChangeCredential
+	case usecase.CurrentSecretMismatch:
+		return openapi.CurrentSecretMismatch
+	case usecase.ContactUnchanged:
+		return openapi.ContactUnchanged
 	default:
 		return openapi.Internal
 	}

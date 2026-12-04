@@ -11,6 +11,47 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const findAccountByID = `-- name: FindAccountByID :one
+SELECT id, handle, display_name, contact, secret_hash
+FROM users
+WHERE id = $1
+`
+
+type FindAccountByIDRow struct {
+	ID          pgtype.UUID
+	Handle      string
+	DisplayName string
+	Contact     string
+	SecretHash  string
+}
+
+// 本人の、連絡先と、保管した秘密を読む(ADR-046)。本人のユースケースだけが使う。
+func (q *Queries) FindAccountByID(ctx context.Context, id pgtype.UUID) (FindAccountByIDRow, error) {
+	row := q.db.QueryRow(ctx, findAccountByID, id)
+	var i FindAccountByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.Handle,
+		&i.DisplayName,
+		&i.Contact,
+		&i.SecretHash,
+	)
+	return i, err
+}
+
+const findSecretHashByID = `-- name: FindSecretHashByID :one
+SELECT secret_hash
+FROM users
+WHERE id = $1
+`
+
+func (q *Queries) FindSecretHashByID(ctx context.Context, id pgtype.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, findSecretHashByID, id)
+	var secret_hash string
+	err := row.Scan(&secret_hash)
+	return secret_hash, err
+}
+
 const findUserByContact = `-- name: FindUserByContact :one
 SELECT id, handle, display_name, secret_hash
 FROM users
@@ -99,4 +140,54 @@ func (q *Queries) InsertUser(ctx context.Context, arg InsertUserParams) (pgtype.
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const lockUserForReplacement = `-- name: LockUserForReplacement :one
+SELECT id
+FROM users
+WHERE id = $1
+FOR NO KEY UPDATE
+`
+
+// その利用者についての置き換えを、直列にする(ADR-044)。キーを変えない更新のための排他で読む。
+// 条件付きの、ログイン状態の作成と、再設定の申し込みを置く文は、同じ行の共有の排他を取るため、確定まで待つ。
+func (q *Queries) LockUserForReplacement(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockUserForReplacement, id)
+	var id_2 pgtype.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
+const updateUserContact = `-- name: UpdateUserContact :execrows
+UPDATE users SET contact = $2 WHERE id = $1
+`
+
+type UpdateUserContactParams struct {
+	ID      pgtype.UUID
+	Contact string
+}
+
+func (q *Queries) UpdateUserContact(ctx context.Context, arg UpdateUserContactParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateUserContact, arg.ID, arg.Contact)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateUserSecret = `-- name: UpdateUserSecret :execrows
+UPDATE users SET secret_hash = $2 WHERE id = $1
+`
+
+type UpdateUserSecretParams struct {
+	ID         pgtype.UUID
+	SecretHash string
+}
+
+func (q *Queries) UpdateUserSecret(ctx context.Context, arg UpdateUserSecretParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateUserSecret, arg.ID, arg.SecretHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

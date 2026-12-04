@@ -4,6 +4,7 @@ import { ChatApp, SEND_TIMEOUT_MS } from './chatApp'
 import type { ChatState, Conversation, FormError, SessionState } from './model'
 import type { LoginResult } from './port/authApi'
 import {
+  FakeAccountApi,
   FakeAuthApi,
   FakeChatApi,
   FakeDisplayLanguageStore,
@@ -44,6 +45,7 @@ function setup(
   const languagePreferences = new FakeLanguagePreferences(language.preferred ?? [])
   const app = new ChatApp({
     auth,
+    account: new FakeAccountApi(),
     api,
     realtime,
     timer,
@@ -142,6 +144,13 @@ const signedOutLogin: ChatState = {
   peerSearch: { pending: false, found: null, error: null },
   conversation: null,
   presences: new Map(),
+  account: {
+    view: 'closed',
+    contact: { status: 'loading', value: null },
+    secretChange: { pending: false, error: null, done: false },
+    contactChangeRequest: { pending: false, error: null, done: false },
+    contactChangeConfirm: { pending: false, error: null, done: false },
+  },
 }
 
 describe('アプリを開く(C-13、RL-21、RL-23)', () => {
@@ -535,6 +544,13 @@ describe('ログイン状態が無効になった(C-1、C-14、RL-19、RL-20)', 
     peerSearch: { pending: false, found: null, error: null },
     conversation: null,
     presences: new Map(),
+    account: {
+      view: 'closed',
+      contact: { status: 'loading', value: null },
+      secretChange: { pending: false, error: null, done: false },
+      contactChangeRequest: { pending: false, error: null, done: false },
+      contactChangeConfirm: { pending: false, error: null, done: false },
+    },
   }
 
   it('接続が、ログイン状態が無効になったことを示して閉じられると、操作なしに、ログインの画面に切り替える', async () => {

@@ -22,6 +22,23 @@ const (
 	EventLimitExceeded
 	// EventOperationFailed は、操作を完了できなかったことを示す。
 	EventOperationFailed
+	// EventSecretResetRequested は、秘密の再設定の申し込みを、受け付けたことを示す(連絡先が、登録されていない場合を含む)。
+	EventSecretResetRequested
+	// EventSecretResetNoticeFailed は、再設定の案内を、引き渡せなかったことを示す。
+	EventSecretResetNoticeFailed
+	// EventSecretResetCompleted は、秘密の再設定を完了したことを示す。
+	EventSecretResetCompleted
+	// EventReauthenticationFailed は、確かめ直し(現在の秘密の照合)に、失敗したことを示す。
+	EventReauthenticationFailed
+	// EventSecretChanged は、秘密の変更を完了したことを示す。
+	EventSecretChanged
+	// EventContactChangeRequested は、連絡先の変更の申し込みを、受け付けたことを示す(新しい連絡先が、登録済みである
+	// 場合を含む)。
+	EventContactChangeRequested
+	// EventContactChangeNoticeFailed は、変更の案内を、引き渡せなかったことを示す。
+	EventContactChangeNoticeFailed
+	// EventContactChanged は、連絡先の変更を完了したことを示す。
+	EventContactChanged
 )
 
 // String は、出来事の種類の名前を返す。
@@ -45,6 +62,22 @@ func (k EventKind) String() string {
 		return "limit_exceeded"
 	case EventOperationFailed:
 		return "operation_failed"
+	case EventSecretResetRequested:
+		return "secret_reset_requested"
+	case EventSecretResetNoticeFailed:
+		return "secret_reset_notice_failed"
+	case EventSecretResetCompleted:
+		return "secret_reset_completed"
+	case EventReauthenticationFailed:
+		return "reauthentication_failed"
+	case EventSecretChanged:
+		return "secret_changed"
+	case EventContactChangeRequested:
+		return "contact_change_requested"
+	case EventContactChangeNoticeFailed:
+		return "contact_change_notice_failed"
+	case EventContactChanged:
+		return "contact_changed"
 	default:
 		return "unknown"
 	}

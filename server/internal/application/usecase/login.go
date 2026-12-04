@@ -56,7 +56,7 @@ func (l *Authenticator) Login(ctx context.Context, in LoginInput) (out LoginOutp
 		return LoginOutput{}, rejected(RateLimited)
 	}
 
-	matched, user, err := l.verify(ctx, a, contact, contactValid, in.Secret)
+	matched, user, stored, err := l.verify(ctx, a, contact, contactValid, in.Secret)
 	if err != nil {
 		return LoginOutput{}, err
 	}
@@ -89,9 +89,15 @@ func (l *Authenticator) Login(ctx context.Context, in LoginInput) (out LoginOutp
 	if err != nil {
 		return LoginOutput{}, err
 	}
-	session, err := l.sessions.Create(ctx, credential, user.ID, now.Add(domain.SessionLifetime))
+	// 照合に使った、保管した秘密のままであれば、作る。照合の後に、秘密が置き換わっていれば、作られない(ADR-044)。
+	// 照合の失敗と同じ拒否とする(DD-16)。数えた分は、戻したままである。
+	session, created, err := l.sessions.Create(ctx, credential, user.ID, stored, now.Add(domain.SessionLifetime))
 	if err != nil {
 		return LoginOutput{}, err
+	}
+	if !created {
+		a.record(ctx, domain.EventLoginFailed)
+		return LoginOutput{}, rejected(LoginFailed)
 	}
 
 	a.record(ctx, domain.EventLoginSucceeded)
@@ -106,19 +112,20 @@ func (l *Authenticator) Login(ctx context.Context, in LoginInput) (out LoginOutp
 // verify は、連絡先に当たる利用者の、保管した秘密と照合する。
 // 照合する相手がない場合(連絡先が正しくない、登録されていない)は、同じ重さの計算を、1回行う。
 // 秘密は、規則で検証しない。規則を満たさない秘密は、保管した値と一致しない。
-func (l *Authenticator) verify(ctx context.Context, a *attempt, contact domain.Contact, contactValid bool, secret string) (bool, domain.User, error) {
+// 照合に使った、保管した秘密を返す。
+func (l *Authenticator) verify(ctx context.Context, a *attempt, contact domain.Contact, contactValid bool, secret string) (bool, domain.User, domain.SecretHash, error) {
 	if contactValid {
 		user, stored, found, err := l.users.FindByContact(ctx, contact)
 		if err != nil {
-			return false, domain.User{}, err
+			return false, domain.User{}, "", err
 		}
 		if found {
 			a.identify(user.ID)
 			matched, err := l.hasher.Verify(ctx, secret, stored)
-			return matched, user, err
+			return matched, user, stored, err
 		}
 	}
-	return false, domain.User{}, l.hasher.VerifyDummy(ctx)
+	return false, domain.User{}, "", l.hasher.VerifyDummy(ctx)
 }
 
 // SessionKeeper は、「現在のログイン状態を確かめる」と「ログアウトする」ユースケースである(UC-03)。
@@ -169,7 +176,7 @@ func (k *SessionKeeper) Logout(ctx context.Context, in LogoutInput) (err error) 
 	if _, _, err := k.sessions.Revoke(ctx, in.Actor.Credential); err != nil {
 		return err
 	}
-	announcePresence(ctx, a, k.announcer, k.connections.CloseBySession(ctx, session.ID))
+	closeSessions(ctx, a, k.connections, k.announcer, session.ID)
 
 	a.record(ctx, domain.EventLoggedOut)
 	return nil
@@ -187,5 +194,14 @@ func announcePresence(ctx context.Context, a *attempt, announcer *PresenceAnnoun
 		if err := announcer.announce(ctx, id); err != nil {
 			a.failed(ctx, announcePresenceOperation, err)
 		}
+	}
+}
+
+// closeSessions は、無効にしたログイン状態のそれぞれについて、接続を閉じ、オフラインになった利用者の変化を届ける。
+// ログアウト、ログインし直し、秘密の置き換え(再設定の完了、秘密の変更)が使う。無効にしてから、呼ぶ(ADR-014、
+// ADR-044)。変化を届ける手順のエラーは、announcePresence の通り、記録だけを行う。
+func closeSessions(ctx context.Context, a *attempt, connections port.SessionConnections, announcer *PresenceAnnouncer, revoked ...domain.SessionID) {
+	for _, id := range revoked {
+		announcePresence(ctx, a, announcer, connections.CloseBySession(ctx, id))
 	}
 }

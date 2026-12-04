@@ -70,6 +70,8 @@ describe('文言の一式(ML-11)', () => {
     ['peerFinder.error.invalidInput', ['3', '20']],
     ['field.displayName.rule', ['1', '50']],
     ['field.secret.rule', ['15', '128']],
+    // 「秘密と連絡先」の仕様「入力の規則」(登録と同じ値)。
+    ['field.newSecret.rule', ['15', '128']],
   ] as const)('%s は、2つの言語とも、仕様の値 %j を、数字として含む', (key, values) => {
     for (const language of ['ja', 'en'] as const) {
       // 文言の中の数(桁の区切りを含む)を、すべて取り出して、比べる。
@@ -81,7 +83,14 @@ describe('文言の一式(ML-11)', () => {
   it('数字を含む文言は、上の、値の確認に挙げたものだけである', () => {
     const withNumbers = keys.filter((key) => /\d/.test(ja[key]) || /\d/.test(en[key]))
     expect(withNumbers.sort()).toEqual(
-      ['composer.error.invalidBody', 'field.displayName.rule', 'field.handle.rule', 'field.secret.rule', 'peerFinder.error.invalidInput'].sort(),
+      [
+        'composer.error.invalidBody',
+        'field.displayName.rule',
+        'field.handle.rule',
+        'field.newSecret.rule',
+        'field.secret.rule',
+        'peerFinder.error.invalidInput',
+      ].sort(),
     )
   })
 })

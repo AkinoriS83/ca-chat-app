@@ -367,3 +367,84 @@ func TestMalformedAccountRequests_GetCodeOnlyResponses(t *testing.T) {
 		t.Fatal("形式に合わない要求が、行われた")
 	}
 }
+
+// SC-28: 秘密と連絡先の出来事が、種類、送信元、利用者の識別子(定めた場合)とともに、記録される。再設定の申し込みの
+// 記録は、連絡先が登録されていない場合にも残り、利用者の識別子を持たない。
+func TestEvents_SecretAndContact(t *testing.T) {
+	s := startServer(t)
+	a := s.ensurePreset("alice")
+
+	requireNoContent(t, s.requestReset("nobody@example.com", ""))
+	requireNoContent(t, s.completeReset(s.mustResetCredential(a.Contact), newAliceSecret))
+	alice := s.mustLogin(a.Contact, newAliceSecret)
+	requireError(t, s.changeSecret(alice, "wrong passphrase for tests", "x"), http.StatusForbidden, "current_secret_mismatch")
+	requireNoContent(t, s.changeSecret(alice, newAliceSecret, a.Secret))
+	requireNoContent(t, s.requestContactChange(alice, a.Secret, presetAccounts["bob"].Contact, "")) // 登録済みの連絡先
+	requireNoContent(t, s.completeContactChange(alice, s.mustChangeCredential(alice, a.Secret, aliceNewContact)))
+
+	for _, w := range []struct {
+		kind   string
+		count  int
+		userID any
+	}{
+		{"secret_reset_requested", 2, nil},
+		{"secret_reset_completed", 1, a.ID},
+		{"reauthentication_failed", 1, a.ID},
+		{"secret_changed", 1, a.ID},
+		{"contact_change_requested", 2, a.ID},
+		{"contact_changed", 1, a.ID},
+	} {
+		events := s.eventsOf(w.kind)
+		if len(events) != w.count {
+			t.Fatalf("%s の記録の数が違う: %d", w.kind, len(events))
+		}
+		for _, e := range events {
+			if e["source"] != "127.0.0.1" || e["time"] == nil || e["user_id"] != w.userID {
+				t.Fatalf("%s の記録の項目が違う: %v", w.kind, e)
+			}
+		}
+	}
+	if got := s.eventsOf("operation_failed"); len(got) != 0 {
+		t.Fatalf("エラーとして記録された: %v", got)
+	}
+}
+
+// SC-29: ログと応答に、現在の秘密、新しい秘密、再設定の資格、変更の資格、以前の連絡先、新しい連絡先が、現れない。
+// 本人の連絡先は、本人の連絡先の応答のほかに、現れない。
+func TestLogsAndResponses_DoNotContainSecretAndContactData(t *testing.T) {
+	s := startServer(t)
+	a := s.ensurePreset("alice")
+	const newSecret = "MARKERnewsecret 0123456789"
+	const newContact = "markernewcontact@example.com"
+	var bodies [][]byte
+	collect := func(resp response) { bodies = append(bodies, resp.Body) }
+
+	reset := s.mustResetCredential(a.Contact)
+	collect(s.completeReset(reset, "MARKERshort"))
+	collect(s.completeReset("MARKER-not-a-credential", newSecret))
+	collect(s.completeReset(reset, newSecret))
+	alice := s.mustLogin(a.Contact, newSecret)
+	collect(s.changeSecret(alice, "MARKERwrong current", newSecret))
+	collect(s.changeSecret(alice, newSecret, "MARKERchanged 0123456789"))
+	collect(s.requestContactChange(alice, "MARKERchanged 0123456789", newContact, ""))
+	s.dispatch()
+	change := s.latestNotice(contactChangeNotice, newContact).Credential
+	collect(s.completeContactChange(alice, "MARKER"+change))
+	collect(s.completeContactChange(alice, change))
+	collect(s.requestReset(newContact, ""))
+	s.dispatch()
+
+	logs := strings.ToLower(s.logs.String())
+	for _, forbidden := range []string{"marker", reset, change, strings.ToLower(a.Contact)} {
+		if strings.Contains(logs, strings.ToLower(forbidden)) {
+			t.Fatalf("ログに、記録しないと定めたものが含まれる(%d 文字の値)", len(forbidden))
+		}
+	}
+	for _, body := range bodies {
+		for _, forbidden := range []string{"MARKER", reset, change, newContact, a.Contact} {
+			if bytes.Contains(body, []byte(forbidden)) {
+				t.Fatalf("応答の本文に、含まれる: %s", body)
+			}
+		}
+	}
+}

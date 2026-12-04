@@ -25,6 +25,15 @@ const (
 	HandleTaken
 	// LoginFailed は、ログインの照合に、失敗したことを示す。理由は、区別しない。
 	LoginFailed
+	// InvalidSecretResetCredential は、再設定の資格が、無効であることを示す。理由は、区別しない。
+	InvalidSecretResetCredential
+	// InvalidContactChangeCredential は、変更の資格が、無効であることを示す。理由は、区別しない(別の利用者の申し込みに
+	// よるもの、完了の時点で、新しい連絡先が登録済みであるものを含む。SC-D7、SC-D8)。
+	InvalidContactChangeCredential
+	// CurrentSecretMismatch は、現在の秘密の照合(確かめ直し)に、失敗したことを示す。
+	CurrentSecretMismatch
+	// ContactUnchanged は、新しい連絡先が、現在の連絡先と同じであることを示す。
+	ContactUnchanged
 )
 
 // InputField は、入力の項目である。InvalidFields の拒否が、正しくない項目を挙げるために使う。
@@ -63,6 +72,14 @@ func (r Rejection) String() string {
 		return "handle taken"
 	case LoginFailed:
 		return "login failed"
+	case InvalidSecretResetCredential:
+		return "invalid secret reset credential"
+	case InvalidContactChangeCredential:
+		return "invalid contact change credential"
+	case CurrentSecretMismatch:
+		return "current secret mismatch"
+	case ContactUnchanged:
+		return "contact unchanged"
 	default:
 		return "unknown rejection"
 	}

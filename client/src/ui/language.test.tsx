@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import type { DisplayLanguage, UserProfile } from '../application/model'
+import type { DisplayLanguage, EntryCredential, UserProfile } from '../application/model'
 import { FakeDisplayLanguageStore, alice, bob, message, sessionOf } from '../application/testPorts'
 import { formatDateTime } from './dateTime'
 import { displayLanguages, happen, renderApp, textsOf } from './testSupport'
@@ -15,7 +15,7 @@ afterEach(cleanup)
 
 const otherOf = (language: DisplayLanguage): DisplayLanguage => (language === 'ja' ? 'en' : 'ja')
 
-function render(language: DisplayLanguage, signupCredential: string | null = null): AppContext {
+function render(language: DisplayLanguage, signupCredential: string | EntryCredential | null = null): AppContext {
   return renderApp(signupCredential, { preferred: [language] })
 }
 
@@ -263,6 +263,45 @@ describe.each(displayLanguages)('表示言語を選ぶ(UC-36。最初の表示�
     await happen(() => context.auth.completeCalls[0]?.resolve({ kind: 'completed' }))
     expect(screen.getByRole('heading').textContent).toBe(t('login.title'))
     expect(screen.getByRole('status').textContent).toBe(t('notice.signupCompleted'))
+  })
+
+  it('SC-27、ML-04: 再設定を続ける画面で、入力の後に選んでも、入力は保たれ、同じ案内のまま、完了できる', async () => {
+    const context = render(language, { kind: 'secretReset', credential: 'reset-credential' })
+    fill(t('field.newSecret.label'), 'new passphrase for tests')
+    const before = input(t('field.newSecret.label'))
+
+    selectLanguage(other)
+
+    expect(screen.getByRole('heading').textContent).toBe(o('secretResetComplete.title'))
+    expect(input(o('field.newSecret.label'))).toBe(before)
+    expect(input(o('field.newSecret.label')).value).toBe('new passphrase for tests')
+    fireEvent.click(screen.getByRole('button', { name: o('secretResetComplete.submit') }))
+    expect(context.auth.resetCompleteCalls[0]?.request).toEqual({ credential: 'reset-credential', secret: 'new passphrase for tests' })
+  })
+
+  it('SC-27、ML-04、C-22: アカウントの画面で、入力の後に選んでも、入力は保たれる。申し込みには、選び直した言語が添えられる', async () => {
+    const context = render(language)
+    await signedIn(context)
+    fireEvent.click(screen.getByRole('button', { name: t('header.account') }))
+    await happen(() => context.account.contactCalls[0]?.resolve({ kind: 'loaded', contact: 'alice@example.com' }))
+    const section = (title: string): HTMLElement => screen.getByRole('heading', { name: title }).closest('section') as HTMLElement
+    const fillIn = (title: string, label: string, value: string): void => {
+      fireEvent.change(within(section(title)).getByLabelText(label), { target: { value } })
+    }
+    fillIn(t('contactChangeRequest.title'), t('field.currentSecret.label'), 'current passphrase')
+    fillIn(t('contactChangeRequest.title'), t('field.newContact.label'), 'new@example.com')
+
+    selectLanguage(other)
+
+    const changeSection = section(o('contactChangeRequest.title'))
+    expect(within(changeSection).getByLabelText<HTMLInputElement>(o('field.newContact.label')).value).toBe('new@example.com')
+    fireEvent.click(within(changeSection).getByRole('button', { name: o('contactChangeRequest.submit') }))
+    expect(context.account.changeCalls[0]?.request).toMatchObject({ currentSecret: 'current passphrase', contact: 'new@example.com', displayLanguage: other })
+    await happen(() => context.account.changeCalls[0]?.resolve({ kind: 'rejected', code: 'current_secret_mismatch', fields: [] }))
+    expect(within(changeSection).getByRole('alert').textContent).toBe(o('account.error.currentSecretMismatch'))
+    // 拒否では、入力を保つ(DD-33)。
+    expect(within(changeSection).getByLabelText<HTMLInputElement>(o('field.newContact.label')).value).toBe('new@example.com')
+    expect(screen.getByTestId('own-contact').textContent).toBe('alice@example.com')
   })
 
   it('ML-12: 正しくない入力への表示は、表示言語で示される。フォームは、ブラウザによる検証を行わない', async () => {

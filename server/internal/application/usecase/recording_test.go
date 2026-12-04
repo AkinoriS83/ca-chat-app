@@ -110,7 +110,72 @@ func failureCases() []failureCase {
 		return w.presenceWatcher().Check(ctx)
 	}
 
+	requestReset := func(_ *testing.T, w *world) error {
+		return w.secretResetRequester().Request(ctx, RequestSecretResetInput{Contact: aliceContact, Source: source})
+	}
+	completeReset := func(_ *testing.T, w *world) error {
+		w.placeAliceReset("reset-credential")
+		return w.secretResetCompleter().Complete(ctx, CompleteSecretResetInput{Credential: "reset-credential", Secret: newSecret, Source: source})
+	}
+	changeSecret := func(_ *testing.T, w *world) error {
+		w.loginAll()
+		return w.secretChanger().Change(ctx, ChangeSecretInput{Actor: as("alice"), Source: source, CurrentSecret: aliceSecret, Secret: newSecret})
+	}
+	readContact := func(_ *testing.T, w *world) error {
+		w.loginAll()
+		_, err := w.ownContactReader().Read(ctx, ReadOwnContactInput{Actor: as("alice"), Source: source})
+		return err
+	}
+	requestChange := func(_ *testing.T, w *world) error {
+		w.loginAll()
+		return w.contactChangeRequester().Request(ctx, RequestContactChangeInput{Actor: as("alice"), Source: source, CurrentSecret: aliceSecret, Contact: newContact})
+	}
+	completeChange := func(_ *testing.T, w *world) error {
+		w.loginAll()
+		w.putAliceChange("change-credential", newContact)
+		return w.contactChangeCompleter().Complete(ctx, CompleteContactChangeInput{Actor: as("alice"), Source: source, Credential: "change-credential"})
+	}
 	return []failureCase{
+		{"再設定の申し込み/上限", "request secret reset", func(w *world) { w.limiter.err = errBoom }, requestReset},
+
+		{"再設定の完了/上限", "complete secret reset", func(w *world) { w.limiter.err = errBoom }, completeReset},
+		{"再設定の完了/申し込みを探す", "complete secret reset", func(w *world) { w.resets.findErr = errBoom }, completeReset},
+		{"再設定の完了/本人", "complete secret reset", func(w *world) { w.users.err = errBoom }, completeReset},
+		{"再設定の完了/秘密の計算", "complete secret reset", func(w *world) { w.hasher.err = errBoom }, completeReset},
+		{"再設定の完了/直列にする", "complete secret reset", func(w *world) { w.store.accountErrs["SerializeReplacements"] = errBoom }, completeReset},
+		{"再設定の完了/使用済みにする", "complete secret reset", func(w *world) { w.store.accountErrs["ConsumeSecretReset"] = errBoom }, completeReset},
+		{"再設定の完了/置き換える", "complete secret reset", func(w *world) { w.store.accountErrs["ReplaceSecret"] = errBoom }, completeReset},
+		{"再設定の完了/無効にする", "complete secret reset", func(w *world) { w.store.accountErrs["RevokeSessions"] = errBoom }, completeReset},
+		{"再設定の完了/確定", "complete secret reset", func(w *world) { w.store.commitErr = errBoom }, completeReset},
+
+		{"秘密の変更/確認", "change secret", func(w *world) { w.sessions.findErr = errBoom }, changeSecret},
+		{"秘密の変更/上限", "change secret", func(w *world) { w.limiter.err = errBoom }, changeSecret},
+		{"秘密の変更/本人", "change secret", func(w *world) { w.users.err = errBoom }, changeSecret},
+		{"秘密の変更/照合と計算", "change secret", func(w *world) { w.hasher.err = errBoom }, changeSecret},
+		{"秘密の変更/直列にする", "change secret", func(w *world) { w.store.accountErrs["SerializeReplacements"] = errBoom }, changeSecret},
+		{"秘密の変更/ログイン状態の確かめ直し", "change secret", func(w *world) { w.store.accountErrs["ConfirmSession"] = errBoom }, changeSecret},
+		{"秘密の変更/秘密の確かめ直し", "change secret", func(w *world) { w.store.accountErrs["ConfirmSecret"] = errBoom }, changeSecret},
+		{"秘密の変更/置き換える", "change secret", func(w *world) { w.store.accountErrs["ReplaceSecret"] = errBoom }, changeSecret},
+		{"秘密の変更/無効にする", "change secret", func(w *world) { w.store.accountErrs["RevokeSessions"] = errBoom }, changeSecret},
+		{"秘密の変更/確定", "change secret", func(w *world) { w.store.commitErr = errBoom }, changeSecret},
+
+		{"本人の連絡先/確認", "read own contact", func(w *world) { w.sessions.findErr = errBoom }, readContact},
+		{"本人の連絡先/本人", "read own contact", func(w *world) { w.users.err = errBoom }, readContact},
+
+		{"連絡先の変更の申し込み/確認", "request contact change", func(w *world) { w.sessions.findErr = errBoom }, requestChange},
+		{"連絡先の変更の申し込み/上限", "request contact change", func(w *world) { w.limiter.err = errBoom }, requestChange},
+		{"連絡先の変更の申し込み/本人", "request contact change", func(w *world) { w.users.err = errBoom }, requestChange},
+		{"連絡先の変更の申し込み/照合", "request contact change", func(w *world) { w.hasher.err = errBoom }, requestChange},
+		{"連絡先の変更の申し込み/以前の申し込みを消す", "request contact change", func(w *world) { w.changes.discardErr = errBoom }, requestChange},
+
+		{"連絡先の変更の完了/確認", "complete contact change", func(w *world) { w.sessions.findErr = errBoom }, completeChange},
+		{"連絡先の変更の完了/直列にする", "complete contact change", func(w *world) { w.store.accountErrs["SerializeReplacements"] = errBoom }, completeChange},
+		{"連絡先の変更の完了/ログイン状態の確かめ直し", "complete contact change", func(w *world) { w.store.accountErrs["ConfirmSession"] = errBoom }, completeChange},
+		{"連絡先の変更の完了/使用済みにする", "complete contact change", func(w *world) { w.store.accountErrs["ConsumeContactChange"] = errBoom }, completeChange},
+		{"連絡先の変更の完了/置き換える", "complete contact change", func(w *world) { w.store.accountErrs["ReplaceContact"] = errBoom }, completeChange},
+		{"連絡先の変更の完了/再設定の申し込みを消す", "complete contact change", func(w *world) { w.store.accountErrs["DiscardSecretResets"] = errBoom }, completeChange},
+		{"連絡先の変更の完了/確定", "complete contact change", func(w *world) { w.store.commitErr = errBoom }, completeChange},
+
 		{"登録の申し込み/上限", "request signup", func(w *world) { w.limiter.err = errBoom }, requestSignup},
 		{"登録の申し込み/利用者", "request signup", func(w *world) { w.users.err = errBoom }, requestSignup},
 		{"登録の申し込み/資格の生成", "request signup", func(w *world) { w.credentials.err = errBoom }, requestSignup},
@@ -165,6 +230,8 @@ func failureCases() []failureCase {
 
 		{"片付け/ログイン状態", "sweep", func(w *world) { w.sessions.deleteErr = errBoom }, sweep},
 		{"片付け/申し込み", "sweep", func(w *world) { w.signups.deleteErr = errBoom }, sweep},
+		{"片付け/再設定の申し込み", "sweep", func(w *world) { w.resets.deleteErr = errBoom }, sweep},
+		{"片付け/連絡先の変更の申し込み", "sweep", func(w *world) { w.changes.deleteErr = errBoom }, sweep},
 	}
 }
 

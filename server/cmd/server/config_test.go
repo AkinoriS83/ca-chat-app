@@ -192,7 +192,7 @@ func TestLoadConfig_MailFrom(t *testing.T) {
 	}
 }
 
-// RL-28、CH-17: 設定で変えた上限は、その値で働く。設定がない値は、既定値で働く。
+// RL-28、CH-17、SC-24: 設定で変えた上限は、その値で働く。設定がない値は、既定値で働く。
 func TestLoadConfig_Limits(t *testing.T) {
 	env := validEnv()
 	env["LIMIT_SIGNUP_REQUEST_PER_SOURCE"] = "1000/1h"
@@ -201,6 +201,11 @@ func TestLoadConfig_Limits(t *testing.T) {
 	env["LIMIT_LOGIN_FAILURE_PER_CONTACT"] = "3/90s"
 	env["LIMIT_LOGIN_FAILURE_PER_SOURCE"] = "4/1h30m"
 	env["LIMIT_MESSAGE_SEND_PER_USER"] = "3/1m"
+	env["LIMIT_SECRET_RESET_REQUEST_PER_SOURCE"] = "11/1h"
+	env["LIMIT_SECRET_RESET_REQUEST_PER_CONTACT"] = "2/1h"
+	env["LIMIT_SECRET_RESET_COMPLETION_PER_SOURCE"] = "21/1h"
+	env["LIMIT_REAUTHENTICATION_FAILURE_PER_USER"] = "4/10m"
+	env["LIMIT_CONTACT_CHANGE_REQUEST_PER_USER"] = "6/1h"
 
 	cfg, err := loadConfig(envOf(env))
 	if err != nil {
@@ -215,13 +220,20 @@ func TestLoadConfig_Limits(t *testing.T) {
 		LoginFailurePerSource:     domain.LimitRule{Count: 4, Window: 90 * time.Minute},
 		PeerLookupPerUser:         domain.DefaultLimitRules().PeerLookupPerUser,
 		MessageSendPerUser:        domain.LimitRule{Count: 3, Window: time.Minute},
+
+		SecretResetRequestPerSource:    domain.LimitRule{Count: 11, Window: time.Hour},
+		SecretResetRequestPerContact:   domain.LimitRule{Count: 2, Window: time.Hour},
+		SecretResetCompletionPerSource: domain.LimitRule{Count: 21, Window: time.Hour},
+		ReauthenticationFailurePerUser: domain.LimitRule{Count: 4, Window: 10 * time.Minute},
+		ContactChangeRequestPerUser:    domain.LimitRule{Count: 6, Window: time.Hour},
+		ContactChangeRequestPerContact: domain.DefaultLimitRules().ContactChangeRequestPerContact,
 	}
 	if cfg.Limits != want {
 		t.Fatalf("上限が違う: %+v", cfg.Limits)
 	}
 }
 
-// RL-28、CH-17: 読めない設定と、正の値でない設定では、サーバーは起動しない。
+// RL-28、CH-17、SC-24: 読めない設定と、正の値でない設定では、サーバーは起動しない。
 func TestLoadConfig_InvalidLimits(t *testing.T) {
 	names := []string{
 		"LIMIT_SIGNUP_REQUEST_PER_SOURCE",
@@ -231,6 +243,12 @@ func TestLoadConfig_InvalidLimits(t *testing.T) {
 		"LIMIT_LOGIN_FAILURE_PER_SOURCE",
 		"LIMIT_PEER_LOOKUP_PER_USER",
 		"LIMIT_MESSAGE_SEND_PER_USER",
+		"LIMIT_SECRET_RESET_REQUEST_PER_SOURCE",
+		"LIMIT_SECRET_RESET_REQUEST_PER_CONTACT",
+		"LIMIT_SECRET_RESET_COMPLETION_PER_SOURCE",
+		"LIMIT_REAUTHENTICATION_FAILURE_PER_USER",
+		"LIMIT_CONTACT_CHANGE_REQUEST_PER_USER",
+		"LIMIT_CONTACT_CHANGE_REQUEST_PER_CONTACT",
 	}
 	values := []string{"0/1h", "-1/1h", "10/0s", "10/-1h", "10", "10/", "/1h", "ten/1h", "10/1", "10/hour", "1.5/1h", "10/1h/2"}
 

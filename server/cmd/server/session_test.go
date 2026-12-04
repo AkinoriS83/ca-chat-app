@@ -253,6 +253,14 @@ func TestInvalidSession_IsRejectedByEveryOperation(t *testing.T) {
 				"送信(形式に合わない)":    s.do(http.MethodPost, messagesPath("bob"), b.header(), []byte(`{"sendId":`)),
 				"送信(本文が正しくない)":   s.do(http.MethodPost, messagesPath("bob"), b.header(), []byte(`{"sendId":"x","body":""}`)),
 				"接続先への、通常の GET":  s.do(http.MethodGet, strings.TrimPrefix(s.realtimeURLOf(b), "ws"+strings.TrimPrefix(s.url, "http")), b.header(), nil),
+				// SC-34: 秘密の変更、本人の連絡先、連絡先の変更の申し込みと完了も、ログイン状態を求める。形式より先である。
+				"秘密の変更":              s.changeSecret(b, "alice passphrase for tests", "alice new passphrase for tests"),
+				"秘密の変更(形式に合わない)":     s.do(http.MethodPut, "/api/account/secret", b.header(), []byte(`{`)),
+				"本人の連絡先":             s.ownContact(b),
+				"連絡先の変更の申し込み":        s.requestContactChange(b, "alice passphrase for tests", "new@example.com", ""),
+				"連絡先の変更の申し込み(形式)":    s.do(http.MethodPost, "/api/contact-changes", b.header(), []byte(`[]`)),
+				"連絡先の変更の完了":          s.completeContactChange(b, "credential"),
+				"連絡先の変更の完了(形式に合わない)": s.do(http.MethodPost, "/api/contact-changes/completion", b.header(), []byte(`{}`)),
 			}
 			for name, resp := range responses {
 				if resp.Status != http.StatusUnauthorized || string(resp.Body) != `{"code":"unauthenticated"}` {

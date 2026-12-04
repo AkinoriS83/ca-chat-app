@@ -2,6 +2,7 @@ import type { DisplayLanguage } from '../application/model'
 import type {
   AuthApi,
   CommandResult,
+  CompleteSecretResetRequest,
   CompleteSignupRequest,
   LoginResult,
   SessionCheck,
@@ -12,6 +13,8 @@ import { isRecord, isWireSession, sessionIdHeader, toRejection, toSessionInfo, t
 type SignupRequest = components['schemas']['SignupRequest']
 type WireCompleteSignupRequest = components['schemas']['CompleteSignupRequest']
 type LoginRequest = components['schemas']['LoginRequest']
+type SecretResetRequest = components['schemas']['SecretResetRequest']
+type WireCompleteSecretResetRequest = components['schemas']['CompleteSecretResetRequest']
 
 const sessionUrl = '/api/session'
 const jsonHeaders = { 'Content-Type': 'application/json' }
@@ -82,10 +85,22 @@ export class HttpAuthApi implements AuthApi {
     }
     return command('/api/users', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(payload) })
   }
+
+  /** 端末の表示言語を、要求の本文に添える(ADR-027)。 */
+  requestSecretReset(contact: string, displayLanguage: DisplayLanguage): Promise<CommandResult> {
+    const payload: SecretResetRequest = { contact, displayLanguage: toWireDisplayLanguage(displayLanguage) }
+    return command('/api/secret-resets', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(payload) })
+  }
+
+  /** 再設定の資格は、要求の本文で送る。パスとクエリには、載せない(RL-33)。 */
+  completeSecretReset(request: CompleteSecretResetRequest): Promise<CommandResult> {
+    const payload: WireCompleteSecretResetRequest = { secretResetCredential: request.credential, secret: request.secret }
+    return command('/api/secret-resets/completion', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(payload) })
+  }
 }
 
 /** 本文のない完了(204)を返す操作を行う。 */
-async function command(url: string, init: RequestInit): Promise<CommandResult> {
+export async function command(url: string, init: RequestInit): Promise<CommandResult> {
   try {
     const response = await fetch(url, init)
     if (response.status === 204) {

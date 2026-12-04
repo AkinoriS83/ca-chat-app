@@ -17,7 +17,8 @@ info:
 
     資格に当たる、有効なログイン状態がない要求と、識別子が、そのログイン状態のものでない要求は、
     理由を区別せずに、`unauthenticated`(401)で拒否します。
-    登録を申し込む、登録を完了する、ログインする、現在のログイン状態を確かめる、の4つは、認証を要しません。
+    登録を申し込む、登録を完了する、ログインする、現在のログイン状態を確かめる、秘密の再設定を申し込む、
+    秘密の再設定を完了する、の6つは、認証を要しません。
 
     ## Host と Origin の検証
 
@@ -49,8 +50,8 @@ info:
       pong は、ブラウザが返します。クライアントのコードは、何も行いません。
     - どれも、テキストのメッセージ(JSON)です。形式は、`ServerEvent` です。
     - 端末からは、何も送りません。データのメッセージを受けた場合、サーバーは、接続を閉じます。
-    - サーバーは、ログイン状態が無効になった接続(ログアウト、同じブラウザでのログインし直し、有効期限)を、
-      終了コード 4401 で閉じます。送信待ちの列が一杯になった接続は、1008 で閉じます。
+    - サーバーは、ログイン状態が無効になった接続(ログアウト、同じブラウザでのログインし直し、有効期限、
+      秘密の変更、秘密の再設定)を、終了コード 4401 で閉じます。送信待ちの列が一杯になった接続は、1008 で閉じます。
 
     ## 拒否とエラーの応答
 
@@ -71,6 +72,11 @@ info:
     - 会話の一覧を取得する: 位置の形式。
     - 会話の履歴を読む: 位置の形式、自分自身、上限、相手が居ない。
     - メッセージを送る: 本文、送信の識別子の形式、自分自身、上限(相手の特定)、相手が居ない、別の会話との一致、上限(送信の頻度)。
+    - 秘密の再設定を申し込む: 連絡先の規則、上限。
+    - 秘密の再設定を完了する: 上限、資格が無効、新しい秘密の規則。
+    - 秘密を変更する: 上限(確かめ直し)、現在の秘密の照合、新しい秘密の規則。
+    - 連絡先の変更を申し込む: 上限(確かめ直し)、現在の秘密の照合、連絡先の規則、変更がない、上限(申し込み)。
+    - 連絡先の変更を完了する: 資格が無効。
 
     履歴と送信で、相手の指定が、識別名の規則を満たさない場合は、相手が居ない場合として扱います(`not_found`)。
 
@@ -204,6 +210,126 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
+  /api/secret-resets:
+    post:
+      operationId: requestSecretReset
+      summary: 秘密の再設定を申し込む
+      description: |
+        連絡先が、登録されている利用者のものであれば、再設定を続けるための案内を送ります。
+        完了の応答は、内容も、かかる時間も、連絡先が登録されているかどうか、案内を送ったかどうか、
+        案内を引き渡せたかどうかに依りません。案内は、応答の後に送ります(ADR-043)。
+        案内の言語は、`displayLanguage` で選びます。応答と、上限の数え方は、`displayLanguage` に依りません。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SecretResetRequest"
+      responses:
+        "204":
+          description: 申し込みを受け付けた
+        default:
+          $ref: "#/components/responses/Error"
+
+  /api/secret-resets/completion:
+    post:
+      operationId: completeSecretReset
+      summary: 秘密の再設定を完了する
+      description: |
+        案内に含まれる、再設定の資格を確かめて、秘密を置き換えます。その利用者の、すべてのログイン状態を無効にします。
+        再設定の資格は、要求の本文で送ります。ログイン状態は、与えません。Cookie は、変えません。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompleteSecretResetRequest"
+      responses:
+        "204":
+          description: 再設定を完了した
+        default:
+          $ref: "#/components/responses/Error"
+
+  /api/account/secret:
+    put:
+      operationId: changeSecret
+      summary: 秘密を変更する
+      description: |
+        現在の秘密を照合してから(確かめ直し)、秘密を置き換えます。ログイン状態が示す利用者だけを対象とします。
+        操作したログイン状態を除く、その利用者の、すべてのログイン状態を無効にします。Cookie は、変えません。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeSecretRequest"
+      responses:
+        "204":
+          description: 秘密を変更した
+        default:
+          $ref: "#/components/responses/Error"
+
+  /api/account/contact:
+    get:
+      operationId: getOwnContact
+      summary: 本人の連絡先を取得する
+      description: |
+        ログイン状態が示す利用者の、現在の連絡先を返します(ADR-046)。確認を待っている、新しい連絡先は、含めません。
+        連絡先を含む応答は、この操作のものだけです。
+      responses:
+        "200":
+          description: 現在の連絡先
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnContact"
+        default:
+          $ref: "#/components/responses/Error"
+
+  /api/contact-changes:
+    post:
+      operationId: requestContactChange
+      summary: 連絡先の変更を申し込む
+      description: |
+        現在の秘密を照合してから(確かめ直し)、新しい連絡先へ、確認のための案内を送ります。
+        ログイン状態が示す利用者だけを対象とします。以前の申し込みは、使えなくなります。
+        完了の応答は、内容も、かかる時間も、新しい連絡先が登録済みかどうか、案内を送ったかどうか、
+        案内を引き渡せたかどうかに依りません。案内は、応答の後に送ります(ADR-043)。
+        案内の言語は、`displayLanguage` で選びます。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContactChangeRequest"
+      responses:
+        "204":
+          description: 申し込みを受け付けた
+        default:
+          $ref: "#/components/responses/Error"
+
+  /api/contact-changes/completion:
+    post:
+      operationId: completeContactChange
+      summary: 連絡先の変更を完了する
+      description: |
+        案内に含まれる、変更の資格を確かめて、連絡先を置き換えます。申し込んだ利用者としてログインしている場合に
+        だけ、行えます。変更の資格は、要求の本文で送ります。別の利用者の申し込みによる資格と、完了の時点で、
+        新しい連絡先が登録済みである場合は、資格が無効である場合と同じく、拒否します。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompleteContactChangeRequest"
+      responses:
+        "204":
+          description: 連絡先を変更した
+        default:
+          $ref: "#/components/responses/Error"
+
   /api/direct-conversations:
     get:
       operationId: listDirectConversations
@@ -324,7 +450,7 @@ components:
   schemas:
     UserProfile:
       type: object
-      description: 利用者。識別名と表示名だけを持つ。連絡先は、どの応答にも含めない
+      description: 利用者。識別名と表示名だけを持つ。連絡先は、本人の連絡先を取得する操作の応答のほかには、含めない(ADR-046)
       required: [handle, displayName]
       properties:
         handle:
@@ -441,6 +567,10 @@ components:
         - invalid_signup_credential
         - handle_taken
         - login_failed
+        - invalid_secret_reset_credential
+        - invalid_contact_change_credential
+        - current_secret_mismatch
+        - contact_unchanged
         - internal
 
     InputField:
@@ -493,6 +623,72 @@ components:
         secret:
           type: string
           description: 認証に用いる秘密。値の検証は、サーバーの内側の層が行う
+
+    SecretResetRequest:
+      type: object
+      required: [contact]
+      properties:
+        contact:
+          type: string
+          description: 連絡先。値の検証は、サーバーの内側の層が行う
+        displayLanguage:
+          type: string
+          description: |
+            端末の表示言語。扱いは、`SignupRequest` の `displayLanguage` と同じである(ADR-027)。
+
+    CompleteSecretResetRequest:
+      type: object
+      required: [secretResetCredential, secret]
+      properties:
+        secretResetCredential:
+          type: string
+          description: 案内に含まれる、再設定の資格
+        secret:
+          type: string
+          description: 新しい秘密。値の検証は、サーバーの内側の層が行う
+
+    ChangeSecretRequest:
+      type: object
+      required: [currentSecret, secret]
+      properties:
+        currentSecret:
+          type: string
+          description: 現在の秘密。照合だけを行い、規則では検証しない
+        secret:
+          type: string
+          description: 新しい秘密。値の検証は、サーバーの内側の層が行う
+
+    OwnContact:
+      type: object
+      description: 本人の、現在の連絡先。本人にだけ返す(ADR-046)
+      required: [contact]
+      properties:
+        contact:
+          type: string
+          description: 連絡先
+
+    ContactChangeRequest:
+      type: object
+      required: [currentSecret, contact]
+      properties:
+        currentSecret:
+          type: string
+          description: 現在の秘密。照合だけを行い、規則では検証しない
+        contact:
+          type: string
+          description: 新しい連絡先。値の検証は、サーバーの内側の層が行う
+        displayLanguage:
+          type: string
+          description: |
+            端末の表示言語。扱いは、`SignupRequest` の `displayLanguage` と同じである(ADR-027)。
+
+    CompleteContactChangeRequest:
+      type: object
+      required: [contactChangeCredential]
+      properties:
+        contactChangeCredential:
+          type: string
+          description: 案内に含まれる、変更の資格
 
     LoginRequest:
       type: object

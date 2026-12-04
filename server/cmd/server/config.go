@@ -103,6 +103,12 @@ func loadLimitRules(getenv func(string) string) (domain.LimitRules, error) {
 		{"LIMIT_LOGIN_FAILURE_PER_SOURCE", &rules.LoginFailurePerSource},
 		{"LIMIT_PEER_LOOKUP_PER_USER", &rules.PeerLookupPerUser},
 		{"LIMIT_MESSAGE_SEND_PER_USER", &rules.MessageSendPerUser},
+		{"LIMIT_SECRET_RESET_REQUEST_PER_SOURCE", &rules.SecretResetRequestPerSource},
+		{"LIMIT_SECRET_RESET_REQUEST_PER_CONTACT", &rules.SecretResetRequestPerContact},
+		{"LIMIT_SECRET_RESET_COMPLETION_PER_SOURCE", &rules.SecretResetCompletionPerSource},
+		{"LIMIT_REAUTHENTICATION_FAILURE_PER_USER", &rules.ReauthenticationFailurePerUser},
+		{"LIMIT_CONTACT_CHANGE_REQUEST_PER_USER", &rules.ContactChangeRequestPerUser},
+		{"LIMIT_CONTACT_CHANGE_REQUEST_PER_CONTACT", &rules.ContactChangeRequestPerContact},
 	}
 	for _, v := range variables {
 		value := getenv(v.name)

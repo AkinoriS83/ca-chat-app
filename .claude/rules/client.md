@@ -11,7 +11,7 @@ paths:
 
 | 層 | 置き場所 | 置くもの |
 |---|---|---|
-| application | `src/application`、`src/application/port` | クライアントの振る舞いと状態(`chatApp.ts`)、型(`model.ts`)、履歴と配信の統合(`messages.ts`)、会話の一覧の統合と並べ替え(`conversations.ts`)、表示言語を決める規則(`displayLanguage.ts`)、ポート(`authApi.ts`、`chatApi.ts`、`realtimeChannel.ts`、`entryLink.ts`、`timer.ts`、`sendIdSource.ts`、`languagePreferences.ts`、`displayLanguageStore.ts`) |
+| application | `src/application`、`src/application/port` | クライアントの振る舞いと状態(`chatApp.ts`)、型(`model.ts`)、履歴と配信の統合(`messages.ts`)、会話の一覧の統合と並べ替え(`conversations.ts`)、表示言語を決める規則(`displayLanguage.ts`)、ポート(`authApi.ts`、`accountApi.ts`、`chatApi.ts`、`realtimeChannel.ts`、`entryLink.ts`、`timer.ts`、`sendIdSource.ts`、`languagePreferences.ts`、`displayLanguageStore.ts`) |
 | adapter | `src/adapter` | ポートの実装。通信の形式(生成した型)と、application の型の間の変換(`wire.ts`) |
 | ui | `src/ui` | React の部品(会話の一覧 `ConversationList.tsx`、プレゼンスの表示 `PresenceLabel.tsx` など)。application の状態を表示し、利用者の操作を application に伝える。画面の文言の一式(`catalog/ja.json`、`en.json`)、文を引く関数(`catalog.ts`、`useCatalog.ts`)、種類からキーを選ぶ関数(`catalogKeys.ts`)、日時の表記(`dateTime.ts`)、表示言語を選ぶ部品(`LanguageSwitcher.tsx`、`languageNames.ts`) |
 | main | `src/main.tsx` | 組み立てと、起動 |
@@ -35,11 +35,13 @@ paths:
 - 生成した型(`src/adapter/generated/`)は、adapter だけが import する。ui と application は、application の型(`model.ts`)を使う。
 - 状態は、`ChatApp` が持ち、変化を通知する。ui は、`subscribe` と `getState` を、React の `useSyncExternalStore` につなぐ。振る舞いに関わる状態を、ui の部品の中に持たせない。
 - 入力欄の内容(連絡先、識別名、表示名、秘密、相手の識別名)は、ui の部品が持ち、送信のときに、application の操作の引数で渡す。application の状態には、保たない(秘密を、画面の全体に配らない)。送信の状態と、拒否の理由は、application が持つ。
-- ログイン状態を示す資格は、ブラウザが、Cookie として保つ。クライアントのコードは、資格に触れない(ADR-014)。ログイン状態の識別子と、案内の資格は、`ChatApp` が、状態の外に持ち、ui には渡さない。保存の仕組み(`localStorage` など)には、置かない。
+- ログイン状態を示す資格は、ブラウザが、Cookie として保つ。クライアントのコードは、資格に触れない(ADR-014)。ログイン状態の識別子と、案内の資格(登録、再設定、連絡先の変更)は、`ChatApp` が、状態の外に持ち、ui には渡さない。保存の仕組み(`localStorage` など)には、置かない。連絡先の変更の資格は、完了するか「やめる」まで、ログイン状態の終わりと始まりを越えて持つ(C-39、DD-03)。
+- 本人の連絡先(C-36)は、アカウントの画面を示している間だけ、`ChatState.account.contact` に持ち、閉じたときと、ログイン状態の終わりで、捨てる。保存の仕組みには、置かない。アカウントの画面の操作の状態は、`ChatState.account` に持ち、入力欄の内容(現在の秘密、新しい秘密、新しい連絡先)は、ui の部品が持つ(完了を示したときに、空にする)。
+- 画面のテストが、開くアドレスの資格を与えるために使う型(`EntryCredential`)は、application の型(`model.ts`)に置く。ui は、ポートの型を import できない(OBS-083)。
 - 相手のプレゼンス(C-34)は、`ChatState.presences`(相手の識別名ごとの `Map`。値は、`'online' | 'offline'`)に持つ。保持していない相手は、キーを持たず、ui は、どちらとも示さない(PS-10)。真偽で持たない(保持していないことと、オフラインを、取り違えないためである)。ログイン状態の終わりで捨て、保存の仕組みには、置かない。ui は、`PresenceLabel.tsx` で、文字で示し、色だけでは示さない。変化を、読み上げで知らせない(`role`、`aria-live` を付けない)。
 - 会話ごとに保つ内容(開いていない会話の、入力中の本文、送信中と、送信できなかったメッセージ、送信の拒否の理由。C-33)は、`ChatApp` が、状態の外(メモリ)に持ち、ログイン状態の終わりで捨てる。保存の仕組みには、置かない(「切断からの復帰」の仕様 RC-D7、RC-17)。
 - 保存の仕組みに置いてよいのは、選んだ表示言語(対応する言語のどちらであるかを表す値)だけである(ADR-026、PRV-1)。読み書きは、ポート(`DisplayLanguageStore`)を通す。読んだ値は、adapter では確かめず、application の規則(`isDisplayLanguage`)が確かめる。置く項目を加える場合は、開発者に相談し、取得する個人データの一覧を、併せて直す。
-- 端末の表示言語は、application の状態である(C-20〜C-22)。ui は、状態の表示言語を、表示に使うだけとし、案内の言語として、操作の引数で渡さない。登録の申し込みに添えるのは、application である(ADR-024)。
+- 端末の表示言語は、application の状態である(C-20〜C-22)。ui は、状態の表示言語を、表示に使うだけとし、案内の言語として、操作の引数で渡さない。登録、再設定、連絡先の変更の申し込みに添えるのは、application である(ADR-024)。
 - 認証の拒否(`unauthenticated`)と、接続の、ログイン状態が無効になったことを示す終了は、どの操作でも、ログイン状態の終わり(C-1、C-14)として扱う。操作を加えたときは、この扱いを、併せて加える。
 - 振る舞いの規則(C-1〜)は、`chatApp.ts` の先頭に挙げてある。コメントとテストは、この番号で参照する。振る舞いを加える・変えるときは、この一覧を、併せて直す。
 - クライアントは、送信の前に、入力(本文、連絡先、識別名、表示名、秘密)を検証しない。フォームには、`noValidate` を付け、ブラウザによる検証も、行わない。検証と拒否は、サーバーが行い、クライアントは、拒否の `code` から、ui で、文言のキーを選び(`ui/catalogKeys.ts`)、端末の表示言語の文にして示す。
@@ -55,8 +57,8 @@ paths:
 - 利用者が入力した内容は、文字として示す。HTML として差し込まない(`dangerouslySetInnerHTML` を、使わない。SEC-4、WS-27)。
 - 実行時の依存物は、react と react-dom だけである。実行時に、外部から、コード、スタイル、フォントを読み込まない(ADR-001)。依存物を加える場合は、開発者に相談する。版は、`package.json` に、1つに指定して書く(WS-32)。
 - メッセージの本文と、認証に関わる秘密や資格を、コンソールに出力しない。
-- 秘密の入力欄は、内容を伏せる形(`type="password"`)とし、貼り付けと、ブラウザの保存の仕組みを、妨げない(`autocomplete` は、ログインでは `current-password`、登録では `new-password`)。
-- サーバーと、同じ値を持つ定数(要求ヘッダー `X-Session-Id`、クエリ `session`、終了コード 4401、案内のアドレスの `#signup=`、表示言語を表す値 `ja`、`en`)は、adapter に置く。食い違いは、E2Eテストが検出する(表示言語は、日本語で申し込み、届いた案内の言語を確かめることで、検出する)。
+- 秘密の入力欄は、内容を伏せる形(`type="password"`)とし、貼り付けと、ブラウザの保存の仕組みを、妨げない(`autocomplete` は、ログインと、現在の秘密では `current-password`、登録と、新しい秘密では `new-password`)。
+- サーバーと、同じ値を持つ定数(要求ヘッダー `X-Session-Id`、クエリ `session`、終了コード 4401、案内のアドレスの `#signup=`、`#secret-reset=`、`#contact-change=`、表示言語を表す値 `ja`、`en`)は、adapter に置く。食い違いは、E2Eテストが検出する(表示言語は、日本語で申し込み、届いた案内の言語を確かめることで、検出する)。
 - サーバーの値と組になる定数(途絶えたと判定する時間 `SILENCE_LIMIT_MS`(25秒)と、サーバーの定期の知らせの間隔 `wsaccept.KeepaliveInterval`(10秒)。ADR-034)は、adapter に置く。判定する時間は、間隔の2倍より長く、30秒より短くする。2つの値は、通信の形式の説明に並べて書き、併せて変える。食い違いは、自動では検出されない場合がある(ADR-034 の Consequences。間隔が、判定する時間より長い食い違いは、E2Eテストが検出する)。
 
 ## テストの置き場所

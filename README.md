@@ -122,6 +122,7 @@ make db-down
 | `MAILPIT_SMTP_PORT`、`MAILPIT_UI_PORT` | Mailpit が、端末(127.0.0.1)に公開するポート(SMTP と、画面・API)。ない場合、`make db-up` は、失敗する。`SMTP_ADDR` のポートと、揃える |
 | `LIMIT_SIGNUP_REQUEST_PER_SOURCE`、`LIMIT_SIGNUP_REQUEST_PER_CONTACT`、`LIMIT_SIGNUP_COMPLETION_PER_SOURCE`、`LIMIT_LOGIN_FAILURE_PER_CONTACT`、`LIMIT_LOGIN_FAILURE_PER_SOURCE`、`LIMIT_PEER_LOOKUP_PER_USER` | 上限(「登録とログイン」の仕様「上限」の表の、上から順)。値は、`回数/時間` で書く(例: `10/1h`、`30/15m`)。ない場合は、既定値で働く。読めない場合と、回数か時間が、正の値でない場合、サーバーは、起動に失敗する |
 | `LIMIT_MESSAGE_SEND_PER_USER` | メッセージの送信の頻度の上限(利用者ごと。「会話の一覧と履歴」の仕様「送信の頻度の上限」)。書き方と、ない場合と、正しくない場合の扱いは、上と同じ。既定値は、`30/1m` |
+| `LIMIT_SECRET_RESET_REQUEST_PER_SOURCE`、`LIMIT_SECRET_RESET_REQUEST_PER_CONTACT`、`LIMIT_SECRET_RESET_COMPLETION_PER_SOURCE`、`LIMIT_REAUTHENTICATION_FAILURE_PER_USER`、`LIMIT_CONTACT_CHANGE_REQUEST_PER_USER`、`LIMIT_CONTACT_CHANGE_REQUEST_PER_CONTACT` | 秘密と連絡先の上限(「秘密と連絡先」の仕様「上限」の表の、上から順)。書き方と、ない場合と、正しくない場合の扱いは、上と同じ。既定値は、`10/1h`、`3/1h`、`20/1h`、`10/15m`、`5/1h`、`3/1h` |
 | `CLIENT_PORT`、`API_TARGET` | クライアントの開発用のサーバーの、待ち受けるポート(既定は、5173)と、中継先(既定は、`http://127.0.0.1:8080`)。E2Eテストが使う |
 | `E2E_CHROMIUM_PATH` | E2Eテストで使う Chromium の実行ファイルの場所。与えない場合は、Playwright が取得した Chromium を使う(「初回の準備」) |
 
