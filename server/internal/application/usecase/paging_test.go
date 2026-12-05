@@ -288,7 +288,8 @@ func seedListConversations(w *world, n int) {
 	}
 }
 
-// CH-01、CH-08: 一覧の項目は、相手の識別名と表示名、最後のメッセージの連番と日時である。
+// CH-01、CH-08、ADR-048、ADR-049: 一覧の項目は、会話の識別子、相手のプロフィール(番号を含む)、最後のメッセージの
+// 連番と日時である。
 func TestList_ItemsAndOrder(t *testing.T) {
 	f := newHistoryFixture()
 	ctx := context.Background()
@@ -301,8 +302,8 @@ func TestList_ItemsAndOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []ConversationView{
-		{Peer: UserView{Handle: "carol", DisplayName: "Carol"}, LastMessageSeq: 2, LastMessageAt: f.store.now},
-		{Peer: UserView{Handle: "bob", DisplayName: "Bob"}, LastMessageSeq: 1, LastMessageAt: f.store.now.Add(-time.Second)},
+		{ConversationID: string(f.conversationOf(t, alice.ID, carol.ID)), Peer: ProfileView{Handle: "carol", DisplayName: "Carol", Revision: 1}, LastMessageSeq: 2, LastMessageAt: f.store.now},
+		{ConversationID: string(f.conversationOf(t, alice.ID, bob.ID)), Peer: ProfileView{Handle: "bob", DisplayName: "Bob", Revision: 1}, LastMessageSeq: 1, LastMessageAt: f.store.now.Add(-time.Second)},
 	}
 	if !reflect.DeepEqual(out.Conversations, want) || out.NextCursor != "" {
 		t.Fatalf("一覧が違う:\n got %+v\nwant %+v", out, want)

@@ -56,6 +56,11 @@ func TestRecord(t *testing.T) {
 			map[string]any{"level": "WARN", "msg": "event", "event": "authentication_rejected", "source": "192.0.2.1"},
 		},
 		{
+			"認可の拒否",
+			domain.Event{Kind: domain.EventAuthorizationDenied, Source: "192.0.2.1", UserID: "user-1"},
+			map[string]any{"level": "WARN", "msg": "event", "event": "authorization_denied", "source": "192.0.2.1", "user_id": "user-1"},
+		},
+		{
 			"上限の超過",
 			domain.Event{Kind: domain.EventLimitExceeded, Source: "192.0.2.1", UserID: "user-1", Limit: domain.LimitPeerLookupPerUser},
 			map[string]any{"level": "WARN", "msg": "event", "event": "limit_exceeded", "source": "192.0.2.1", "user_id": "user-1", "limit": "peer_lookup_per_user"},
@@ -87,7 +92,7 @@ func TestRecord(t *testing.T) {
 
 // 出来事の種類は、すべて、名前を持つ。
 func TestRecord_AllKindsHaveNames(t *testing.T) {
-	for kind := domain.EventSignupRequested; kind <= domain.EventOperationFailed; kind++ {
+	for kind := domain.EventSignupRequested; kind <= domain.EventAuthorizationDenied; kind++ {
 		if got := record(t, domain.Event{Kind: kind})["event"]; got == "unknown" || got == "" {
 			t.Fatalf("種類 %d に、名前がない", kind)
 		}

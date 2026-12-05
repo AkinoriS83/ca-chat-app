@@ -50,7 +50,7 @@ func levelOf(kind domain.EventKind) slog.Level {
 	switch kind {
 	case domain.EventOperationFailed, domain.EventSignupNoticeFailed:
 		return slog.LevelError
-	case domain.EventLoginFailed, domain.EventAuthenticationRejected, domain.EventLimitExceeded:
+	case domain.EventLoginFailed, domain.EventAuthenticationRejected, domain.EventAuthorizationDenied, domain.EventLimitExceeded:
 		return slog.LevelWarn
 	default:
 		return slog.LevelInfo

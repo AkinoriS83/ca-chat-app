@@ -1,6 +1,6 @@
-import { mergeEntries, mergeEntry, peerOf } from './conversations'
+import { mergeEntries, mergeEntry, sameHandle } from './conversations'
 import { decideDisplayLanguage } from './displayLanguage'
-import { completedSends, isBetween, mergeMessage, mergeMessages } from './messages'
+import { completedSends, mergeMessage, mergeMessages } from './messages'
 import type {
   AccountAction,
   AccountState,
@@ -8,24 +8,33 @@ import type {
   Conversation,
   ConversationEntry,
   ConversationListState,
+  ConversationRef,
   DisplayLanguage,
   Message,
   FormError,
   Outgoing,
   PeerSearch,
   Presence,
+  Profile,
+  ProfileChanges,
   RejectionCode,
   SessionState,
   SignedOutNotice,
-  UserProfile,
 } from './model'
 import type { AccountApi } from './port/accountApi'
-import type { AuthApi, CommandResult, Rejected, SessionInfo } from './port/authApi'
-import type { ChatApi, SendResult } from './port/chatApi'
+import type { AuthApi, Failed, Rejected, SessionInfo } from './port/authApi'
+import type { ChatApi, ConversationTarget, ResolvedConversation, SendResult } from './port/chatApi'
 import type { DisplayLanguageStore } from './port/displayLanguageStore'
 import type { EntryLink } from './port/entryLink'
 import type { LanguagePreferences } from './port/languagePreferences'
-import type { DeliveredMessage, PeerPresence, RealtimeChannel, RealtimeConnection } from './port/realtimeChannel'
+import type {
+  ConversationPresence,
+  DeliveredMessage,
+  ProfileChange,
+  RealtimeChannel,
+  RealtimeConnection,
+} from './port/realtimeChannel'
+import { newerProfile } from './profiles'
 import type { SendIdSource } from './port/sendIdSource'
 import type { Timer } from './port/timer'
 
@@ -69,16 +78,68 @@ type Phase = 'initial' | 'online' | 'disconnected'
 /** 復帰の回の取得の種類(C-30)。 */
 type CatchUpKind = 'list' | 'conversation'
 
-/** 送信の試行。送り直すたびに、新しくなる。peer は、送信した会話の相手の識別名である(C-33)。 */
-type Attempt = { id: number; peer: string; cancelTimer: () => void }
+/** 送信の試行。送り直すたびに、新しくなる。送信した会話は、ChatApp の sendKeys が持つ(C-33、C-41)。 */
+type Attempt = { id: number; cancelTimer: () => void }
 
-/** 会話ごとに保つ内容(C-33)。開いていない会話の分を、相手の識別名ごとに、状態の外に持つ。 */
+/** 会話ごとに保つ内容(C-33)。開いていない会話の分を、会話の参照から作る文字列(DD-26)ごとに、状態の外に持つ。 */
 type Kept = { draft: string; outgoing: Outgoing[]; rejection: RejectionCode | null }
+
+/** アカウントの画面の操作(C-36)。 */
+type AccountActionKey = 'secretChange' | 'contactChangeRequest' | 'contactChangeConfirm' | 'profileSave'
+
+/**
+ * 会話の参照から、会話ごとに保つ内容と、送信の試行を見分ける文字列を作る(DD-26、C-40)。成立した会話は c: に
+ * 会話の識別子を、成立していない会話は h: に指定した識別名を続ける。識別名と、会話の識別子が、同じ文字列でも、
+ * 取り違えない。
+ */
+function keyOf(ref: ConversationRef): string {
+  return ref.kind === 'established' ? establishedKey(ref.conversationId) : pendingKey(ref.peer.handle)
+}
+
+function establishedKey(conversationId: string): string {
+  return `c:${conversationId}`
+}
+
+function pendingKey(handle: string): string {
+  return `h:${handle}`
+}
+
+/** 成立していない会話の文字列であれば、指定した識別名を返す。 */
+function pendingHandleOf(key: string): string | null {
+  return key.startsWith('h:') ? key.slice(2) : null
+}
+
+/** 2つの参照が、同じ会話を指すかを返す(C-12、C-40)。 */
+function sameRef(a: ConversationRef, b: ConversationRef): boolean {
+  return keyOf(a) === keyOf(b)
+}
+
+/** C-40: 会話の参照から、操作の指定を作る。成立した会話は、会話の識別子で、成立していない会話は、識別名で指定する。 */
+function targetOf(ref: ConversationRef): ConversationTarget {
+  return ref.kind === 'established'
+    ? { kind: 'conversation', conversationId: ref.conversationId }
+    : { kind: 'peer', handle: ref.peer.handle }
+}
+
+/**
+ * C-41: 同じ会話に、2つの、保っている内容を、まとめる(成立していない会話の分を、成立した会話の分に移すとき)。
+ * 送信は、両方を、この順に並べる。入力中の本文は、両方があれば、改行で区切ってつなぐ(C-7 と同じ形)。
+ */
+function mergeKept(into: Kept, moving: Kept): Kept {
+  return {
+    draft: [into.draft, moving.draft].filter((d) => d !== '').join('\n'),
+    outgoing: [...into.outgoing, ...moving.outgoing.filter((o) => !into.outgoing.some((i) => i.sendId === o.sendId))],
+    rejection: moving.rejection ?? into.rejection,
+  }
+}
 
 const noPeerSearch: PeerSearch = { pending: false, found: null, error: null }
 
 /** 保持していないプレゼンス(C-1、C-34)。 */
 const noPresences: ReadonlyMap<string, Presence> = new Map()
+
+/** 保持していない、相手のプロフィール(C-1、C-42)。 */
+const noPeerProfiles: ReadonlyMap<string, Profile> = new Map()
 
 /** アカウントの画面の、操作の最初の値(C-36)。 */
 const idleAction: AccountAction = { pending: false, error: null, done: false }
@@ -90,6 +151,7 @@ const initialAccount: AccountState = {
   secretChange: idleAction,
   contactChangeRequest: idleAction,
   contactChangeConfirm: idleAction,
+  profileSave: idleAction,
 }
 
 /** 結果を待っていない操作の状態を、最初の値に戻す(C-36)。 */
@@ -105,17 +167,22 @@ function samePresences(a: ReadonlyMap<string, Presence>, b: ReadonlyMap<string, 
   if (a.size !== b.size) {
     return false
   }
-  for (const [handle, presence] of a) {
-    if (b.get(handle) !== presence) {
+  for (const [conversationId, presence] of a) {
+    if (b.get(conversationId) !== presence) {
       return false
     }
   }
   return true
 }
 
-/** 完了したメッセージと、その相手から、一覧の項目を作る。 */
-function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
-  return { peer, lastMessageSeq: msg.seq, lastMessageAt: msg.sentAt, lastMessageAtMicros: msg.sentAtMicros }
+/** 完了したメッセージから、一覧の項目を作る。 */
+function entryOf(msg: Message): ConversationEntry {
+  return {
+    conversationId: msg.conversationId,
+    lastMessageSeq: msg.seq,
+    lastMessageAt: msg.sentAt,
+    lastMessageAtMicros: msg.sentAtMicros,
+  }
 }
 
 /**
@@ -131,7 +198,8 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  * C-2〜C-12 の「利用者」は、ログイン中の利用者を指す。
  *
  * - C-1(RL-19、RL-20、RL-41、CH-26、RC-06、RC-17): ログイン状態の終わりでは、接続を閉じ、会話、相手の特定の結果、
- *   入力中の本文、会話の一覧と、続きを始める位置、会話ごとに保つ内容(C-33)、プレゼンス(C-34)、ログイン状態の識別子、
+ *   入力中の本文、会話の一覧と、続きを始める位置、会話ごとに保つ内容(C-33)、プレゼンス(C-34)、相手のプロフィール
+ *   (C-42)、ログイン状態の識別子、
  *   アカウントの状態(連絡先を含む。C-36)を捨て、ログインを求める画面に切り替える。変更の資格(C-39)は、捨てない
  *   (完了するか、「やめる」まで保持する)。待っている再接続の試みと、時間の計測を、すべてやめ、復帰の回を捨てる
  *   (C-28〜C-30)。それより前の、接続、一覧の取得、履歴の取得、送信、相手の特定、確かめる操作に対して、
@@ -140,7 +208,8 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  *   受けた後であれば、すぐに履歴を取得する。接続を確立している途中であれば、ready を待ってから取得する。待つ間に、
  *   接続の確立に失敗した場合(10秒が過ぎた場合を含む)と、接続が切れた場合は、その時点で取得する。接続が切れている
  *   場合は、待たずに取得する。ただし、切断中の試みが ready を受けた場合は、待っていた取得を、復帰の取得として
- *   行う(C-30)。取得するのは、最新のメッセージからの、1回分である。完了で、最も古い連番と、最も新しい連番
+ *   行う(C-30)。取得するのは、最新のメッセージからの、1回分である。取得は、C-40 の指定で行い、成立していない会話の
+ *   応答が、会話を運べば、C-41 による。完了で、最も古い連番と、最も新しい連番
  *   (メッセージがなければ、最も古い連番は持たず、最も新しい連番は 0)と、older を、応答の通りに入れる。
  *   応答が、メッセージを持たない場合は、older を none とする。完了では、それまでに、配信と、完了の応答で
  *   届いていたメッセージのうち、応答の最も古い連番より古いものを、捨てる。前の接続の配信と、応答の間は、
@@ -148,14 +217,15 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  *   メッセージを持たない場合は、捨てない。
  * - C-3(WS-07、WS-22、WS-37): 履歴、完了の応答、配信のどれで届いたメッセージも、連番をキーとして、
  *   messages に加える。同じ連番のものが既にあれば、加えない。並びは、連番の順とする。
- * - C-4(WS-22、CH-04、RC-08): 配信は、まず、C-25 で、一覧に統合する。会話の中に加えるのは、participants が、
- *   自分と、開いている会話の相手の組に一致するものだけである。一致しないものは、会話には加えない。
+ * - C-4(WS-22、CH-04、RC-08、PF-14): 配信は、まず、C-25 で、一覧に統合する。会話の中に加えるのは、メッセージの
+ *   会話の識別子が、開いている会話のものと一致するものだけである。一致しないものは、会話には加えない。開いている会話が、
+ *   成立していない場合は、C-41 で成立を知った後に、加える。
  *   履歴の取得中、遡る取得の途中、復帰の回の途中に届いた配信も、同じ規則で、すぐに加える。
  * - C-5: send は、draft が空の文字列であれば、何もしない。そうでなければ、送信の識別子を作り、
  *   outgoing に sending として加え、draft と rejection を空にして、送信する。同時に、10秒の時間の
  *   経過を待ち始める。送信の前に、本文は検証しない。
  * - C-6(WS-37、ADR-011、ADR-036、RC-10): 完了の応答、または、どの経路(履歴、遡る取得、復帰の取得、配信)で
- *   届いたメッセージでも、送信者が自分であり、送信の識別子が、その会話について保っている outgoing と一致する
+ *   届いたメッセージでも、送信者が自分であり(own で判定する。PF-15)、送信の識別子が、その会話について保っている outgoing と一致する
  *   ものの、先に届いた方で、その outgoing を除き、試行を終え、メッセージを C-3 で加える。後から届いた方は、
  *   C-3 によって、加わらない。送信者が自分でないものは、送信の識別子が一致しても、outgoing を除かない。本文は、
  *   比べない(messages.ts の completedSends)。開いていない会話への配信も、保っている内容(C-33)に、同じ規則を
@@ -173,19 +243,20 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  *   older、catchUpRejection を捨てる。会話ごとに保つ内容(draft、outgoing、rejection)は、C-33 による。
  *   前の会話に対して、後から届いた、履歴、遡る取得、復帰の取得の結果は、会話に反映しない。送信の結果は、
  *   C-33 による。認証の拒否は、C-14 による。
- * - C-12(WS-17、CH-09): 開いている会話と同じ相手を、もう一度開いた場合(同じ相手を特定し直して、
+ * - C-12(WS-17、CH-09): 開いている会話と同じ参照(C-40)の会話を、もう一度開いた場合(同じ相手を特定し直して、
  *   openFoundPeer を呼んだ場合と、一覧から選び直して、openConversation を呼んだ場合)と、retryHistory では、
  *   会話の状態を保つ。history が failed であれば、loading に戻して、C-2 の通りに取得し直す。
  *   そのほかの場合は、何もしない。
  * - C-13(RL-21、RL-23、RL-D9、SC-16、SC-D7): start は、案内の資格を、種類とともに読み取る。登録と、再設定の
  *   資格であれば、ログイン状態に依らず、続ける画面を示す。変更の資格であれば、状態の外に保持して、ログイン状態を
  *   確かめる。資格がなければ、ログイン状態を確かめる。ログイン中であれば、利用者と識別子を保持して、接続を
- *   確立する(変更の資格を保持していれば、確認を続ける画面を示す。C-39)。ログインしていなければ、ログインの画面を
+ *   確立する(変更の資格を保持していれば、確認を続ける画面を示す。C-39)。本人のプロフィールは、C-42 による
+ *   (ログイン状態の始まりでは、そのまま入れる)。ログインしていなければ、ログインの画面を
  *   示す(変更の資格を保持していれば、ログインが要ることを示す)。確かめられなければ、そのことを示し、やり直せる
  *   ようにする(ログインしていないとは、示さない)。
  * - C-14(RL-19、RL-20): どの操作でも、認証の拒否の応答を受けたときと、接続が、ログイン状態が無効に
  *   なったことを示して閉じられたときに、C-1 を行い、ログインし直しが要ることを示す。
- * - C-15(RL-12、RL-13): login は、完了で、利用者と識別子を保持し、接続を確立する。変更の資格を保持していれば、
+ * - C-15(RL-12、RL-13): login は、完了で、利用者と識別子を保持し、接続を確立する(本人のプロフィールは、C-13 と同じ)。変更の資格を保持していれば、
  *   確認を続ける画面を示す(C-39)。拒否(照合の失敗、上限)と、
  *   完了できなかった場合は、理由を示し、ログインの画面に留まる。
  * - C-16(RL-17、RL-22): logout は、完了で、C-1 を行う。認証の拒否は、C-14 による。完了できなかった場合は、
@@ -193,8 +264,10 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  * - C-17(RL-01、RL-05〜RL-07): requestSignup は、完了で、案内を送ったことを示す。completeSignup は、
  *   完了で、案内の資格を捨て、ログインの画面に、登録を完了したことを示す。拒否では、理由と、正しくない項目を
  *   示し、同じ画面に留まる。資格が無効である拒否でも、同じ画面に留まり、申し込み直しを求める。
- * - C-18(RL-24〜RL-26、RL-31): findPeer は、結果(識別名と表示名)か、拒否の理由を示す。openFoundPeer は、
- *   特定した相手との会話を、C-2 の通りに開く。履歴の取得が拒否された場合は、理由を示す。
+ * - C-18(RL-24〜RL-26、RL-31): findPeer は、結果(識別名と表示名)か、拒否の理由を示す。結果が、成立した会話を
+ *   運べば、相手のプロフィールを、C-42 で採り、C-41 による。openFoundPeer は、特定した相手との会話を、C-2 の通りに
+ *   開く。結果が、会話を運べば、その会話の識別子で開き(相手のプロフィールを、C-42 で採る)、運ばなければ、成立して
+ *   いない会話として開く。履歴の取得が拒否された場合は、理由を示す。
  *   openFoundPeer と openConversation は、会話を開く手順を、共有する。
  * - C-19: login、requestSignup、completeSignup、requestSecretReset、completeSecretReset の結果を待つ間は、
  *   showLogin、showSignupRequest、showSecretResetRequest は、何もしない(画面を切り替えない)。再設定を続ける
@@ -223,15 +296,12 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  *   して、保持している位置を添えて、取得する。完了で、項目を、C-25 で統合し、位置と more を、応答の通りに
  *   改める。完了できなかった場合は、more を failed にする。項目と、位置は、変えない。位置は、配信と、
  *   完了の応答では、変えない。復帰の置き換え(C-32)より前に求めた続きの結果は、捨てる(RC-D5)。
- * - C-25(CH-03、CH-04、CH-06): 一覧の応答、配信、送信の完了の応答の、どれで届いた情報も、会話(相手の識別名)
- *   ごとに、連番が大きい方を採り、最後のメッセージの日時が新しい順に、並べ直す(conversations.ts)。
- *   配信は、開いている会話と、一覧の取得の状態と、復帰の途中かどうかに依らず、自分でない参加者を相手として、
- *   統合する。
- *   完了の応答は、その送信を行った時点で開いていた会話の相手を、相手として統合し、既にある項目の、
- *   相手の表示は、変えない。
- * - C-26(CH-02、CH-09): openConversation(handle) は、一覧に、その識別名の項目があるときにだけ、その相手との
- *   会話を、C-2 の通りに開く。相手を特定する操作は、呼ばない(ADR-030)。開いている会話と同じ相手であれば、
- *   C-12 による。
+ * - C-25(CH-03、CH-04、CH-06、DD-09): 一覧の応答、配信、送信の完了の応答の、どれで届いた情報も、会話(会話の
+ *   識別子)ごとに、連番が大きい方を採り、最後のメッセージの日時が新しい順(同じ日時の間は、会話の識別子の降順)に、
+ *   並べ直す(conversations.ts)。配信は、開いている会話と、一覧の取得の状態と、復帰の途中かどうかに依らず、
+ *   統合する。完了の応答は、メッセージの会話の識別子で統合する。項目は、相手の表示を持たない(C-42)。
+ * - C-26(CH-02、CH-09): openConversation(conversationId) は、一覧に、その会話の項目があるときにだけ、その会話を、
+ *   C-2 の通りに開く。相手を特定する操作は、呼ばない(ADR-030)。開いている会話と同じ参照であれば、C-12 による。
  * - C-27(CH-10、CH-11、CH-13): loadOlderMessages は、older が、available か failed のときにだけ、loading に
  *   して、履歴として取得した範囲の、最も古い連番を添えて、取得する。完了で、メッセージを、C-3 で加え、
  *   最も古い連番と、older(available か none)を改める。完了できなかった場合(認証の拒否のほかの拒否を
@@ -270,10 +340,10 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  *   終えたものとする。開いた会話は、C-2 の通りに、利用者の操作として取得する。一覧の取得は、続ける。
  * - C-32(RC-12、RC-D5): 回の一覧の取得は、先頭の1回分を求める。完了で、取得した1回分に、求めた後に届いた
  *   配信と、送信の完了の応答の項目を、C-25 で統合し直したものに置き換え、位置と more を、応答の通りにし、
- *   status を loaded にする。それより前に求めた、一覧の取得(先頭、続き)の結果は、捨てる。完了するまでは、
- *   それまでの一覧を示す。
+ *   status を loaded にする。プロフィールは、置き換えず、C-42 で統合する。それより前に求めた、一覧の取得(先頭、
+ *   続き)の結果は、捨てる。完了するまでは、それまでの一覧を示す。
  * - C-33(RC-10、RC-15〜RC-17、RC-D7): 別の会話を開くとき、それまでの会話の draft、outgoing、rejection を、
- *   相手の識別名ごとに、状態の外に保ち、開く会話の分を、会話の状態へ移す。空になった分は、持たない。送信の結果
+ *   会話の参照から作る文字列(DD-26)ごとに、状態の外に保ち、開く会話の分を、会話の状態へ移す。空になった分は、持たない。送信の結果
  *   (完了、拒否、完了できなかったこと)と、時間切れは、送信した会話が、開いている会話であれば、C-6〜C-10 の
  *   通りに、そうでなければ、保っている内容に、同じ規則で反映する(完了は、outgoing を除き、メッセージは、加えない)。
  *   送信の試行は、会話を切り替えても、捨てない。保っている内容は、一覧にも、状態にも、出さない。保存の仕組みには、
@@ -282,8 +352,8 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  * C-34 は、「プレゼンス」の仕様と、ADR-040 による。
  *
  * - C-34(PS-07〜PS-10、PS-14、ADR-040): 今の接続が、受信を開始するたびに(最初の接続、再接続のどちらも)、
- *   presences を、届いた一覧で、置き換える。一覧にない相手の分は、持たない。置き換えは、復帰の回を始める前に行う。
- *   今の接続からの、プレゼンスの通知を受けたら、その識別名の分を、届いた通りに改める(一覧と会話にない相手の分も、
+ *   presences を、届いた一覧で、置き換える。キーは、会話の識別子である(PF-14)。一覧にない相手の分は、持たない。
+ *   置き換えは、復帰の回を始める前に行う。今の接続からの、プレゼンスの通知を受けたら、その会話の識別子の分を、届いた通りに改める(一覧と会話にない相手の分も、
  *   保持する。メッセージの配信と、順が前後しうるため)。切断している間は、変えない。前の接続からの通知は、捨てる
  *   (C-28)。同じ内容であれば、状態を変えない。一覧の取得、復帰の置き換え(C-32)、会話を開く操作では、変えない。
  *   知らせを受ける前と、切断中に成立した会話の相手は、保持していない相手であり、どちらとも示さない(PS-10)。
@@ -298,7 +368,8 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  * - C-36(SC-23、SC-D11、ADR-046): openAccount は、変更の資格を保持していれば、確認を続ける画面を、そうでなければ、
  *   アカウントの画面を示し、連絡先を取得する。closeAccount と、会話を開く操作(C-2)は、表示を閉じ、連絡先を、
  *   状態から捨てる。3つの操作の状態(AccountAction)は、表示を閉じても保ち、結果は、表示に依らず、反映する。
- *   開く操作は、結果を待っていない操作の状態を、最初の値に戻す。開いている会話は、変えない。連絡先を取得
+ *   開く操作は、結果を待っていない操作の状態(プロフィールの保存を含む。C-43)を、最初の値に戻す。開いている会話は、
+ *   変えない。連絡先を取得
  *   できなかった場合は、そのことを示し、retryOwnContact で、取得し直せる。
  * - C-37(SC-10、SC-12、SC-13): changeSecret は、結果を待つ間、重ねて行わない。完了で、完了したことを示す。
  *   ログイン状態と、接続は、変えない。
@@ -307,6 +378,31 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  * - C-39(SC-16、SC-D7): 変更の資格は、状態の外に保持する。completeContactChange は、完了で、資格を捨て、
  *   アカウントの画面に、連絡先を変更したことを示して、連絡先を取得し直す。資格が無効である拒否では、理由を示し、
  *   同じ画面に留まる(資格は、保持したまま)。cancelContactChange は、資格を捨て、表示を閉じる。
+ *
+ * C-40〜C-43 は、「プロフィールの編集」の仕様と、ADR-048、ADR-049 による。どの操作でも、認証の拒否は、C-14 による。
+ *
+ * - C-40(PF-13〜PF-15、ADR-048): 会話は、参照(ConversationRef)で見分ける。成立した会話への操作(履歴の取得、
+ *   遡る取得、復帰の取得、送信、送り直し)は、会話の識別子による指定で、成立していない会話への操作は、識別名による
+ *   指定で行う。会話ごとに保つ内容と、送信の試行は、参照から作る文字列(DD-26)で見分ける。成立した会話と、
+ *   成立していない会話は、識別名が同じでも、別のものとする。
+ * - C-41(ADR-048): 成立していない会話が、成立したことを、次で知る。(1) その会話からの送信の完了の応答。
+ *   (2) どの経路で届いたメッセージでも、own が真で、送信の識別子が、その会話に保っている送信と一致するもの。
+ *   (3) 端末が、成立した会話として、まだ知らない会話の識別子を運ぶもの(相手のメッセージの配信、一覧の項目、
+ *   識別名による指定の操作〈相手の特定、履歴〉の応答)のうち、相手の識別名が、その会話の識別名と一致するもの
+ *   (conversations.ts の sameHandle。DD-10)。既に知っている識別子(一覧の項目、開いている会話、peerProfiles に
+ *   あるもの)を運ぶものは、識別名が一致しても、対象にしない(PF-14)。知った時点で、開いている会話であれば、参照を、
+ *   届いた会話の識別子にし、保っている内容と、送信の試行を移し(DD-26)、届いたプロフィールを、C-42 で採る。
+ *   開いていない会話であれば、保っている内容と、送信の試行だけを移す。
+ * - C-42(PF-09〜PF-11、PF-17、ADR-049): 本人のプロフィール(session.user)と、相手のプロフィール(peerProfiles。
+ *   会話の識別子ごと)は、どの経路で届いたものも、newerProfile(profiles.ts)で、番号が大きい場合にだけ採る。
+ *   本人は、ログインの応答、ログイン状態を確かめる応答、受信の開始の知らせ、保存の完了の応答、本人のプロフィールの
+ *   変更の配信で、相手は、一覧の応答、履歴の応答、メッセージの配信、相手のプロフィールの変更の配信、相手の特定の
+ *   応答(成立している場合)で届く。送信の完了の応答で、成立を知った会話の相手は、特定の結果の識別名と表示名を、
+ *   番号 0 として採る(DD-25)。一覧と会話にない会話の分も、保持する。切断している間も、届いたもの(利用者の操作に
+ *   よる取得の応答)は、採る。ログイン状態の終わりで捨て、保存の仕組みには、置かない。
+ * - C-43(PF-01、PF-02、PF-04、PF-05): saveProfile(changes) は、書き換えた項目だけを送る。結果を待つ間、重ねて
+ *   行わない。完了で、応答のプロフィールを、C-42 で採り、完了したことを示す。拒否では、理由と、正しくない項目を
+ *   示す。完了できなかった場合は、できなかったことを示し、本人のプロフィールは、変えない。
  */
 export class ChatApp {
   private readonly ports: ChatAppPorts
@@ -386,7 +482,7 @@ export class ChatApp {
    * 復帰の一覧の取得を求めた後に、一覧に統合した項目。置き換えた一覧に、統合し直す(C-32)。応答が届くまでの間に
    * 確定した変化は、配信でだけ届き、取得した1回分に、そのまま置き換えると、欠けるためである。
    */
-  private listSinceCatchUp: { entry: ConversationEntry; keepPeer: boolean }[] | null = null
+  private listSinceCatchUp: ConversationEntry[] | null = null
   /** 履歴として取得した範囲の、最も古い連番(C-27)。配信で届いたメッセージは、含めない。 */
   private historyOldestSeq: number | null = null
   /**
@@ -401,7 +497,12 @@ export class ChatApp {
   /** 送信の識別子ごとの、現在の試行(C-8〜C-10)。会話を切り替えても、捨てない(C-33)。 */
   private readonly attempts = new Map<string, Attempt>()
   private lastAttemptId = 0
-  /** 開いていない会話の、会話ごとに保つ内容。相手の識別名ごとに持つ(C-33)。空になった分は、持たない。 */
+  /**
+   * 送信の識別子ごとの、送信した会話(会話の参照から作る文字列。DD-26)。結果と、時間切れを、送信した会話に反映する
+   * ために持つ(C-33)。成立を知った時点で、移す(C-41)。outgoing を除いた時点で、除く。
+   */
+  private readonly sendKeys = new Map<string, string>()
+  /** 開いていない会話の、会話ごとに保つ内容。会話の参照から作る文字列ごとに持つ(C-33、DD-26)。空になった分は、持たない。 */
   private readonly kept = new Map<string, Kept>()
 
   constructor(ports: ChatAppPorts) {
@@ -419,6 +520,7 @@ export class ChatApp {
       conversations: initialConversations,
       peerSearch: noPeerSearch,
       conversation: null,
+      peerProfiles: noPeerProfiles,
       presences: noPresences,
       account: initialAccount,
     }
@@ -653,6 +755,7 @@ export class ChatApp {
       secretChange: resetIdle(account.secretChange),
       contactChangeRequest: resetIdle(account.contactChangeRequest),
       contactChangeConfirm: resetIdle(account.contactChangeConfirm),
+      profileSave: resetIdle(account.profileSave),
     }
     if (this.contactChangeCredential !== null) {
       this.contactEpoch++
@@ -718,6 +821,26 @@ export class ChatApp {
     })
   }
 
+  /**
+   * C-43: changes が持つ項目(書き換えた項目)だけを、保存する。結果を待つ間は、重ねて行わない。完了で、応答の
+   * プロフィールを、C-42 で採る。完了できなかった場合は、本人のプロフィールを変えない(PF-05)。
+   */
+  readonly saveProfile = (changes: ProfileChanges): void => {
+    const sessionId = this.sessionId
+    if (sessionId === null) {
+      return
+    }
+    this.runAccountAction(
+      'profileSave',
+      () => this.ports.account.saveProfile(sessionId, changes),
+      (result) => {
+        if (result.kind === 'saved') {
+          this.adoptSelf(result.profile)
+        }
+      },
+    )
+  }
+
   /** C-39: 変更の資格を捨て、表示を閉じる。 */
   readonly cancelContactChange = (): void => {
     if (this.state.account.contactChangeConfirm.pending) {
@@ -763,10 +886,10 @@ export class ChatApp {
    * C-36〜C-39: アカウントの画面の操作を、1つ行う。結果を待つ間は、重ねて行わない。結果は、表示に依らず、反映する。
    * 認証の拒否は、C-14 による。
    */
-  private runAccountAction(
-    key: 'secretChange' | 'contactChangeRequest' | 'contactChangeConfirm',
-    request: () => Promise<CommandResult>,
-    onCompleted?: () => void,
+  private runAccountAction<Completed extends { kind: 'completed' } | { kind: 'saved'; profile: Profile }>(
+    key: AccountActionKey,
+    request: () => Promise<Completed | Rejected | Failed>,
+    onCompleted?: (result: Completed) => void,
   ): void {
     if (this.state.account[key].pending) {
       return
@@ -783,16 +906,16 @@ export class ChatApp {
         if (session !== this.session) {
           return
         }
-        if (r.kind === 'completed') {
-          settle({ pending: false, error: null, done: true })
-          onCompleted?.()
+        if (r.kind === 'rejected' || r.kind === 'failed') {
+          if (r.kind === 'rejected' && r.code === 'unauthenticated') {
+            this.endSession('sessionEnded')
+            return
+          }
+          settle({ pending: false, error: toFormError(r), done: false })
           return
         }
-        if (r.kind === 'rejected' && r.code === 'unauthenticated') {
-          this.endSession('sessionEnded')
-          return
-        }
-        settle({ pending: false, error: toFormError(r), done: false })
+        settle({ pending: false, error: null, done: true })
+        onCompleted?.(r)
       },
       () => settle({ pending: false, error: failure, done: false }),
     )
@@ -820,9 +943,17 @@ export class ChatApp {
         return
       }
       switch (result.kind) {
-        case 'found':
-          this.setState({ ...this.state, peerSearch: { pending: false, found: result.peer, error: null } })
+        case 'found': {
+          const { peer, conversation } = result
+          if (conversation) {
+            // C-18、C-41、C-42: 成立した会話を運べば、成立していない会話との対応を確かめ、相手のプロフィールを採る。
+            const profile: Profile = { ...peer, revision: conversation.revision }
+            this.noticeConversations([{ conversationId: conversation.conversationId, peer: profile }])
+            this.adoptPeerProfiles([{ conversationId: conversation.conversationId, peer: profile }])
+          }
+          this.setState({ ...this.state, peerSearch: { pending: false, found: { peer, conversation }, error: null } })
           return
+        }
         case 'rejected':
           if (result.code === 'unauthenticated') {
             this.endSession('sessionEnded')
@@ -838,24 +969,31 @@ export class ChatApp {
   }
 
   /**
-   * C-18、C-2: 特定した相手との会話を開き、履歴を取得する。
-   * C-12: 開いている会話と同じ相手であれば、会話の状態を保つ。履歴を取得できなかったときだけ、取得し直す。
+   * C-18、C-2: 特定した相手との会話を開き、履歴を取得する。結果が、成立した会話を運べば、その会話の識別子で開き、
+   * 相手のプロフィールを、C-42 で採る。運ばなければ、成立していない会話として開く(C-40)。
+   * C-12: 開いている会話と同じ参照であれば、会話の状態を保つ。履歴を取得できなかったときだけ、取得し直す。
    */
   readonly openFoundPeer = (): void => {
-    const peer = this.state.peerSearch.found
-    if (peer) {
-      this.open(peer)
+    const found = this.state.peerSearch.found
+    if (!found) {
+      return
     }
+    const { peer, conversation } = found
+    if (conversation) {
+      this.adoptPeerProfiles([{ conversationId: conversation.conversationId, peer: { ...peer, revision: conversation.revision } }])
+      this.open({ kind: 'established', conversationId: conversation.conversationId })
+      return
+    }
+    this.open({ kind: 'pending', peer })
   }
 
   /**
-   * C-26: 一覧に、その識別名の項目があるときにだけ、その相手との会話を開く。相手を特定する操作は、呼ばない。
-   * C-12: 開いている会話と同じ相手であれば、会話の状態を保つ。
+   * C-26: 一覧に、その会話の項目があるときにだけ、その会話を開く。相手を特定する操作は、呼ばない。
+   * C-12: 開いている会話と同じ参照であれば、会話の状態を保つ。
    */
-  readonly openConversation = (handle: string): void => {
-    const entry = this.state.conversations.entries.find((e) => e.peer.handle === handle)
-    if (entry) {
-      this.open(entry.peer)
+  readonly openConversation = (conversationId: string): void => {
+    if (this.state.conversations.entries.some((e) => e.conversationId === conversationId)) {
+      this.open({ kind: 'established', conversationId })
     }
   }
 
@@ -897,7 +1035,7 @@ export class ChatApp {
         this.updateConversation((c) => ({ ...c, older: 'failed' }))
       }
     }
-    this.ports.api.listMessages(sessionId, conversation.peer.handle, before).then((result) => {
+    this.ports.api.listMessages(sessionId, targetOf(conversation.ref), before).then((result) => {
       if (!isCurrent()) {
         return
       }
@@ -911,13 +1049,15 @@ export class ChatApp {
         return
       }
       this.historyOldestSeq = result.messages[0]?.seq ?? this.historyOldestSeq
+      // C-41、C-42: 応答が運ぶ会話と、相手のプロフィール。
+      this.absorbResolved(result.conversation, result.messages)
       // C-3、C-6: それまでのメッセージと、取得中に届いた配信と、統合する。
       this.absorbMessages(result.messages, { older: result.hasOlder ? 'available' : 'none' })
     }, failed)
   }
 
-  /** C-2、C-12、C-18、C-26、C-31、C-33: 相手との会話を開く。openFoundPeer と openConversation が共有する。 */
-  private open(peer: UserProfile): void {
+  /** C-2、C-12、C-18、C-26、C-31、C-33: 会話を開く。openFoundPeer と openConversation が共有する。 */
+  private open(ref: ConversationRef): void {
     if (this.state.session.kind !== 'signedIn') {
       return
     }
@@ -925,7 +1065,7 @@ export class ChatApp {
     this.closeAccount()
 
     const current = this.state.conversation
-    if (current && current.peer.handle === peer.handle) {
+    if (current && sameRef(current.ref, ref)) {
       this.retryHistory()
       return
     }
@@ -941,17 +1081,17 @@ export class ChatApp {
 
     // C-33: それまでの会話の、会話ごとに保つ内容を、保つ。開く会話の分を、会話の状態へ移す。
     if (current) {
-      this.setKept(current.peer.handle, keptOf(current))
+      this.setKept(keyOf(current.ref), keptOf(current))
     }
-    const kept = this.kept.get(peer.handle)
-    this.kept.delete(peer.handle)
+    const kept = this.kept.get(keyOf(ref))
+    this.kept.delete(keyOf(ref))
 
     // C-11: それまでの会話の、メッセージ、履歴の状態、位置を捨てる。
     this.discardConversation()
     this.setState({
       ...this.state,
       conversation: {
-        peer,
+        ref,
         history: 'loading',
         historyRejection: null,
         messages: [],
@@ -1015,11 +1155,6 @@ export class ChatApp {
 
   // ---- ログイン状態の始まりと終わり ----
 
-  /** ログイン中の利用者。ログインしていなければ、null。 */
-  private currentUser(): UserProfile | null {
-    return this.state.session.kind === 'signedIn' ? this.state.session.user : null
-  }
-
   /** C-13、C-15: 利用者と識別子を保持し、接続を確立する。 */
   private beginSession(info: SessionInfo): void {
     this.closeSession()
@@ -1033,6 +1168,7 @@ export class ChatApp {
       conversations: initialConversations,
       peerSearch: noPeerSearch,
       conversation: null,
+      peerProfiles: noPeerProfiles,
       presences: noPresences,
       // C-13、C-15、C-39: 変更の資格を保持していれば、確認を続ける画面を示す。
       account: this.contactChangeCredential !== null ? { ...initialAccount, view: 'contactChangeConfirm' } : initialAccount,
@@ -1056,6 +1192,7 @@ export class ChatApp {
       conversations: initialConversations,
       peerSearch: noPeerSearch,
       conversation: null,
+      peerProfiles: noPeerProfiles,
       presences: noPresences,
       account: initialAccount,
     })
@@ -1089,6 +1226,7 @@ export class ChatApp {
       attempt.cancelTimer()
     }
     this.attempts.clear()
+    this.sendKeys.clear()
     this.kept.clear()
   }
 
@@ -1116,8 +1254,10 @@ export class ChatApp {
       this.connectionLost(false)
     })
     const connection = this.ports.realtime.connect(sessionId, {
-      onReady: (presences) => {
+      onReady: (self, presences) => {
         if (isCurrent() && this.link === 'connecting') {
+          // C-42: 知らせが運ぶ、本人のプロフィール。
+          this.adoptSelf(self)
           // C-34: 保持するプレゼンスを、届いた一覧で置き換える。復帰の回を始める前に行う。
           this.replacePresences(presences)
           this.connectionReady()
@@ -1131,6 +1271,11 @@ export class ChatApp {
       onPresence: (presence) => {
         if (isCurrent()) {
           this.receivePresence(presence)
+        }
+      },
+      onProfile: (change) => {
+        if (isCurrent()) {
+          this.receiveProfile(change)
         }
       },
       onClosed: (sessionEnded) => {
@@ -1153,10 +1298,10 @@ export class ChatApp {
   // ---- プレゼンス(C-34) ----
 
   /** C-34: 保持するプレゼンスを、受信を開始した接続の知らせが運んだ一覧で、置き換える。 */
-  private replacePresences(presences: PeerPresence[]): void {
+  private replacePresences(presences: ConversationPresence[]): void {
     const next = new Map<string, Presence>()
     for (const p of presences) {
-      next.set(p.handle, p.presence)
+      next.set(p.conversationId, p.presence)
     }
     if (samePresences(this.state.presences, next)) {
       return
@@ -1164,14 +1309,160 @@ export class ChatApp {
     this.setState({ ...this.state, presences: next })
   }
 
-  /** C-34: プレゼンスの配信で、その識別名の分を、届いた通りに改める。一覧と会話にない相手の分も、保持する。 */
-  private receivePresence(presence: PeerPresence): void {
-    if (this.state.presences.get(presence.handle) === presence.presence) {
+  /** C-34: プレゼンスの配信で、その会話の識別子の分を、届いた通りに改める。一覧と会話にない相手の分も、保持する。 */
+  private receivePresence(presence: ConversationPresence): void {
+    if (this.state.presences.get(presence.conversationId) === presence.presence) {
       return
     }
     const next = new Map(this.state.presences)
-    next.set(presence.handle, presence.presence)
+    next.set(presence.conversationId, presence.presence)
     this.setState({ ...this.state, presences: next })
+  }
+
+  // ---- プロフィール(C-41、C-42) ----
+
+  /** C-42: プロフィールの変更の配信。会話の識別子を持たないものは、本人のプロフィールである。 */
+  private receiveProfile(change: ProfileChange): void {
+    if (change.conversationId === null) {
+      this.adoptSelf(change.profile)
+      return
+    }
+    this.adoptPeerProfiles([{ conversationId: change.conversationId, peer: change.profile }])
+  }
+
+  /** C-42: 本人のプロフィールを、番号が大きい場合にだけ採る。 */
+  private adoptSelf(profile: Profile): void {
+    const session = this.state.session
+    if (session.kind !== 'signedIn') {
+      return
+    }
+    const user = newerProfile(session.user, profile)
+    if (user !== session.user) {
+      this.setSession({ ...session, user })
+    }
+  }
+
+  /** C-42: 相手のプロフィールを、会話ごとに、番号が大きい場合にだけ採る。一覧と会話にない会話の分も、保持する。 */
+  private adoptPeerProfiles(profiles: readonly { conversationId: string; peer: Profile }[]): void {
+    let next: Map<string, Profile> | null = null
+    for (const { conversationId, peer } of profiles) {
+      const held = (next ?? this.state.peerProfiles).get(conversationId)
+      const adopted = newerProfile(held, peer)
+      if (adopted !== held) {
+        next ??= new Map(this.state.peerProfiles)
+        next.set(conversationId, adopted)
+      }
+    }
+    if (next) {
+      this.setState({ ...this.state, peerProfiles: next })
+    }
+  }
+
+  /** C-41: 成立した会話として、既に知っている会話の識別子であるかを返す(一覧の項目、開いている会話、peerProfiles)。 */
+  private isKnownConversation(conversationId: string): boolean {
+    const ref = this.state.conversation?.ref
+    return (
+      (ref?.kind === 'established' && ref.conversationId === conversationId) ||
+      this.state.peerProfiles.has(conversationId) ||
+      this.state.conversations.entries.some((e) => e.conversationId === conversationId)
+    )
+  }
+
+  /**
+   * C-41(3): 届いた会話のうち、まだ知らない会話の識別子を運ぶものを、相手の識別名が一致する、成立していない会話に
+   * 対応付ける。知っているかどうかは、どれを対応付けるより前に、まとめて判定する。
+   */
+  private noticeConversations(conversations: readonly { conversationId: string; peer: Profile }[]): void {
+    const unknown = conversations.filter((c) => !this.isKnownConversation(c.conversationId))
+    for (const { conversationId, peer } of unknown) {
+      for (const handle of this.pendingHandles()) {
+        if (sameHandle(handle, peer.handle)) {
+          this.establish(handle, conversationId, peer)
+        }
+      }
+    }
+  }
+
+  /**
+   * C-41(2): どの経路で届いたメッセージでも、own が真で、送信の識別子が、成立していない会話に保っている送信と
+   * 一致するものがあれば、その会話が、メッセージの会話として成立したと知る。
+   */
+  private noticeOwnSends(messages: readonly Message[], peer: Profile): void {
+    for (const m of messages) {
+      if (!m.own) {
+        continue
+      }
+      const key = this.sendKeys.get(m.sendId)
+      const handle = key === undefined ? null : pendingHandleOf(key)
+      if (key !== undefined && handle !== null && this.findOutgoing(key, m.sendId)) {
+        this.establish(handle, m.conversationId, peer)
+      }
+    }
+  }
+
+  /** 成立していない会話の、指定した識別名(開いている会話と、保っている内容)。 */
+  private pendingHandles(): string[] {
+    const handles: string[] = []
+    const ref = this.state.conversation?.ref
+    if (ref?.kind === 'pending') {
+      handles.push(ref.peer.handle)
+    }
+    for (const key of this.kept.keys()) {
+      const handle = pendingHandleOf(key)
+      if (handle !== null) {
+        handles.push(handle)
+      }
+    }
+    return handles
+  }
+
+  /**
+   * C-41: 識別名 handle で指定した、成立していない会話が、会話 conversationId として成立した。保っている内容と、
+   * 送信の試行を、成立した会話の分に移す(DD-26)。開いている会話であれば、参照を改め、届いたプロフィールを、C-42 で採る。
+   */
+  private establish(handle: string, conversationId: string, peer: Profile): void {
+    const from = pendingKey(handle)
+    const to = establishedKey(conversationId)
+    for (const [sendId, key] of this.sendKeys) {
+      if (key === from) {
+        this.sendKeys.set(sendId, to)
+      }
+    }
+    const conversation = this.state.conversation
+    if (conversation && keyOf(conversation.ref) === from) {
+      // 開いている会話。同じ会話の分を、保っていれば、まとめる。
+      const kept = this.kept.get(to)
+      this.kept.delete(to)
+      const merged = kept ? mergeKept(kept, keptOf(conversation)) : keptOf(conversation)
+      this.updateConversation((c) => ({ ...c, ...merged, ref: { kind: 'established', conversationId } }))
+      this.adoptPeerProfiles([{ conversationId, peer }])
+      return
+    }
+    const moving = this.kept.get(from)
+    if (!moving) {
+      return
+    }
+    this.kept.delete(from)
+    if (conversation && keyOf(conversation.ref) === to) {
+      // 成立した会話を、開いている。移す分を、会話の状態へ。
+      this.updateConversation((c) => ({ ...c, ...mergeKept(keptOf(c), moving) }))
+      return
+    }
+    const existing = this.kept.get(to)
+    this.setKept(to, existing ? mergeKept(existing, moving) : moving)
+  }
+
+  /**
+   * C-41、C-42: 取得の応答が運ぶ、成立した会話と、相手のプロフィールを扱う。成立していない会話の応答が、会話を
+   * 運べば、成立を知る。
+   */
+  private absorbResolved(resolved: ResolvedConversation, messages: readonly Message[]): void {
+    if (!resolved) {
+      return
+    }
+    this.noticeOwnSends(messages, resolved.peer)
+    this.noticeConversations([resolved])
+    this.adoptPeerProfiles([resolved])
   }
 
   /** 今の接続が、受信を開始した。 */
@@ -1279,6 +1570,11 @@ export class ChatApp {
         }
         if (result.kind === 'signedOut' || (result.kind === 'signedIn' && result.session.sessionId !== sessionId)) {
           this.endSession('sessionEnded')
+          return
+        }
+        if (result.kind === 'signedIn') {
+          // C-42: 確かめる応答が運ぶ、本人のプロフィール。
+          this.adoptSelf(result.session.user)
         }
       },
       () => undefined,
@@ -1423,9 +1719,16 @@ export class ChatApp {
         this.finishCatchUpIfDone()
         return
       }
-      let entries = mergeEntries([], result.entries)
-      for (const { entry, keepPeer } of this.listSinceCatchUp ?? []) {
-        entries = mergeEntry(entries, entry, keepPeer)
+      // C-41、C-42: 置き換える前に、知らない会話との対応を確かめる。プロフィールは、置き換えずに統合する(C-32)。
+      const resolved = result.entries.map(({ entry, peer }) => ({ conversationId: entry.conversationId, peer }))
+      this.noticeConversations(resolved)
+      this.adoptPeerProfiles(resolved)
+      let entries = mergeEntries(
+        [],
+        result.entries.map((e) => e.entry),
+      )
+      for (const entry of this.listSinceCatchUp ?? []) {
+        entries = mergeEntry(entries, entry)
       }
       this.listSinceCatchUp = null
       // C-32: それより前に求めた、一覧の取得(先頭、続き)の結果は、捨てる(RC-D5)。
@@ -1473,7 +1776,7 @@ export class ChatApp {
         this.catchUpFailed(round)
       }
     }
-    this.ports.api.listMessagesAfter(sessionId, conversation.peer.handle, after).then((result) => {
+    this.ports.api.listMessagesAfter(sessionId, targetOf(conversation.ref), after).then((result) => {
       if (!isCurrent()) {
         return
       }
@@ -1499,6 +1802,8 @@ export class ChatApp {
       if (last) {
         this.historyNewestSeq = last.seq
       }
+      // C-41、C-42: 応答が運ぶ会話と、相手のプロフィール。
+      this.absorbResolved(result.conversation, result.messages)
       this.absorbMessages(result.messages, {})
       if (result.hasNewer && last) {
         this.fetchNewer(round, last.seq)
@@ -1574,7 +1879,7 @@ export class ChatApp {
       }
       this.updateConversation((c) => ({ ...c, history: 'failed', historyRejection: null }))
     }
-    this.ports.api.listMessages(sessionId, conversation.peer.handle, null).then((result) => {
+    this.ports.api.listMessages(sessionId, targetOf(conversation.ref), null).then((result) => {
       if (!isCurrent()) {
         return
       }
@@ -1598,6 +1903,8 @@ export class ChatApp {
       const oldest = result.messages[0]
       this.historyOldestSeq = oldest ? oldest.seq : null
       this.historyNewestSeq = result.messages.at(-1)?.seq ?? 0
+      // C-41、C-42: 応答が運ぶ会話と、相手のプロフィール。
+      this.absorbResolved(result.conversation, result.messages)
       // C-3、C-6: 取得中に届いた配信と、統合する。応答より古い、届いていたメッセージは、捨てる(C-2)。
       this.absorbMessages(
         result.messages,
@@ -1614,14 +1921,14 @@ export class ChatApp {
    * dropOlderThan を与えると、それまでのメッセージのうち、その連番より古いものを、捨ててから加える(C-2)。
    */
   private absorbMessages(incoming: Message[], changes: Partial<Conversation>, dropOlderThan: number | null = null): void {
-    const self = this.currentUser()
     const conversation = this.state.conversation
-    if (!self || !conversation) {
+    if (!conversation) {
       return
     }
-    const completed = completedSends(conversation.outgoing, incoming, self.handle)
+    const completed = completedSends(conversation.outgoing, incoming)
     for (const sendId of completed) {
       this.clearAttempt(sendId)
+      this.sendKeys.delete(sendId)
     }
     this.updateConversation((c) => ({
       ...c,
@@ -1677,20 +1984,27 @@ export class ChatApp {
         return
       }
       this.listCursor = result.nextCursor
+      // C-41、C-42: 統合する前に、知らない会話との対応を確かめ、相手のプロフィールを採る。
+      const resolved = result.entries.map(({ entry, peer }) => ({ conversationId: entry.conversationId, peer }))
+      this.noticeConversations(resolved)
+      this.adoptPeerProfiles(resolved)
       const list = this.state.conversations
       this.setConversations({
         status: 'loaded',
-        entries: mergeEntries(list.entries, result.entries),
+        entries: mergeEntries(
+          list.entries,
+          result.entries.map((e) => e.entry),
+        ),
         more: result.nextCursor === null ? 'none' : 'available',
       })
     }, failed)
   }
 
   /** C-25: 一覧に、項目を統合する。復帰の一覧の取得を求めた後であれば、置き換えのために、覚える(C-32)。 */
-  private mergeIntoList(entry: ConversationEntry, keepPeer = false): void {
-    this.listSinceCatchUp?.push({ entry, keepPeer })
+  private mergeIntoList(entry: ConversationEntry): void {
+    this.listSinceCatchUp?.push(entry)
     const list = this.state.conversations
-    const entries = mergeEntry(list.entries, entry, keepPeer)
+    const entries = mergeEntry(list.entries, entry)
     if (entries !== list.entries) {
       this.setConversations({ ...list, entries })
     }
@@ -1703,34 +2017,38 @@ export class ChatApp {
   // ---- 配信 ----
 
   /**
-   * C-4: participants が、自分と、開いている会話の相手の組に一致するものだけを加える。
+   * C-4: メッセージの会話の識別子が、開いている会話のものと一致するものだけを加える。
    * 履歴の取得中と、復帰の回の途中に届いた配信も、すぐに加える。
+   * C-41: 成立していない会話が、成立したことを知る(自分の送信と一致するもの、知らない会話の識別子を運ぶもの)。
+   * 知っているかどうかは、この配信を、一覧と、相手のプロフィールに統合する前に判定する。
+   * C-42: 配信が運ぶ、相手のプロフィールを採る。
    * C-6: 同じ送信の識別子を持ち、送信者が自分である配信で、その outgoing を除く。開いていない会話の分は、
    * 保っている内容から除く(C-33)。送信者が自分でない配信は、送信の識別子が一致しても、outgoing を除かない。
-   * 一致は、送信者ごとに判定するためである。
    */
   private receiveDelivery(delivered: DeliveredMessage): void {
-    const self = this.currentUser()
-    if (!self) {
+    if (this.state.session.kind !== 'signedIn') {
       return
     }
-    const msg = delivered.message
-    // C-4、C-25: まず、一覧に統合する。開いている会話と、一覧の取得の状態に、依らない。
-    const peer = peerOf(delivered.participants, self.handle)
-    if (peer) {
-      this.mergeIntoList(entryOf(peer, msg))
-    }
+    const { message: msg, peer } = delivered
+    const conversationId = msg.conversationId
+    this.noticeOwnSends([msg], peer)
+    this.noticeConversations([{ conversationId, peer }])
+    this.adoptPeerProfiles([{ conversationId, peer }])
+    // C-4、C-25: 一覧に統合する。開いている会話と、一覧の取得の状態に、依らない。
+    this.mergeIntoList(entryOf(msg))
 
     const conversation = this.state.conversation
-    if (conversation && isBetween(delivered.participants, self.handle, conversation.peer.handle)) {
+    if (conversation?.ref.kind === 'established' && conversation.ref.conversationId === conversationId) {
       this.absorbMessages([msg], {})
       return
     }
     // C-33: 開いていない会話の、保っている送信。
-    const kept = peer ? this.kept.get(peer.handle) : undefined
-    if (peer && kept && completedSends(kept.outgoing, [msg], self.handle).length > 0) {
+    const key = establishedKey(conversationId)
+    const kept = this.kept.get(key)
+    if (kept && completedSends(kept.outgoing, [msg]).length > 0) {
       this.clearAttempt(msg.sendId)
-      this.setKept(peer.handle, { ...kept, outgoing: without(kept.outgoing, msg.sendId) })
+      this.sendKeys.delete(msg.sendId)
+      this.setKept(key, { ...kept, outgoing: without(kept.outgoing, msg.sendId) })
     }
   }
 
@@ -1746,9 +2064,11 @@ export class ChatApp {
     // 送り直しの前の試行の、失敗と時間切れは、捨てる(C-10)。
     this.clearAttempt(sendId)
     const attemptId = ++this.lastAttemptId
-    // C-25、C-33: その時点の相手を、結果を受ける関数が保持する。会話を切り替えた後に届いた結果を、
-    // 送信した会話に反映し、完了の応答を、送信した時点の相手として、一覧に統合するためである。
-    const peer = conversation.peer
+    // C-33、C-40: その時点の会話の参照を、結果を受ける関数が保持する。会話を切り替えた後に届いた結果を、送信した会話に
+    // 反映するためである。送信した会話は、sendKeys が持ち、成立を知った時点で、移る(C-41)。
+    const ref = conversation.ref
+    const key = keyOf(ref)
+    this.sendKeys.set(sendId, key)
     const session = this.session
 
     // C-5、C-9: 10秒の時間の経過を、待ち始める。
@@ -1757,7 +2077,7 @@ export class ChatApp {
         this.failAttempt(sendId, attemptId)
       }
     })
-    this.attempts.set(sendId, { id: attemptId, peer: peer.handle, cancelTimer })
+    this.attempts.set(sendId, { id: attemptId, cancelTimer })
 
     const settle = (result: SendResult): void => {
       // C-1: ログイン状態が変わっていれば、捨てる。
@@ -1770,23 +2090,34 @@ export class ChatApp {
         this.endSession('sessionEnded')
         return
       }
-      // C-6、C-25: 完了の応答は、送信した時点の相手を、相手として、一覧に統合する。
-      // 配信を受け取れない状態にある端末でも、ここで、1回だけ反映される。
       if (result.kind === 'completed') {
-        this.mergeIntoList(entryOf(peer, result.message), true)
+        const msg = result.message
+        if (ref.kind === 'pending') {
+          // C-41(1): 成立していない会話からの送信の完了で、成立を知る。相手のプロフィールは、特定の結果の
+          // 識別名と表示名を、番号 0 として採る(DD-25。既に持っていれば、入れない)。
+          const peer: Profile = { ...ref.peer, revision: 0 }
+          if (this.sendKeys.get(sendId) === key) {
+            this.establish(ref.peer.handle, msg.conversationId, peer)
+          }
+          this.adoptPeerProfiles([{ conversationId: msg.conversationId, peer }])
+        }
+        // C-6、C-25: 完了の応答は、メッセージの会話の識別子で、一覧に統合する。
+        // 配信を受け取れない状態にある端末でも、ここで、1回だけ反映される。
+        this.mergeIntoList(entryOf(msg))
       }
-      this.settleSend(peer.handle, sendId, attemptId, result)
+      this.settleSend(sendId, attemptId, result)
     }
     this.ports.api
-      .sendMessage({ sessionId, peer: peer.handle, sendId, body })
+      .sendMessage({ sessionId, target: targetOf(ref), sendId, body })
       .then(settle, () => settle({ kind: 'failed' }))
   }
 
   /** C-6〜C-10、C-33: 送信の結果を、送信した会話(開いている会話か、保っている内容)に反映する。 */
-  private settleSend(peer: string, sendId: string, attemptId: number, result: SendResult): void {
+  private settleSend(sendId: string, attemptId: number, result: SendResult): void {
     // C-10: その outgoing が既にない場合は、応答を捨てる。
-    const outgoing = this.findOutgoing(peer, sendId)
-    if (!outgoing) {
+    const key = this.sendKeys.get(sendId)
+    const outgoing = key === undefined ? undefined : this.findOutgoing(key, sendId)
+    if (key === undefined || !outgoing) {
       return
     }
 
@@ -1795,13 +2126,15 @@ export class ChatApp {
         // C-6: 完了の応答で、その outgoing を除き、メッセージを加える(開いていない会話には、加えない)。
         // C-10: failed にした後に届いた場合も、同じである。
         this.clearAttempt(sendId)
-        this.updateSent(peer, (k) => ({ ...k, outgoing: without(k.outgoing, sendId) }), result.message)
+        this.sendKeys.delete(sendId)
+        this.updateSent(key, (k) => ({ ...k, outgoing: without(k.outgoing, sendId) }), result.message)
         return
       case 'rejected':
         // C-7: 拒否の応答で、その outgoing を除き、理由を入れ、本文を draft に戻す。
         // draft に別の入力がある場合は、その前に、改行で区切って戻す。
         this.clearAttempt(sendId)
-        this.updateSent(peer, (k) => ({
+        this.sendKeys.delete(sendId)
+        this.updateSent(key, (k) => ({
           outgoing: without(k.outgoing, sendId),
           rejection: result.code,
           draft: k.draft === '' ? outgoing.body : `${outgoing.body}\n${k.draft}`,
@@ -1824,7 +2157,10 @@ export class ChatApp {
       return
     }
     this.clearAttempt(sendId)
-    this.updateSent(attempt.peer, (k) => ({ ...k, outgoing: withStatus(k.outgoing, sendId, 'failed') }))
+    const key = this.sendKeys.get(sendId)
+    if (key !== undefined) {
+      this.updateSent(key, (k) => ({ ...k, outgoing: withStatus(k.outgoing, sendId, 'failed') }))
+    }
   }
 
   private clearAttempt(sendId: string): void {
@@ -1832,10 +2168,10 @@ export class ChatApp {
     this.attempts.delete(sendId)
   }
 
-  /** 送信した会話の、outgoing を探す。開いている会話か、保っている内容にある(C-33)。 */
-  private findOutgoing(peer: string, sendId: string): Outgoing | undefined {
+  /** 送信した会話(key。DD-26)の、outgoing を探す。開いている会話か、保っている内容にある(C-33)。 */
+  private findOutgoing(key: string, sendId: string): Outgoing | undefined {
     const conversation = this.state.conversation
-    const outgoing = conversation && conversation.peer.handle === peer ? conversation.outgoing : this.kept.get(peer)?.outgoing
+    const outgoing = conversation && keyOf(conversation.ref) === key ? conversation.outgoing : this.kept.get(key)?.outgoing
     return outgoing?.find((o) => o.sendId === sendId)
   }
 
@@ -1843,9 +2179,9 @@ export class ChatApp {
    * C-33: 送信した会話の、会話ごとに保つ内容を改める。開いている会話であれば、会話の状態を改め、
    * message があれば、C-3 で加える。そうでなければ、保っている内容を改める(メッセージは、加えない)。
    */
-  private updateSent(peer: string, update: (kept: Kept) => Kept, message?: Message): void {
+  private updateSent(key: string, update: (kept: Kept) => Kept, message?: Message): void {
     const conversation = this.state.conversation
-    if (conversation && conversation.peer.handle === peer) {
+    if (conversation && keyOf(conversation.ref) === key) {
       this.updateConversation((c) => ({
         ...c,
         ...update(keptOf(c)),
@@ -1853,19 +2189,19 @@ export class ChatApp {
       }))
       return
     }
-    const kept = this.kept.get(peer)
+    const kept = this.kept.get(key)
     if (kept) {
-      this.setKept(peer, update(kept))
+      this.setKept(key, update(kept))
     }
   }
 
-  /** C-33: 会話ごとに保つ内容を、相手の識別名ごとに保つ。空になった分は、持たない。 */
-  private setKept(peer: string, kept: Kept): void {
+  /** C-33: 会話ごとに保つ内容を、会話の参照から作る文字列(DD-26)ごとに保つ。空になった分は、持たない。 */
+  private setKept(key: string, kept: Kept): void {
     if (kept.draft === '' && kept.outgoing.length === 0 && kept.rejection === null) {
-      this.kept.delete(peer)
+      this.kept.delete(key)
       return
     }
-    this.kept.set(peer, kept)
+    this.kept.set(key, kept)
   }
 
   // ---- 状態 ----
@@ -1945,7 +2281,7 @@ export class ChatApp {
     this.setSession({ ...current, pending: false, error })
   }
 
-  private settleForm(session: number, result: Promise<CommandResult>, onCompleted: () => void): void {
+  private settleForm(session: number, result: Promise<{ kind: 'completed' } | Rejected | Failed>, onCompleted: () => void): void {
     result.then(
       (r) => {
         if (session !== this.session) {

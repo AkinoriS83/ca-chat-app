@@ -11,36 +11,27 @@ import (
 // main が1つ作り、ログアウト、ログインし直し、猶予の確認のユースケースに渡す。手順は、公開しない。
 // adapter からは、呼べない(SessionGate と同じ持ち方である)。
 type PresenceAnnouncer struct {
-	users    port.UserDirectory
 	reader   port.ConversationReader
 	delivery port.PresenceDelivery
 	clock    port.Clock
 }
 
 // NewPresenceAnnouncer は、PresenceAnnouncer を作る。
-func NewPresenceAnnouncer(users port.UserDirectory, reader port.ConversationReader, delivery port.PresenceDelivery, clock port.Clock) *PresenceAnnouncer {
-	return &PresenceAnnouncer{users: users, reader: reader, delivery: delivery, clock: clock}
+func NewPresenceAnnouncer(reader port.ConversationReader, delivery port.PresenceDelivery, clock port.Clock) *PresenceAnnouncer {
+	return &PresenceAnnouncer{reader: reader, delivery: delivery, clock: clock}
 }
 
-// announce は、利用者を読み、宛先(成立した会話を共有する利用者)を読んで、変化を届ける。
+// announce は、宛先(成立した会話を共有する利用者と、その会話の識別子)を読んで、変化を届ける。
+// 変わった利用者は、読まない。配信は、利用者を、宛先との間の会話の識別子で示し、識別名を運ばないためである(DD-06)。
 // 読み取りがエラーであれば、エラーを返し、届けない。その利用者は、届け終えていない利用者に残り、
 // 次の、猶予を確かめる操作が、やり直す(ADR-039)。
 func (p *PresenceAnnouncer) announce(ctx context.Context, id domain.UserID) error {
-	user, found, err := p.users.FindByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if !found {
-		// 宛先は、ない。届け終えたものとする(フェーズ1では、利用者を消さないため、起こらない)。
-		p.delivery.Announce(ctx, p.clock.Now(), domain.User{ID: id}, nil)
-		return nil
-	}
 	recipients, err := p.reader.ListDirectPeers(ctx, id)
 	if err != nil {
 		return err
 	}
 	// 状態は、配信の adapter が、列に加える時点のものを読む(ADR-040)。
-	p.delivery.Announce(ctx, p.clock.Now(), user, recipients)
+	p.delivery.Announce(ctx, p.clock.Now(), id, recipients)
 	return nil
 }
 

@@ -192,7 +192,7 @@ func TestLoadConfig_MailFrom(t *testing.T) {
 	}
 }
 
-// RL-28、CH-17、SC-24: 設定で変えた上限は、その値で働く。設定がない値は、既定値で働く。
+// RL-28、CH-17、SC-24、PF-18: 設定で変えた上限は、その値で働く。設定がない値は、既定値で働く。
 func TestLoadConfig_Limits(t *testing.T) {
 	env := validEnv()
 	env["LIMIT_SIGNUP_REQUEST_PER_SOURCE"] = "1000/1h"
@@ -206,6 +206,7 @@ func TestLoadConfig_Limits(t *testing.T) {
 	env["LIMIT_SECRET_RESET_COMPLETION_PER_SOURCE"] = "21/1h"
 	env["LIMIT_REAUTHENTICATION_FAILURE_PER_USER"] = "4/10m"
 	env["LIMIT_CONTACT_CHANGE_REQUEST_PER_USER"] = "6/1h"
+	env["LIMIT_PROFILE_SAVE_PER_USER"] = "5/30m"
 
 	cfg, err := loadConfig(envOf(env))
 	if err != nil {
@@ -227,13 +228,14 @@ func TestLoadConfig_Limits(t *testing.T) {
 		ReauthenticationFailurePerUser: domain.LimitRule{Count: 4, Window: 10 * time.Minute},
 		ContactChangeRequestPerUser:    domain.LimitRule{Count: 6, Window: time.Hour},
 		ContactChangeRequestPerContact: domain.DefaultLimitRules().ContactChangeRequestPerContact,
+		ProfileSavePerUser:             domain.LimitRule{Count: 5, Window: 30 * time.Minute},
 	}
 	if cfg.Limits != want {
 		t.Fatalf("上限が違う: %+v", cfg.Limits)
 	}
 }
 
-// RL-28、CH-17、SC-24: 読めない設定と、正の値でない設定では、サーバーは起動しない。
+// RL-28、CH-17、SC-24、PF-18: 読めない設定と、正の値でない設定では、サーバーは起動しない。
 func TestLoadConfig_InvalidLimits(t *testing.T) {
 	names := []string{
 		"LIMIT_SIGNUP_REQUEST_PER_SOURCE",
@@ -249,6 +251,7 @@ func TestLoadConfig_InvalidLimits(t *testing.T) {
 		"LIMIT_REAUTHENTICATION_FAILURE_PER_USER",
 		"LIMIT_CONTACT_CHANGE_REQUEST_PER_USER",
 		"LIMIT_CONTACT_CHANGE_REQUEST_PER_CONTACT",
+		"LIMIT_PROFILE_SAVE_PER_USER",
 	}
 	values := []string{"0/1h", "-1/1h", "10/0s", "10/-1h", "10", "10/", "/1h", "ten/1h", "10/1", "10/hour", "1.5/1h", "10/1h/2"}
 

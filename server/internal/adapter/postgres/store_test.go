@@ -47,16 +47,17 @@ func newTestStoreWithUsers(t *testing.T) (*Store, *pgxpool.Pool) {
 	return store, pool
 }
 
-// mustPair は、ポートに渡す、2人の組を作る。
-// adapter から domain の規則を呼ばない規約の、例外である(ADR-005)。DirectPair は、中の値を
-// パッケージの外から作れず、復元用の関数もないため、テストの入力の用意に限って、NewDirectPair を呼ぶ。
+// mustPair は、ポートに渡す、2人の組を作る。DirectPair は、中の値をパッケージの外から作れないため、復元用の関数
+// (RestoreDirectPair)で作る(規約)。復元用の関数は、規則を確かめないため、識別子の昇順に並べて渡す。
 func mustPair(t *testing.T, a, b domain.UserID) domain.DirectPair {
 	t.Helper()
-	pair, err := domain.NewDirectPair(a, b)
-	if err != nil {
-		t.Fatal(err)
+	if a == b {
+		t.Fatalf("同じ利用者の組: %q", a)
 	}
-	return pair
+	if a > b {
+		a, b = b, a
+	}
+	return domain.RestoreDirectPair(a, b)
 }
 
 // appendOne は、会話の成立、追記の直列化、メッセージの追記を、1つのトランザクションで行う。

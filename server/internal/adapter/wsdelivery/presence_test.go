@@ -91,7 +91,7 @@ func TestRegister_ComesOnlineOnFirstConnection(t *testing.T) {
 	}
 	// 変わった利用者は、届け終えていない利用者に入る。
 	requireExpire(t, hub, testNow, bob)
-	hub.Announce(ctx, testNow, bob, nil)
+	hub.Announce(ctx, testNow, bob.ID, nil)
 	requireExpire(t, hub, testNow)
 }
 
@@ -103,7 +103,7 @@ func TestUnregister_GraceFromLastEnd(t *testing.T) {
 	tab1, tab2 := newRecordingSink(), newRecordingSink()
 	hub.Register(ctx, sessionOf(bob), tab1)
 	hub.Register(ctx, sessionOf(bob), tab2)
-	hub.Announce(ctx, testNow, bob, nil)
+	hub.Announce(ctx, testNow, bob.ID, nil)
 
 	hub.Unregister(ctx, tab1, testNow)
 	requireExpire(t, hub, testNow.Add(2*domain.PresenceGrace))
@@ -136,7 +136,7 @@ func TestRegister_DuringGraceIsNotAChange(t *testing.T) {
 	ctx := context.Background()
 	tab := newRecordingSink()
 	hub.Register(ctx, sessionOf(bob), tab)
-	hub.Announce(ctx, testNow, bob, nil)
+	hub.Announce(ctx, testNow, bob.ID, nil)
 	hub.Unregister(ctx, tab, testNow)
 
 	if hub.Register(ctx, sessionOf(bob), newRecordingSink()) {
@@ -154,7 +154,7 @@ func TestCancel_GoesOfflineWithoutGrace(t *testing.T) {
 	ctx := context.Background()
 	s := newRecordingSink()
 	hub.Register(ctx, sessionOf(bob), s)
-	hub.Announce(ctx, testNow, bob, nil)
+	hub.Announce(ctx, testNow, bob.ID, nil)
 
 	hub.Cancel(ctx, s)
 	if onlineOf(t, hub, bob) {
@@ -163,7 +163,7 @@ func TestCancel_GoesOfflineWithoutGrace(t *testing.T) {
 	requireExpire(t, hub, testNow, bob)
 	// 取り消した接続の、接続の終わりは、何もしない。
 	hub.Unregister(ctx, s, testNow)
-	hub.Announce(ctx, testNow, bob, nil)
+	hub.Announce(ctx, testNow, bob.ID, nil)
 	requireExpire(t, hub, testNow)
 	if onlineOf(t, hub, bob) {
 		t.Fatal("取り消した接続が、猶予に入った")
@@ -182,7 +182,7 @@ func TestCloseBySession_StopsCountingIncludingGrace(t *testing.T) {
 	tab := newRecordingSink()
 	hub.Register(ctx, first, tab)
 	hub.Unregister(ctx, tab, testNow)
-	hub.Announce(ctx, testNow, bob, nil)
+	hub.Announce(ctx, testNow, bob.ID, nil)
 	if got := hub.CloseBySession(ctx, first.ID); !slices.Equal(got, []domain.UserID{bob.ID}) {
 		t.Fatalf("オフラインになった利用者が違う: %v", got)
 	}
@@ -213,18 +213,18 @@ func TestExpiry_OfConnectionsStopsCounting(t *testing.T) {
 
 	held := newRecordingSink()
 	hub.Register(ctx, domain.Session{ID: "held", UserID: bob.ID, ExpiresAt: expiresAt}, held)
-	hub.Announce(ctx, testNow, bob, nil)
+	hub.Announce(ctx, testNow, bob.ID, nil)
 	hub.CloseExpired(ctx, expiresAt)
 	if held.ended != 1 || onlineOf(t, hub, bob) {
 		t.Fatal("期限を過ぎた接続を、閉じて、数えなくしていない")
 	}
 	requireExpire(t, hub, expiresAt, bob)
-	hub.Announce(ctx, expiresAt, bob, nil)
+	hub.Announce(ctx, expiresAt, bob.ID, nil)
 
 	// 猶予の間にある接続の、期限。
 	tab := newRecordingSink()
 	hub.Register(ctx, domain.Session{ID: "grace", UserID: carol.ID, ExpiresAt: expiresAt}, tab)
-	hub.Announce(ctx, testNow, carol, nil)
+	hub.Announce(ctx, testNow, carol.ID, nil)
 	hub.Unregister(ctx, tab, expiresAt.Add(-time.Second))
 	requireExpire(t, hub, expiresAt.Add(-time.Microsecond))
 	if !onlineOf(t, hub, carol) {
@@ -243,7 +243,7 @@ func TestDeliver_ExpiredConnectionStopsCounting(t *testing.T) {
 	expiresAt := testNow.Add(time.Hour)
 	s := newRecordingSink()
 	hub.Register(ctx, domain.Session{ID: "expiring", UserID: bob.ID, ExpiresAt: expiresAt}, s)
-	hub.Announce(ctx, testNow, bob, nil)
+	hub.Announce(ctx, testNow, bob.ID, nil)
 
 	hub.Deliver(ctx, expiresAt, []domain.User{alice, bob}, testMessage(alice, "hello"))
 	if onlineOf(t, hub, bob) {
@@ -292,9 +292,9 @@ func TestAnnounce_CarriesStateAtQueueTime(t *testing.T) {
 	// bob がオンラインになった後、届ける前に、オフラインに戻った。
 	hub.Cancel(ctx, bobTab)
 
-	hub.Announce(ctx, testNow, bob, []domain.User{alice})
+	hub.Announce(ctx, testNow, bob.ID, []domain.DirectPeer{{Conversation: convAB, User: alice}})
 
-	if got := presenceSent(t, aliceTab); !slices.Equal(got, []openapi.Presence{{Handle: "bob", Online: false}}) {
+	if got := presenceSent(t, aliceTab); !slices.Equal(got, []openapi.Presence{{ConversationId: string(convAB), Online: false}}) {
 		t.Fatalf("届いたプレゼンスが違う: %+v", got)
 	}
 	if got := presenceSent(t, carolTab); len(got) != 0 {
@@ -317,7 +317,7 @@ func TestPresenceDelivery_ExpiredAndFullConnections(t *testing.T) {
 	hub.Register(ctx, valid, healthy)
 	hub.Register(ctx, sessionOf(bob), newRecordingSink())
 
-	hub.Announce(ctx, expiresAt, bob, []domain.User{alice})
+	hub.Announce(ctx, expiresAt, bob.ID, []domain.DirectPeer{{Conversation: convAB, User: alice}})
 	if len(expiring.sent) != 0 || expiring.ended != 1 {
 		t.Fatal("期限を過ぎた接続に、届けたか、閉じていない")
 	}
@@ -339,9 +339,9 @@ func TestIntroduce_SendsEachOthersState(t *testing.T) {
 	hub.Register(ctx, sessionOf(bob), bobTab)
 	hub.Cancel(ctx, aliceTab) // alice は、オフラインになった
 
-	hub.Introduce(ctx, testNow, carol, alice)
+	hub.Introduce(ctx, testNow, convAC, carol.ID, alice.ID)
 
-	if got := presenceSent(t, carolTab); !slices.Equal(got, []openapi.Presence{{Handle: "alice", Online: false}}) {
+	if got := presenceSent(t, carolTab); !slices.Equal(got, []openapi.Presence{{ConversationId: string(convAC), Online: false}}) {
 		t.Fatalf("carol に届いたプレゼンスが違う: %+v", got)
 	}
 	if got := presenceSent(t, bobTab); len(got) != 0 {
@@ -351,13 +351,13 @@ func TestIntroduce_SendsEachOthersState(t *testing.T) {
 
 	aliceTab2 := newRecordingSink()
 	hub.Register(ctx, sessionOf(alice), aliceTab2)
-	hub.Introduce(ctx, testNow, carol, alice)
-	if got := presenceSent(t, aliceTab2); !slices.Equal(got, []openapi.Presence{{Handle: "carol", Online: true}}) {
+	hub.Introduce(ctx, testNow, convAC, carol.ID, alice.ID)
+	if got := presenceSent(t, aliceTab2); !slices.Equal(got, []openapi.Presence{{ConversationId: string(convAC), Online: true}}) {
 		t.Fatalf("alice に届いたプレゼンスが違う: %+v", got)
 	}
 }
 
-// PS-13: プレゼンスの配信は、種類と、識別名と、オンラインかどうかだけを持つ。
+// PS-13、ADR-048: プレゼンスの配信は、種類と、会話の識別子と、オンラインかどうかだけを持つ。
 func TestAnnounce_EncodesPresenceEvent(t *testing.T) {
 	hub := newTestHub()
 	ctx := context.Background()
@@ -365,9 +365,66 @@ func TestAnnounce_EncodesPresenceEvent(t *testing.T) {
 	hub.Register(ctx, sessionOf(alice), s)
 	hub.Register(ctx, sessionOf(bob), newRecordingSink())
 
-	hub.Announce(ctx, testNow, bob, []domain.User{alice})
+	hub.Announce(ctx, testNow, bob.ID, []domain.DirectPeer{{Conversation: convAB, User: alice}})
 
-	if len(s.sent) != 1 || string(s.sent[0]) != `{"presence":{"handle":"bob","online":true},"type":"presence"}` {
+	if len(s.sent) != 1 || string(s.sent[0]) != `{"presence":{"conversationId":"c0000000-0000-4000-8000-000000000001","online":true},"type":"presence"}` {
 		t.Fatalf("プレゼンスの配信が違う: %q", s.sent)
+	}
+}
+
+// PF-12、PF-13、ADR-049: プロフィールの配信は、本人の接続には、会話の識別子を添えずに、会話を共有する相手の
+// 接続には、その相手との会話の識別子を添えて届ける。宛先でない利用者には、届かない。
+func TestDeliverProfile_SendsToSubjectAndPeers(t *testing.T) {
+	hub := newTestHub()
+	ctx := context.Background()
+	aliceTab1, aliceTab2, bobTab, carolTab := newRecordingSink(), newRecordingSink(), newRecordingSink(), newRecordingSink()
+	hub.Register(ctx, sessionOf(alice), aliceTab1)
+	hub.Register(ctx, sessionOf(alice), aliceTab2)
+	hub.Register(ctx, sessionOf(bob), bobTab)
+	hub.Register(ctx, sessionOf(carol), carolTab)
+	saved := alice
+	saved.DisplayName = domain.RestoreDisplayName("Alice <b>")
+	saved.ProfileRevision = 2
+
+	hub.DeliverProfile(ctx, testNow, saved, []domain.DirectPeer{{Conversation: convAB, User: bob}})
+
+	own := `{"profile":{"displayName":"Alice \u003cb\u003e","handle":"alice","revision":2},"type":"profile"}`
+	for _, s := range []*recordingSink{aliceTab1, aliceTab2} {
+		if len(s.sent) != 1 || string(s.sent[0]) != own {
+			t.Fatalf("本人に届いた配信が違う: %q", s.sent)
+		}
+	}
+	peer := `{"conversationId":"` + string(convAB) + `","profile":{"displayName":"Alice \u003cb\u003e","handle":"alice","revision":2},"type":"profile"}`
+	if len(bobTab.sent) != 1 || string(bobTab.sent[0]) != peer {
+		t.Fatalf("相手に届いた配信が違う: %q", bobTab.sent)
+	}
+	if len(carolTab.sent) != 0 {
+		t.Fatalf("宛先でない利用者に届いた: %q", carolTab.sent)
+	}
+}
+
+// AC-6、RL-18: プロフィールの配信は、期限を過ぎたログイン状態による接続に、届けずに、閉じる。
+// 列に加えられなかった接続は、閉じる。
+func TestDeliverProfile_ExpiredAndFullConnections(t *testing.T) {
+	hub := newTestHub()
+	ctx := context.Background()
+	expiresAt := testNow.Add(time.Hour)
+	expiring, full, healthy := newRecordingSink(), newRecordingSink(), newRecordingSink()
+	full.accept = false
+	hub.Register(ctx, domain.Session{ID: "expiring", UserID: bob.ID, ExpiresAt: expiresAt}, expiring)
+	valid := domain.Session{ID: "valid", UserID: bob.ID, ExpiresAt: expiresAt.Add(time.Hour)}
+	hub.Register(ctx, valid, full)
+	hub.Register(ctx, valid, healthy)
+
+	hub.DeliverProfile(ctx, expiresAt, alice, []domain.DirectPeer{{Conversation: convAB, User: bob}})
+
+	if len(expiring.sent) != 0 || expiring.ended != 1 {
+		t.Fatal("期限を過ぎた接続に、届けたか、閉じていない")
+	}
+	if full.closed != 1 {
+		t.Fatal("加えられなかった接続を、閉じていない")
+	}
+	if len(healthy.sent) != 1 {
+		t.Fatal("有効な接続に、届いていない")
 	}
 }

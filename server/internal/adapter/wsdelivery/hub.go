@@ -1,6 +1,6 @@
 // Package wsdelivery は、配信を行う adapter である。
 // port.MessageDelivery、port.ConnectionRegistry、port.SessionConnections、port.PresenceTracker、
-// port.PresenceDelivery を実装する(ADR-005、ADR-014、ADR-039、ADR-040)。
+// port.PresenceDelivery、port.ProfileDelivery を実装する(ADR-005、ADR-014、ADR-039、ADR-040、ADR-049)。
 //
 // 接続中の端末、配信の宛先、接続とログイン状態の対応、プレゼンスの判定に要る状態は、
 // このパッケージだけが持つ(PERF-3、WS-35、RL-39、PS-18)。domain の型を、通信の形式に変換し、接続への
@@ -13,7 +13,6 @@ package wsdelivery
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"slices"
 	"sync"
@@ -21,7 +20,6 @@ import (
 
 	"github.com/AkinoriS83/ca-chat-app/server/internal/application/port"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
-	"github.com/AkinoriS83/ca-chat-app/server/internal/openapi"
 )
 
 // Hub は、接続中の端末を保持し、配信する。プレゼンスを判定する。
@@ -71,6 +69,7 @@ var (
 	_ port.SessionConnections = (*Hub)(nil)
 	_ port.PresenceTracker    = (*Hub)(nil)
 	_ port.PresenceDelivery   = (*Hub)(nil)
+	_ port.ProfileDelivery    = (*Hub)(nil)
 )
 
 // Register は、接続を、ログイン状態による、利用者の端末として登録する。
@@ -266,23 +265,32 @@ func removeFrom[K comparable](index map[K]map[port.ConnectionSink]struct{}, key 
 	}
 }
 
-// Deliver は、メッセージを、participants がアプリを開いている端末のすべてに届ける。
+// Deliver は、メッセージを、participants がアプリを開いている端末のすべてに届ける。内容は、参加者ごとに作る
+// (送信者が、その参加者自身か。その参加者から見た相手のプロフィール。ADR-048、ADR-049)。
 // 送信待ちの列に加えるまでを、呼び出しの中で終える。端末への書き込みは、待たない。
 // 列に加えられなかった端末の接続は、閉じる。登録は、受け付けの adapter が、接続の終わりとして解く。
 // now の時点で、期限を過ぎたログイン状態による接続には、届けずに、閉じる(RL-18)。
 func (h *Hub) Deliver(_ context.Context, now time.Time, participants []domain.User, msg domain.Message) {
-	data, ok := encodeMessageEvent(participants, msg)
-	if !ok {
+	if len(participants) != 2 || (msg.SenderID != participants[0].ID && msg.SenderID != participants[1].ID) {
 		h.logger.Error("delivery skipped", "reason", "message_not_encodable")
 		return
+	}
+	encoded := make([][]byte, 2)
+	for i := range participants {
+		data, ok := encodeMessageEvent(participants[i], participants[1-i], msg)
+		if !ok {
+			h.logger.Error("delivery skipped", "reason", "message_not_encodable")
+			return
+		}
+		encoded[i] = data
 	}
 
 	// Send と Close は、どちらも待たないため、排他の制御を保ったまま呼ぶ。
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	for _, participant := range participants {
-		h.sendLocked(now, participant.ID, data)
+	for i, participant := range participants {
+		h.sendLocked(now, participant.ID, encoded[i])
 	}
 }
 
@@ -301,114 +309,62 @@ func (h *Hub) sendLocked(now time.Time, user domain.UserID, data []byte) {
 	}
 }
 
-// Announce は、subject の、列に加える時点の、判定した状態を、recipients の、登録されている接続に届け、
-// subject を、届け終えたものとする。recipients が空でも、届け終えたものとする(ADR-039、ADR-040)。
-// 状態を読み、列に加えるまでを、排他の制御の中で行う。
-func (h *Hub) Announce(_ context.Context, now time.Time, subject domain.User, recipients []domain.User) {
+// Announce は、subject の、列に加える時点の、判定した状態を、recipients の、登録されている接続に、宛先ごとに、
+// その宛先と subject の間の会話の識別子を添えて届け、subject を、届け終えたものとする。recipients が空でも、
+// 届け終えたものとする(ADR-039、ADR-040、ADR-048)。状態を読み、列に加えるまでを、排他の制御の中で行う。
+func (h *Hub) Announce(_ context.Context, now time.Time, subject domain.UserID, recipients []domain.DirectPeer) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	delete(h.undelivered, subject.ID)
-	if len(recipients) == 0 {
-		return
-	}
-	data, ok := h.encodePresenceLocked(subject)
-	if !ok {
-		h.logger.Error("delivery skipped", "reason", "presence_not_encodable")
-		return
-	}
+	delete(h.undelivered, subject)
+	_, online := h.online[subject]
 	for _, recipient := range recipients {
-		h.sendLocked(now, recipient.ID, data)
-	}
-}
-
-// Introduce は、会話の成立のときの配信である。a の接続に、b の状態を、b の接続に、a の状態を届ける。
-// 届け終えたものとは、しない(ADR-039)。
-func (h *Hub) Introduce(_ context.Context, now time.Time, a, b domain.User) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	for _, pair := range [][2]domain.User{{a, b}, {b, a}} {
-		recipient, subject := pair[0], pair[1]
-		data, ok := h.encodePresenceLocked(subject)
+		data, ok := encodePresenceEvent(recipient.Conversation, online)
 		if !ok {
 			h.logger.Error("delivery skipped", "reason", "presence_not_encodable")
 			continue
 		}
-		h.sendLocked(now, recipient.ID, data)
+		h.sendLocked(now, recipient.User.ID, data)
 	}
 }
 
-// encodePresenceLocked は、subject の、判定した状態を運ぶ、PresenceEvent の JSON を組み立てる。
-// 識別名と、オンラインかどうかだけを含める(PS-13)。
-func (h *Hub) encodePresenceLocked(subject domain.User) ([]byte, bool) {
-	_, online := h.online[subject.ID]
-	data, err := json.Marshal(openapi.PresenceEvent{
-		Type:     openapi.PresenceEventTypePresence,
-		Presence: openapi.Presence{Handle: subject.Handle.String(), Online: online},
-	})
-	if err != nil {
-		return nil, false
-	}
-	return data, true
-}
+// Introduce は、会話の成立のときの配信である。a の接続に、b の状態を、b の接続に、a の状態を、成立した会話の
+// 識別子を添えて届ける。届け終えたものとは、しない(ADR-039)。
+func (h *Hub) Introduce(_ context.Context, now time.Time, conversation domain.ConversationID, a, b domain.UserID) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 
-// encodeMessageEvent は、MessageEvent の JSON を組み立てる。参加者2人の、識別名と表示名を含める(ADR-032)。
-// 送信者が、participants の中に居ない場合は、ok に false を返す。
-func encodeMessageEvent(participants []domain.User, msg domain.Message) (data []byte, ok bool) {
-	message, ok := toMessage(participants, msg)
-	if !ok {
-		return nil, false
-	}
-	// 参加者2人の、識別名と表示名。message.participants と、同じ2人、同じ順(識別名の昇順)とする(ADR-032)。
-	profiles := []openapi.UserProfile{
-		{Handle: participants[0].Handle.String(), DisplayName: participants[0].DisplayName.String()},
-		{Handle: participants[1].Handle.String(), DisplayName: participants[1].DisplayName.String()},
-	}
-	if profiles[0].Handle > profiles[1].Handle {
-		profiles[0], profiles[1] = profiles[1], profiles[0]
-	}
-	data, err := json.Marshal(openapi.MessageEvent{
-		Type:                openapi.MessageEventTypeMessage,
-		Message:             message,
-		ParticipantProfiles: profiles,
-	})
-	if err != nil {
-		return nil, false
-	}
-	return data, true
-}
-
-// toMessage は、domain のメッセージを、通信の形式に変換する。
-// 同じ変換が、HTTP の操作を受ける adapter(httpapi)にもある。2つの adapter は、互いに import できない
-// ためである。食い違いは、サーバーの振る舞いのテストで検出する(ADR-005 の Consequences)。
-func toMessage(participants []domain.User, msg domain.Message) (openapi.Message, bool) {
-	if len(participants) != 2 {
-		return openapi.Message{}, false
-	}
-
-	var sender *domain.User
-	for i := range participants {
-		if participants[i].ID == msg.SenderID {
-			sender = &participants[i]
+	for _, pair := range [][2]domain.UserID{{a, b}, {b, a}} {
+		recipient, subject := pair[0], pair[1]
+		_, online := h.online[subject]
+		data, ok := encodePresenceEvent(conversation, online)
+		if !ok {
+			h.logger.Error("delivery skipped", "reason", "presence_not_encodable")
+			continue
 		}
+		h.sendLocked(now, recipient, data)
 	}
-	if sender == nil {
-		return openapi.Message{}, false
+}
+
+// DeliverProfile は、subject の接続には、本人のプロフィールとして、recipients の接続には、宛先と subject の間の
+// 会話の識別子を添えて、subject のプロフィールを届ける(ADR-049)。
+func (h *Hub) DeliverProfile(_ context.Context, now time.Time, subject domain.User, recipients []domain.DirectPeer) {
+	own, ok := encodeProfileEvent(subject, "")
+	if !ok {
+		h.logger.Error("delivery skipped", "reason", "profile_not_encodable")
+		return
 	}
 
-	// participants は、識別名の昇順とする。
-	handles := []string{participants[0].Handle.String(), participants[1].Handle.String()}
-	if handles[0] > handles[1] {
-		handles[0], handles[1] = handles[1], handles[0]
-	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
 
-	return openapi.Message{
-		Participants: handles,
-		Seq:          msg.Seq,
-		Sender:       openapi.UserProfile{Handle: sender.Handle.String(), DisplayName: sender.DisplayName.String()},
-		SendId:       msg.SendID.String(),
-		Body:         msg.Body.String(),
-		SentAt:       msg.SentAt.UTC(),
-	}, true
+	h.sendLocked(now, subject.ID, own)
+	for _, recipient := range recipients {
+		data, ok := encodeProfileEvent(subject, recipient.Conversation)
+		if !ok {
+			h.logger.Error("delivery skipped", "reason", "profile_not_encodable")
+			continue
+		}
+		h.sendLocked(now, recipient.User.ID, data)
+	}
 }

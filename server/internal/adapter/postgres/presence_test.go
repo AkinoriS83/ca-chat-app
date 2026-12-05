@@ -19,7 +19,7 @@ func TestUsers_FindByID(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("found = %v, err = %v", found, err)
 	}
-	if user.ID != userB || user.Handle.String() != "userb" || user.DisplayName.String() != "userb" {
+	if user.ID != userB || user.Handle.String() != "userb" || user.DisplayName.String() != "userb" || user.ProfileRevision != 1 {
 		t.Fatalf("利用者が違う: %+v", user)
 	}
 
@@ -33,14 +33,15 @@ func TestUsers_FindByID(t *testing.T) {
 	}
 }
 
-// PS-07、PS-08、ADR-041: 成立した会話の相手の、すべてを返す。どちらの側の項目に居ても、返す。
-// 成立していない会話(メッセージのない行)の相手は、含めない。
+// PS-07、PS-08、ADR-041、ADR-048: 成立した会話の相手の、すべてを、その会話の識別子とともに返す。どちらの側の項目に
+// 居ても、返す。成立していない会話(メッセージのない行)の相手は、含めない。
 func TestListDirectPeers(t *testing.T) {
 	store, pool := newTestStoreWithUsers(t)
 	ctx := context.Background()
 
 	// userA と userB の会話は、成立している。userA と userC の会話は、行だけがある。
-	if _, err := appendOne(ctx, store, mustPair(t, userA, userB), userA, sendID1, "hello"); err != nil {
+	first, err := appendOne(ctx, store, mustPair(t, userA, userB), userA, sendID1, "hello")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, "INSERT INTO conversations (user_low, user_high) VALUES ($1, $2)", string(userA), string(userC)); err != nil {
@@ -55,10 +56,22 @@ func TestListDirectPeers(t *testing.T) {
 		}
 		var handles []string
 		for _, p := range peers {
-			handles = append(handles, p.Handle.String())
+			handles = append(handles, p.User.Handle.String())
+			// 会話の識別子は、その2人の会話のものである。
+			pair := mustPair(t, user, p.User.ID)
+			conv, found, err := store.FindDirect(ctx, pair)
+			if err != nil || !found || conv.ID != p.Conversation {
+				t.Fatalf("会話の識別子が違う: %q, want %+v", p.Conversation, conv)
+			}
+			if p.User.ProfileRevision != 1 {
+				t.Fatalf("番号が違う: %d", p.User.ProfileRevision)
+			}
 		}
 		slices.Sort(handles)
 		return handles
+	}
+	if first.ConversationID == "" {
+		t.Fatal("会話の識別子がない")
 	}
 	if got := handlesOf(userA); !slices.Equal(got, []string{"userb"}) {
 		t.Fatalf("userA の相手が違う: %v", got)
@@ -82,7 +95,7 @@ func TestListDirectPeers(t *testing.T) {
 	}
 }
 
-// PS-19、ADR-041: 相手の読み取りは、利用者ごとの索引の範囲を読む。読む行の数は、その利用者の会話の数に限られ、
+// PS-19、ADR-041、PF-16: 相手の読み取りは、利用者ごとの索引の範囲を読む。読む行の数は、その利用者の会話の数に限られ、
 // 会話の表の全体に比例しない。主キーによる利用者の読み取りは、1行である。
 func TestPresenceQueries_ReadBoundedRows(t *testing.T) {
 	_, pool := newTestStore(t)
@@ -98,6 +111,16 @@ func TestPresenceQueries_ReadBoundedRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	peerID, err := toUUID(peerText)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 成立した会話の1つ。
+	var convText string
+	if err := pool.QueryRow(context.Background(), "SELECT id::text FROM conversations WHERE last_message_at IS NOT NULL LIMIT 1").Scan(&convText); err != nil {
+		t.Fatal(err)
+	}
+	convID, err := toUUID(convText)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +143,11 @@ func TestPresenceQueries_ReadBoundedRows(t *testing.T) {
 			_, err := q.FindUserByID(ctx, peerID)
 			return 1, err
 		}, 1, map[string]int64{"users": 1}},
+		// PF-16、ADR-048: 識別子による指定の、会話の読み取りは、主キーで1行である。
+		{"識別子による会話", func(ctx context.Context, q *sqlcgen.Queries) (int, error) {
+			_, err := q.FindEstablishedConversation(ctx, convID)
+			return 1, err
+		}, 1, map[string]int64{"conversations": 1}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

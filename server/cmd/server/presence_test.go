@@ -303,7 +303,7 @@ type failingPeers struct {
 
 var errPeersUnavailable = errors.New("peers unavailable")
 
-func (r failingPeers) ListDirectPeers(ctx context.Context, user domain.UserID) ([]domain.User, error) {
+func (r failingPeers) ListDirectPeers(ctx context.Context, user domain.UserID) ([]domain.DirectPeer, error) {
 	if r.fail.Load() {
 		return nil, errPeersUnavailable
 	}
@@ -337,25 +337,13 @@ func TestPresence_RetriesUndeliveredChange(t *testing.T) {
 	alice.requirePresence("bob", false)
 }
 
-// failingUserLookup は、FindByID を、失敗させられる、利用者を調べるポートである(PS-09)。
-type failingUserLookup struct {
-	port.UserDirectory
-	fail *atomic.Bool
-}
-
-func (u failingUserLookup) FindByID(ctx context.Context, id domain.UserID) (domain.User, bool, error) {
-	if u.fail.Load() {
-		return domain.User{}, false, errPeersUnavailable
-	}
-	return u.UserDirectory.FindByID(ctx, id)
-}
-
 // PS-09: 届けられなかった変化の後、状態が戻った場合も、届くのは、列に加える時点の状態であり、最後に届いたものが、
-// 最後の状態に合う。
+// 最後の状態に合う。宛先の読み取り(会話を共有する相手)を、失敗させる(プレゼンスの変化を届ける手順は、利用者を
+// 読まない。DD-06)。
 func TestPresence_UndeliveredChangeThenRevert(t *testing.T) {
 	fail := &atomic.Bool{}
-	s := presenceServer(t, withUsers(func(u port.UserDirectory) port.UserDirectory {
-		return failingUserLookup{UserDirectory: u, fail: fail}
+	s := presenceServer(t, withReader(func(r port.ConversationReader) port.ConversationReader {
+		return failingPeers{ConversationReader: r, fail: fail}
 	}))
 	alice := s.connect("alice")
 	s.connect("bob")
@@ -363,10 +351,10 @@ func TestPresence_UndeliveredChangeThenRevert(t *testing.T) {
 
 	fail.Store(true)
 	s.requireLoggedOut(s.as("bob")) // オフラインは、届けられない
+	fail.Store(false)
 	s.connectAs(s.newBrowser("bob"))
 	alice.requirePresence("bob", true)
 
-	fail.Store(false)
 	s.mustCheckPresence()
 	alice.requireNextIncludingPresence(s.mustSend("alice", "bob", "settled"))
 }

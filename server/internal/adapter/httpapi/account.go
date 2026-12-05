@@ -7,7 +7,8 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/openapi"
 )
 
-// 秘密の再設定、秘密の変更、本人の連絡先、連絡先の変更の操作を受ける(「秘密と連絡先」の仕様)。
+// 秘密の再設定、秘密の変更、本人の連絡先、連絡先の変更の操作(「秘密と連絡先」の仕様)と、プロフィールの保存
+// (「プロフィールの編集」の仕様)を受ける。
 //
 // 認証を要しない操作(再設定の2つ)は、登録と同じく、形式に合わない要求を、ここで invalid_input にする。
 // 認証を要する操作は、形式に合わない要求も、拒否せずに、印(Malformed)を付けて、ユースケースを呼ぶ。ログイン状態の
@@ -118,4 +119,28 @@ func (h *Handler) CompleteContactChange(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeNoContent(w)
+}
+
+// UpdateProfile は、「プロフィールを保存する」を受ける(UC-05)。本文の、識別名と表示名は、どちらも省いてよい
+// (省いた項目は、変えない。PF-D5)。項目が文字列でない本文は、形式に合わないものとして、印を付けて、
+// ユースケースを呼ぶ(ログイン状態の確認を、形式の確認より先に行うため。RL-15)。どちらの項目も持たない本文の
+// 拒否は、usecase が行う(DD-19)。対象の利用者を指定する項目は、読まない(PF-06)。
+func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
+	in := usecase.SaveProfileInput{Actor: actorOf(r), Source: sourceOf(r)}
+	raw, ok := decodeJSONObject(w, r, maxAccountBodyBytes)
+	if ok {
+		var handleOK, nameOK bool
+		in.Handle, in.HasHandle, handleOK = optionalStringField(raw, "handle")
+		in.DisplayName, in.HasDisplayName, nameOK = optionalStringField(raw, "displayName")
+		ok = handleOK && nameOK
+	}
+	if !ok {
+		in = usecase.SaveProfileInput{Actor: in.Actor, Source: in.Source, Malformed: true}
+	}
+	out, err := h.uc.ProfileEditor.Save(r.Context(), in)
+	if err != nil {
+		writeUsecaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toProfile(out.Profile))
 }

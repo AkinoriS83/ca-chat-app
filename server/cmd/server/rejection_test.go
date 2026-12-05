@@ -217,7 +217,7 @@ func TestSameSendIDFromAnotherSender_IsAnotherMessage(t *testing.T) {
 	fromAlice := s.mustSendWithID("alice", "bob", sendID, "from alice")
 	fromBob := s.mustSendWithID("bob", "alice", sendID, "from bob")
 
-	if fromBob.Seq != 2 || fromBob.Body != "from bob" || fromBob.Sender.Handle != "bob" {
+	if fromBob.Seq != 2 || fromBob.Body != "from bob" || !fromBob.Own {
 		t.Fatalf("別のメッセージとして保管されていない: %+v", fromBob)
 	}
 	s.requireStored(1, 2)

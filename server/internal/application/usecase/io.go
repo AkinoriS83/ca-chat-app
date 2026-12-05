@@ -8,15 +8,22 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/application/port"
 )
 
-// MessageView は、ユースケースが出力するメッセージである。
+// MessageView は、ユースケースが出力するメッセージである。送信者の識別名と表示名は、持たない(ADR-048、ADR-049)。
 type MessageView struct {
-	Participants      []string // 会話の参加者2人の識別名。昇順
-	Seq               int64
-	SenderHandle      string
-	SenderDisplayName string
-	SendID            string // 送信の識別子(ADR-036)。送信者が誰であっても含める
-	Body              string
-	SentAt            time.Time
+	ConversationID string // 会話の識別子
+	Seq            int64
+	Own            bool   // 送信者が、操作した利用者であるか
+	SendID         string // 送信の識別子(ADR-036)。送信者が誰であっても含める
+	Body           string
+	SentAt         time.Time
+}
+
+// ProfileView は、ユースケースが出力する、プロフィールの番号を持つ利用者である(ADR-049)。
+// 本人と、成立した会話の相手についてだけ出力する。連絡先は、含めない。
+type ProfileView struct {
+	Handle      string
+	DisplayName string
+	Revision    int64
 }
 
 // SendMessageInput は、「メッセージを送る」の入力である。Peer は、識別名である。Source は、送信元である。
@@ -30,6 +37,17 @@ type SendMessageInput struct {
 	// 形式に合わない要求も、adapter は拒否せずに、ユースケースを呼ぶ。ログイン状態の確認を、
 	// 形式の確認より先に行うためである(RL-15)。
 	Malformed bool
+}
+
+// SendConversationMessageInput は、「メッセージを送る」の、識別子による指定の入力である(ADR-048)。
+// Conversation は、会話の識別子の指定である。そのほかの項目は、SendMessageInput と同じである。
+type SendConversationMessageInput struct {
+	Actor        Actor
+	Source       string
+	Conversation string
+	SendID       string
+	Body         string
+	Malformed    bool
 }
 
 // SendMessageOutput は、「メッセージを送る」の出力である。
@@ -54,17 +72,35 @@ type ReadHistoryInput struct {
 	Malformed bool
 }
 
-// ReadHistoryOutput は、「会話の履歴を読む」の出力である。
+// ReadConversationHistoryInput は、「会話の履歴を読む」の、識別子による指定の入力である(ADR-048)。
+// Conversation は、会話の識別子の指定である。そのほかの項目は、ReadHistoryInput と同じである。
+type ReadConversationHistoryInput struct {
+	Actor        Actor
+	Source       string
+	Conversation string
+	Before       string
+	HasBefore    bool
+	After        string
+	HasAfter     bool
+	Malformed    bool
+}
+
+// ReadHistoryOutput は、「会話の履歴を読む」の出力である。識別子による指定でも、同じ型を返す。
+// ConversationID と Peer は、Established が真の場合だけ、値を持つ(ADR-048、ADR-049)。
 type ReadHistoryOutput struct {
-	Messages []MessageView // 連番の順
-	HasOlder bool          // 返したものより古いメッセージがあるか。入力が HasAfter を持つ場合は、判定しない
-	HasNewer bool          // 返したものより新しいメッセージがあるか。入力が HasAfter を持つ場合だけ、判定する
+	Established    bool
+	ConversationID string
+	Peer           ProfileView
+	Messages       []MessageView // 連番の順
+	HasOlder       bool          // 返したものより古いメッセージがあるか。入力が HasAfter を持つ場合は、判定しない
+	HasNewer       bool          // 返したものより新しいメッセージがあるか。入力が HasAfter を持つ場合だけ、判定する
 }
 
 // ConversationView は、ユースケースが出力する、会話の一覧の1件である。
-// 連絡先、利用者の識別子、会話の識別子は、含めない(CH-08、ADR-030)。
+// 連絡先と、利用者の識別子は、含めない(CH-08)。会話の識別子は、含める(ADR-048)。
 type ConversationView struct {
-	Peer           UserView
+	ConversationID string
+	Peer           ProfileView
 	LastMessageSeq int64
 	LastMessageAt  time.Time
 }
@@ -99,15 +135,18 @@ type AcceptConnectionInput struct {
 
 // AcceptConnectionOutput は、「リアルタイムの接続を受け付ける」の出力である。
 type AcceptConnectionOutput struct {
+	// Self は、接続を登録した後に読んだ、本人のプロフィールである(ADR-049)。
+	Self ProfileView
 	// Presences は、プレゼンスの一覧である。接続した利用者と、成立した会話を共有する、すべての利用者を含む。
 	// 利用者自身は、含めない。順は、定めない(ADR-040)。
 	Presences []PresenceView
 }
 
-// PresenceView は、ユースケースが出力する、利用者のプレゼンスである。識別名と、オンラインかどうかだけを持つ(PS-13)。
+// PresenceView は、ユースケースが出力する、利用者のプレゼンスである。接続した利用者と、その利用者の間の、
+// 会話の識別子と、オンラインかどうかだけを持つ(PS-13、ADR-048)。
 type PresenceView struct {
-	Handle string
-	Online bool
+	ConversationID string
+	Online         bool
 }
 
 // CloseConnectionInput は、「接続の終わりを受ける」の入力である。
@@ -160,7 +199,7 @@ type LoginOutput struct {
 	Credential string // 新しく与えた資格。adapter は、Cookie にだけ載せる
 	SessionID  string
 	ExpiresAt  time.Time
-	User       UserView
+	User       ProfileView
 }
 
 // CurrentSessionInput は、「現在のログイン状態を確かめる」の入力である。
@@ -174,7 +213,7 @@ type CurrentSessionInput struct {
 type CurrentSessionOutput struct {
 	Authenticated bool
 	SessionID     string
-	User          UserView
+	User          ProfileView
 }
 
 // LogoutInput は、「ログアウトする」の入力である。
@@ -190,9 +229,13 @@ type FindPeerInput struct {
 	Handle string
 }
 
-// FindPeerOutput は、「相手を特定する」の出力である。識別名は、相手が登録した通りである。
+// FindPeerOutput は、「相手を特定する」の出力である。識別名は、相手が最後に保存した通りである。
+// ConversationID と Revision は、Established が真の場合だけ、値を持つ(ADR-048、ADR-049)。
 type FindPeerOutput struct {
-	Peer UserView
+	Peer           UserView
+	Established    bool
+	ConversationID string
+	Revision       int64
 }
 
 // RequestSecretResetInput は、「秘密の再設定を申し込む」の入力である。DisplayLanguage の扱いは、
@@ -251,4 +294,21 @@ type CompleteContactChangeInput struct {
 	Credential string
 	// Malformed は、要求が、形式に合わないことを示す(SendMessageInput と同じ扱い)。
 	Malformed bool
+}
+
+// SaveProfileInput は、「プロフィールを保存する」の入力である(UC-05)。Has が偽の項目は、変えない(PF-D5)。
+type SaveProfileInput struct {
+	Actor          Actor
+	Source         string
+	Handle         string
+	HasHandle      bool
+	DisplayName    string
+	HasDisplayName bool
+	// Malformed は、要求が、形式に合わないことを示す(SendMessageInput と同じ扱い)。
+	Malformed bool
+}
+
+// SaveProfileOutput は、「プロフィールを保存する」の出力である。保存の後の、本人のプロフィールである。
+type SaveProfileOutput struct {
+	Profile ProfileView
 }

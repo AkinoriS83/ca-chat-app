@@ -5,14 +5,19 @@ import type {
   DisplayLanguage,
   InputField,
   Message,
+  Profile,
   RejectionCode,
   UserProfile,
 } from '../application/model'
 import type { SessionInfo } from '../application/port/authApi'
-import type { PeerPresence } from '../application/port/realtimeChannel'
+import type { ResolvedConversation } from '../application/port/chatApi'
+import type { ConversationPresence, ProfileChange } from '../application/port/realtimeChannel'
 import type { components } from './generated/openapi'
 
 type WireMessage = components['schemas']['Message']
+type WireProfile = components['schemas']['Profile']
+type WireFoundUser = components['schemas']['FoundUser']
+type WireProfileEvent = components['schemas']['ProfileEvent']
 type WireErrorCode = components['schemas']['ErrorCode']
 type WireInputField = components['schemas']['InputField']
 type WireUserProfile = components['schemas']['UserProfile']
@@ -78,15 +83,12 @@ export function isWireMessage(value: unknown): value is WireMessage {
   if (!isRecord(value)) {
     return false
   }
-  const { participants, seq, sender, sendId, body, sentAt } = value
+  const { conversationId, own, seq, sendId, body, sentAt } = value
   return (
-    Array.isArray(participants) &&
-    participants.every((p) => typeof p === 'string') &&
+    isConversationId(conversationId) &&
+    typeof own === 'boolean' &&
     typeof seq === 'number' &&
     Number.isSafeInteger(seq) &&
-    isRecord(sender) &&
-    typeof sender.handle === 'string' &&
-    typeof sender.displayName === 'string' &&
     typeof sendId === 'string' &&
     typeof body === 'string' &&
     typeof sentAt === 'string' &&
@@ -98,7 +100,8 @@ export function isWireMessage(value: unknown): value is WireMessage {
 export function toMessage(wire: WireMessage): Message {
   return {
     seq: wire.seq,
-    sender: { handle: wire.sender.handle, displayName: wire.sender.displayName },
+    conversationId: wire.conversationId,
+    own: wire.own,
     sendId: wire.sendId,
     body: wire.body,
     sentAt: wire.sentAt,
@@ -116,14 +119,95 @@ export function toUserProfile(wire: WireUserProfile): UserProfile {
   return { handle: wire.handle, displayName: wire.displayName }
 }
 
-/** 値が、通信の形式の Presence であるかを返す。 */
-export function isWirePresence(value: unknown): value is WirePresence {
-  return isRecord(value) && typeof value.handle === 'string' && typeof value.online === 'boolean'
+/**
+ * 値が、会話の識別子として扱える文字列であるかを返す。形式(UUID)は、確かめない。端末は、解釈せず、届いた値を、
+ * そのまま使う(サーバーが、指定を受けたときに確かめる。ADR-048)。空の文字列は、会話を指さないため、除く。
+ */
+function isConversationId(value: unknown): value is string {
+  return typeof value === 'string' && value !== ''
 }
 
-/** 通信の形式の Presence を、application の PeerPresence に詰め替える(ADR-040)。 */
-export function toPeerPresence(wire: WirePresence): PeerPresence {
-  return { handle: wire.handle, presence: wire.online ? 'online' : 'offline' }
+/** 値が、プロフィールの番号(正の整数)であるかを返す(ADR-049)。 */
+function isRevision(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+/** 値が、通信の形式の Profile(番号を持つプロフィール)であるかを返す。 */
+export function isWireProfile(value: unknown): value is WireProfile {
+  return isRecord(value) && isRevision(value.revision) && isWireUserProfile(value)
+}
+
+/** 通信の形式の Profile を、application の Profile に詰め替える。識別名、表示名、番号だけを写す。 */
+export function toProfile(wire: WireProfile): Profile {
+  return { handle: wire.handle, displayName: wire.displayName, revision: wire.revision }
+}
+
+/**
+ * 値が、相手を特定するの応答(FoundUser)であるかを返す。会話の識別子と番号は、ともに持つか、ともに持たない。
+ * 一方だけを持つ応答は、形式に合わないものとする。
+ */
+export function isWireFoundUser(value: unknown): value is WireFoundUser {
+  if (!isRecord(value)) {
+    return false
+  }
+  const { conversationId, revision } = value
+  if (!isWireUserProfile(value)) {
+    return false
+  }
+  if (conversationId === undefined && revision === undefined) {
+    return true
+  }
+  return isConversationId(conversationId) && isRevision(revision)
+}
+
+/** 通信の形式の FoundUser を、相手の特定の結果に詰め替える。 */
+export function toFoundPeer(wire: WireFoundUser): {
+  peer: UserProfile
+  conversation: { conversationId: string; revision: number } | null
+} {
+  const peer = toUserProfile(wire)
+  return wire.conversationId !== undefined && wire.revision !== undefined
+    ? { peer, conversation: { conversationId: wire.conversationId, revision: wire.revision } }
+    : { peer, conversation: null }
+}
+
+/**
+ * 値が、MessageList の、会話の識別子と相手(成立した会話の応答)として、形式に合うかを返す。
+ * ともに持つか、ともに持たない。一方だけを持つ応答は、形式に合わないものとする。
+ */
+export function isWireResolvedConversation(list: Record<string, unknown>): boolean {
+  const { conversationId, peer } = list
+  if (conversationId === undefined && peer === undefined) {
+    return true
+  }
+  return isConversationId(conversationId) && isWireProfile(peer)
+}
+
+/** isWireResolvedConversation で確かめた MessageList から、成立した会話を取り出す。 */
+export function toResolvedConversation(list: Record<string, unknown>): ResolvedConversation {
+  const { conversationId, peer } = list
+  return isConversationId(conversationId) && isWireProfile(peer) ? { conversationId, peer: toProfile(peer) } : null
+}
+
+/** 値が、通信の形式の Presence であるかを返す。 */
+export function isWirePresence(value: unknown): value is WirePresence {
+  return isRecord(value) && isConversationId(value.conversationId) && typeof value.online === 'boolean'
+}
+
+/** 通信の形式の Presence を、application の ConversationPresence に詰め替える(ADR-040、ADR-048)。 */
+export function toConversationPresence(wire: WirePresence): ConversationPresence {
+  return { conversationId: wire.conversationId, presence: wire.online ? 'online' : 'offline' }
+}
+
+/** 値が、プロフィールの変更の配信(ProfileEvent)の中身として、形式に合うかを返す。conversationId は、省いてよい。 */
+export function isWireProfileEvent(value: Record<string, unknown>): value is WireProfileEvent & Record<string, unknown> {
+  const { conversationId, profile } = value
+  return isWireProfile(profile) && (conversationId === undefined || isConversationId(conversationId))
+}
+
+/** 通信の形式の ProfileEvent を、application の ProfileChange に詰め替える(ADR-049)。 */
+export function toProfileChange(wire: WireProfileEvent): ProfileChange {
+  return { conversationId: wire.conversationId ?? null, profile: toProfile(wire.profile) }
 }
 
 /** 値が、通信の形式の ConversationSummary であるかを返す。 */
@@ -131,9 +215,10 @@ export function isWireConversationSummary(value: unknown): value is WireConversa
   if (!isRecord(value)) {
     return false
   }
-  const { peer, lastMessageSeq, lastMessageAt } = value
+  const { conversationId, peer, lastMessageSeq, lastMessageAt } = value
   return (
-    isWireUserProfile(peer) &&
+    isConversationId(conversationId) &&
+    isWireProfile(peer) &&
     typeof lastMessageSeq === 'number' &&
     Number.isSafeInteger(lastMessageSeq) &&
     typeof lastMessageAt === 'string' &&
@@ -141,24 +226,27 @@ export function isWireConversationSummary(value: unknown): value is WireConversa
   )
 }
 
-/** 通信の形式の ConversationSummary を、application の ConversationEntry に詰め替える。 */
-export function toConversationEntry(wire: WireConversationSummary): ConversationEntry {
+/** 通信の形式の ConversationSummary を、application の一覧の項目と、相手のプロフィールに詰め替える。 */
+export function toConversationEntry(wire: WireConversationSummary): { entry: ConversationEntry; peer: Profile } {
   return {
-    peer: toUserProfile(wire.peer),
-    lastMessageSeq: wire.lastMessageSeq,
-    lastMessageAt: wire.lastMessageAt,
-    lastMessageAtMicros: toMicros(wire.lastMessageAt) ?? 0,
+    entry: {
+      conversationId: wire.conversationId,
+      lastMessageSeq: wire.lastMessageSeq,
+      lastMessageAt: wire.lastMessageAt,
+      lastMessageAtMicros: toMicros(wire.lastMessageAt) ?? 0,
+    },
+    peer: toProfile(wire.peer),
   }
 }
 
 /** 値が、通信の形式の Session であるかを返す。 */
 export function isWireSession(value: unknown): value is WireSession {
-  return isRecord(value) && typeof value.sessionId === 'string' && value.sessionId !== '' && isWireUserProfile(value.user)
+  return isRecord(value) && typeof value.sessionId === 'string' && value.sessionId !== '' && isWireProfile(value.user)
 }
 
 /** 通信の形式の Session を、application の SessionInfo に詰め替える。 */
 export function toSessionInfo(wire: WireSession): SessionInfo {
-  return { sessionId: wire.sessionId, user: toUserProfile(wire.user) }
+  return { sessionId: wire.sessionId, user: toProfile(wire.user) }
 }
 
 // 利用者に、理由を示し分ける code。ほかは、'other' とする。

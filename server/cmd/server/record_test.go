@@ -284,7 +284,8 @@ func TestTemporaryLogin_IsGone(t *testing.T) {
 	s.requireStored(1, 1)
 }
 
-// RL-41(WS-29)、SC-34: 第三者のサイトに置かれたページから、「登録とログイン」と「秘密と連絡先」で加えた操作を行えない。
+// RL-41(WS-29)、SC-34、PF-25: 第三者のサイトに置かれたページから、「登録とログイン」「秘密と連絡先」「プロフィールの
+// 編集」で加えた操作を行えない。
 func TestOtherOrigin_IsRejectedForAccountOperations(t *testing.T) {
 	s := startServer(t)
 	alice := s.as("alice")
@@ -294,6 +295,8 @@ func TestOtherOrigin_IsRejectedForAccountOperations(t *testing.T) {
 	change := s.mustChangeCredential(alice, a.Secret, aliceNewContact)
 	stored := s.storedSecret(a.Contact)
 	noticesBefore := len(s.notices.all())
+	s.mustSend("alice", "bob", "before")
+	ab := s.conversationID("alice", "bob")
 
 	for _, origin := range []string{"https://evil.example", "null", "http://app.test:8080"} {
 		with := func(h map[string]string) map[string]string {
@@ -315,6 +318,10 @@ func TestOtherOrigin_IsRejectedForAccountOperations(t *testing.T) {
 			s.do(http.MethodGet, "/api/account/contact", with(alice.header()), nil),
 			s.do(http.MethodPost, "/api/contact-changes", with(alice.header()), []byte(`{"currentSecret":"`+a.Secret+`","contact":"other-`+aliceNewContact+`"}`)),
 			s.do(http.MethodPost, "/api/contact-changes/completion", with(alice.header()), []byte(`{"contactChangeCredential":"`+change+`"}`)),
+			// PF-25: プロフィールの保存と、会話の識別子による指定の操作。
+			s.do(http.MethodPatch, profilePath, with(alice.header()), []byte(`{"handle":"mallory","displayName":"Mallory"}`)),
+			s.do(http.MethodGet, conversationMessagesPath(ab), with(alice.header()), nil),
+			s.do(http.MethodPost, conversationMessagesPath(ab), with(alice.header()), []byte(`{"sendId":"0b6f2d3e-8a51-4c0e-9f1d-2a7c4e5b6d70","body":"hello"}`)),
 		}
 		for _, resp := range responses {
 			requireError(t, resp, http.StatusForbidden, "forbidden_origin")
@@ -334,9 +341,14 @@ func TestOtherOrigin_IsRejectedForAccountOperations(t *testing.T) {
 	}
 	s.requireAuthenticatedAs(alice, "alice")
 	s.requireOwnContact(alice, a.Contact)
+	// プロフィールは、変わらず、会話には、増えていない。
+	if got := s.mustSaveProfile(alice, map[string]string{"displayName": "Alice"}); got != aliceProfile {
+		t.Fatalf("他のオリジンからの保存が、行われた: %+v", got)
+	}
+	s.requireStored(1, 1)
 }
 
-// RL-41(WS-30)、SC-34: 「登録とログイン」と「秘密と連絡先」で加えた操作の、拒否の応答とエラー応答も、内部の構造が分かる情報を含まない。
+// RL-41(WS-30)、SC-34、PF-25: 「登録とログイン」「秘密と連絡先」「プロフィールの編集」で加えた操作の、拒否の応答とエラー応答も、内部の構造が分かる情報を含まない。
 // 形式の壊れた要求など、想定しない入力に対しても同じである。
 func TestMalformedAccountRequests_GetCodeOnlyResponses(t *testing.T) {
 	s := startServer(t)
@@ -391,6 +403,16 @@ func TestMalformedAccountRequests_GetCodeOnlyResponses(t *testing.T) {
 		{"定義されていない方法(PUT /api/account/contact)", "PUT", "/api/account/contact", `{}`, 404, "not_found"},
 		{"定義されていない方法(GET /api/contact-changes)", "GET", "/api/contact-changes", ``, 404, "not_found"},
 		{"定義されていないパス(/api/account)", "GET", "/api/account", ``, 404, "not_found"},
+		// PF-25: プロフィールの保存。ログイン状態の確認の後に、invalid_input である。
+		{"プロフィールの保存: 壊れた JSON", "PATCH", profilePath, `{"handle":`, 400, "invalid_input"},
+		{"プロフィールの保存: 空の本文", "PATCH", profilePath, ``, 400, "invalid_input"},
+		{"プロフィールの保存: 項目がない", "PATCH", profilePath, `{}`, 400, "invalid_input"},
+		{"プロフィールの保存: 項目の型が違う", "PATCH", profilePath, `{"displayName":["Alice"]}`, 400, "invalid_input"},
+		{"プロフィールの保存: 項目が null", "PATCH", profilePath, `{"displayName":null}`, 400, "invalid_input"},
+		{"プロフィールの保存: 配列の本文", "PATCH", profilePath, `[]`, 400, "invalid_input"},
+		{"プロフィールの保存: 大きさの上限を超える", "PATCH", profilePath, `{"displayName":"` + strings.Repeat("a", 16<<10) + `"}`, 400, "invalid_input"},
+		{"定義されていない方法(PUT /api/account/profile)", "PUT", profilePath, `{}`, 404, "not_found"},
+		{"定義されていない方法(GET /api/account/profile)", "GET", profilePath, ``, 404, "not_found"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"net/http"
-	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -13,7 +12,7 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/openapi"
 )
 
-// WS-01: 送信の応答が、連番、送信者、送信の日時を持つ。
+// WS-01: 送信の応答が、連番、送信者(自分であること)、送信の日時を持つ。
 func TestSend_CompletesWithStoredMessage(t *testing.T) {
 	s := startServer(t)
 	before := time.Now().Add(-time.Minute)
@@ -29,11 +28,9 @@ func TestSend_CompletesWithStoredMessage(t *testing.T) {
 	if msg.Seq != 1 || msg.Body != "hello" {
 		t.Fatalf("メッセージが違う: %+v", msg)
 	}
-	if msg.Sender.Handle != "alice" || msg.Sender.DisplayName != "Alice" {
-		t.Fatalf("送信者が違う: %+v", msg.Sender)
-	}
-	if !reflect.DeepEqual(msg.Participants, []string{"alice", "bob"}) {
-		t.Fatalf("参加者が違う: %v", msg.Participants)
+	// PF-15、ADR-048: 送信者が、要求した利用者自身であること(own)と、会話の識別子を持つ。
+	if !msg.Own || msg.ConversationId != s.conversationID("alice", "bob") {
+		t.Fatalf("送信者か、会話が違う: %+v", msg)
 	}
 	if msg.SentAt.Before(before) || msg.SentAt.After(time.Now().Add(time.Minute)) {
 		t.Fatalf("送信の日時が、保管した時点ではない: %v", msg.SentAt)
@@ -55,7 +52,7 @@ func TestSend_CompletesWithStoredMessage(t *testing.T) {
 }
 
 // WS-04: 接続のない bob が、後から、履歴として読める(WS-20 は、CH-10 が代わる。conversation_list_test.go)。
-// 履歴は、連番の順で、送信者の表示名と日時を持つ。
+// 履歴は、連番の順で、送信者が、読んだ利用者自身であるか(own)と、日時を持つ(PF-15)。
 func TestHistory_ReturnsAllMessagesInOrder(t *testing.T) {
 	s := startServer(t)
 
@@ -79,8 +76,10 @@ func TestHistory_ReturnsAllMessagesInOrder(t *testing.T) {
 				t.Fatalf("履歴が、完了の応答と違う:\n got %+v\nwant %+v", got[i], sent[i])
 			}
 		}
-		if got[1].Sender.DisplayName != "Bob" || got[0].Sender.DisplayName != "Alice" {
-			t.Fatalf("送信者の表示名が違う: %+v", got)
+		for i := range sent {
+			if wantOwn := (i == 1) == (viewer[0] == "bob"); got[i].Own != wantOwn {
+				t.Fatalf("%s の履歴の、%d 番目の own が違う: %v", viewer[0], i, got[i].Own)
+			}
 		}
 	}
 }
@@ -167,8 +166,11 @@ func TestConcurrentSends_ShareOneOrder(t *testing.T) {
 	if len(aliceHistory) != 2*perSender {
 		t.Fatalf("履歴の数が違う: %d", len(aliceHistory))
 	}
-	if canonicalJSON(aliceHistory) != canonicalJSON(bobHistory) {
-		t.Fatal("2人の履歴が、一致しない")
+	// 2人の履歴は、送信者が自分であるか(own)だけが、逆になる(PF-15)。
+	for i := range aliceHistory {
+		if !sameMessage(aliceHistory[i], bobHistory[i]) || aliceHistory[i].Own == bobHistory[i].Own {
+			t.Fatalf("2人の履歴が、一致しない: %+v, %+v", aliceHistory[i], bobHistory[i])
+		}
 	}
 	for i, msg := range aliceHistory {
 		if msg.Seq != int64(i+1) {
@@ -199,17 +201,16 @@ func TestConcurrentSends_ShareOneOrder(t *testing.T) {
 
 // WS-02、WS-03、WS-37: 相手の端末、送信者の別の端末、送信に使われた端末(を含む、送信者の端末)に、
 // 操作なしに届く。完了の応答、履歴、配信の Message が、一致する。
+// PF-15、ADR-048、ADR-049: 送信者が、届けた相手自身か(own)と、届けた相手から見た相手(peer)は、届けた相手
+// ごとに作る。
 func TestDelivery_ReachesAllDevicesOfParticipants(t *testing.T) {
 	// 識別子の順と、識別名の順が異なる組(alice と bob、alice と carol)で確かめる。
-	// participants は、識別名の昇順である。
-	tests := []struct {
-		sender, peer     string
-		wantParticipants []string
-	}{
-		{"alice", "bob", []string{"alice", "bob"}},
-		{"bob", "alice", []string{"alice", "bob"}},
-		{"carol", "alice", []string{"alice", "carol"}},
-		{"bob", "carol", []string{"bob", "carol"}},
+	profiles := map[string]openapi.Profile{"alice": aliceProfile, "bob": bobProfile, "carol": carolProfile}
+	tests := []struct{ sender, peer string }{
+		{"alice", "bob"},
+		{"bob", "alice"},
+		{"carol", "alice"},
+		{"bob", "carol"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.sender+"→"+tt.peer, func(t *testing.T) {
@@ -221,8 +222,8 @@ func TestDelivery_ReachesAllDevicesOfParticipants(t *testing.T) {
 
 			completed := s.mustSendWithID(tt.sender, tt.peer, sendID, "hello\nworld")
 
-			if !reflect.DeepEqual(completed.Participants, tt.wantParticipants) {
-				t.Fatalf("参加者が、識別名の昇順ではない: %v", completed.Participants)
+			if !completed.Own || completed.ConversationId != s.conversationID(tt.sender, tt.peer) {
+				t.Fatalf("完了の応答の、送信者か、会話が違う: %+v", completed)
 			}
 			// RC-10、ADR-036: 完了の応答のメッセージは、送信の識別子を、小文字に揃えて持つ。
 			// 履歴と配信のメッセージが、同じ値を持つことは、下の sameMessage が確かめる。
@@ -230,25 +231,39 @@ func TestDelivery_ReachesAllDevicesOfParticipants(t *testing.T) {
 				t.Fatalf("完了の応答の、送信の識別子が違う: %s", completed.SendId)
 			}
 			history := s.mustHistory(tt.peer, tt.sender)
-			if len(history) != 1 || !sameMessage(history[0], completed) {
+			if len(history) != 1 || !sameMessage(history[0], completed) || history[0].Own {
 				t.Fatalf("履歴が、完了の応答と違う: %+v", history)
 			}
 
-			var rawMessages []string
-			for name, conn := range map[string]*wsClient{"送信者の端末1": sender1, "送信者の端末2": sender2, "相手の端末": peer1} {
-				ev := conn.requireNext(completed)
+			// 届けた相手ごとの、own と、peer。
+			devices := []struct {
+				name string
+				conn *wsClient
+				own  bool
+				peer openapi.Profile
+			}{
+				{"送信者の端末1", sender1, true, profiles[tt.peer]},
+				{"送信者の端末2", sender2, true, profiles[tt.peer]},
+				{"相手の端末", peer1, false, profiles[tt.sender]},
+			}
+			rawMessages := map[bool][]string{}
+			for _, d := range devices {
+				ev := d.conn.requireNext(completed)
+				if ev.Message.Own != d.own || ev.Peer != d.peer {
+					t.Fatalf("%s に届いた、own か、peer が違う: %s", d.name, ev.Raw)
+				}
 				// 配信のメッセージは、送信の識別子を持つ(ADR-036)。小文字に揃えた値である。メッセージの外には、持たない。
 				if ev.Message.SendId != strings.ToLower(sendID) {
-					t.Fatalf("%s に届いた、送信の識別子が違う: %s", name, ev.Message.SendId)
+					t.Fatalf("%s に届いた、送信の識別子が違う: %s", d.name, ev.Message.SendId)
 				}
 				if strings.Contains(strings.Replace(string(ev.Raw), string(ev.RawMsg), "", 1), "sendId") {
-					t.Fatalf("%s に届いた配信が、メッセージの外に、送信の識別子を持つ: %s", name, ev.Raw)
+					t.Fatalf("%s に届いた配信が、メッセージの外に、送信の識別子を持つ: %s", d.name, ev.Raw)
 				}
-				rawMessages = append(rawMessages, string(ev.RawMsg))
+				rawMessages[d.own] = append(rawMessages[d.own], string(ev.RawMsg))
 			}
 
-			// 変換が2箇所にあること(httpapi と wsdelivery)の検出。項目の表現(送信の日時の文字列を含む)が、
-			// 完了の応答と配信で、一致する。
+			// 変換が2箇所にあること(httpapi と wsdelivery)の検出。項目の表現(送信の日時の文字列と、own を含む)が、
+			// 送信者に届いた配信と、完了の応答で、相手に届いた配信と、相手の履歴の応答で、一致する。
 			var rawResp struct {
 				Message json.RawMessage `json:"message"`
 			}
@@ -256,9 +271,17 @@ func TestDelivery_ReachesAllDevicesOfParticipants(t *testing.T) {
 			if err := json.Unmarshal(resp.Body, &rawResp); err != nil {
 				t.Fatal(err)
 			}
-			for _, raw := range rawMessages {
-				if normalizeJSON(t, raw) != normalizeJSON(t, string(rawResp.Message)) {
-					t.Fatalf("配信と、完了の応答の、Message の表現が違う:\n配信 %s\n応答 %s", raw, rawResp.Message)
+			var rawHistory struct {
+				Messages []json.RawMessage `json:"messages"`
+			}
+			if err := json.Unmarshal(s.history(tt.peer, tt.sender).Body, &rawHistory); err != nil || len(rawHistory.Messages) != 1 {
+				t.Fatalf("履歴を読めない: %v", err)
+			}
+			for own, want := range map[bool]json.RawMessage{true: rawResp.Message, false: rawHistory.Messages[0]} {
+				for _, raw := range rawMessages[own] {
+					if normalizeJSON(t, raw) != normalizeJSON(t, string(want)) {
+						t.Fatalf("配信と、応答の、Message の表現が違う(own = %v):\n配信 %s\n応答 %s", own, raw, want)
+					}
 				}
 			}
 		})

@@ -11,7 +11,7 @@ paths:
 
 | 層 | 置き場所 | 置くもの |
 |---|---|---|
-| application | `src/application`、`src/application/port` | クライアントの振る舞いと状態(`chatApp.ts`)、型(`model.ts`)、履歴と配信の統合(`messages.ts`)、会話の一覧の統合と並べ替え(`conversations.ts`)、表示言語を決める規則(`displayLanguage.ts`)、ポート(`authApi.ts`、`accountApi.ts`、`chatApi.ts`、`realtimeChannel.ts`、`entryLink.ts`、`timer.ts`、`sendIdSource.ts`、`languagePreferences.ts`、`displayLanguageStore.ts`) |
+| application | `src/application`、`src/application/port` | クライアントの振る舞いと状態(`chatApp.ts`)、型(`model.ts`)、履歴と配信の統合(`messages.ts`)、会話の一覧の統合と並べ替え(`conversations.ts`)、プロフィールの番号による統合(`profiles.ts`)、表示言語を決める規則(`displayLanguage.ts`)、ポート(`authApi.ts`、`accountApi.ts`、`chatApi.ts`、`realtimeChannel.ts`、`entryLink.ts`、`timer.ts`、`sendIdSource.ts`、`languagePreferences.ts`、`displayLanguageStore.ts`) |
 | adapter | `src/adapter` | ポートの実装。通信の形式(生成した型)と、application の型の間の変換(`wire.ts`) |
 | ui | `src/ui` | React の部品(会話の一覧 `ConversationList.tsx`、プレゼンスの表示 `PresenceLabel.tsx` など)。application の状態を表示し、利用者の操作を application に伝える。画面の文言の一式(`catalog/ja.json`、`en.json`)、文を引く関数(`catalog.ts`、`useCatalog.ts`)、種類からキーを選ぶ関数(`catalogKeys.ts`)、日時の表記(`dateTime.ts`)、表示言語を選ぶ部品(`LanguageSwitcher.tsx`、`languageNames.ts`) |
 | main | `src/main.tsx` | 組み立てと、起動 |
@@ -38,8 +38,12 @@ paths:
 - ログイン状態を示す資格は、ブラウザが、Cookie として保つ。クライアントのコードは、資格に触れない(ADR-014)。ログイン状態の識別子と、案内の資格(登録、再設定、連絡先の変更)は、`ChatApp` が、状態の外に持ち、ui には渡さない。保存の仕組み(`localStorage` など)には、置かない。連絡先の変更の資格は、完了するか「やめる」まで、ログイン状態の終わりと始まりを越えて持つ(C-39)。
 - 本人の連絡先(C-36)は、アカウントの画面を示している間だけ、`ChatState.account.contact` に持ち、閉じたときと、ログイン状態の終わりで、捨てる。保存の仕組みには、置かない。アカウントの画面の操作の状態は、`ChatState.account` に持ち、入力欄の内容(現在の秘密、新しい秘密、新しい連絡先)は、ui の部品が持つ(完了を示したときに、空にする)。
 - 画面のテストが、開くアドレスの資格を与えるために使う型(`EntryCredential`)は、application の型(`model.ts`)に置く。ui は、ポートの型を import できない(OBS-083)。
-- 相手のプレゼンス(C-34)は、`ChatState.presences`(相手の識別名ごとの `Map`。値は、`'online' | 'offline'`)に持つ。保持していない相手は、キーを持たず、ui は、どちらとも示さない(PS-10)。真偽で持たない(保持していないことと、オフラインを、取り違えないためである)。ログイン状態の終わりで捨て、保存の仕組みには、置かない。ui は、`PresenceLabel.tsx` で、文字で示し、色だけでは示さない。変化を、読み上げで知らせない(`role`、`aria-live` を付けない)。
-- 会話ごとに保つ内容(開いていない会話の、入力中の本文、送信中と、送信できなかったメッセージ、送信の拒否の理由。C-33)は、`ChatApp` が、状態の外(メモリ)に持ち、ログイン状態の終わりで捨てる。保存の仕組みには、置かない(「切断からの復帰」の仕様 RC-D7、RC-17)。
+- 相手のプレゼンス(C-34)は、`ChatState.presences`(会話の識別子ごとの `Map`。値は、`'online' | 'offline'`。ADR-048)に持つ。保持していない相手は、キーを持たず、ui は、どちらとも示さない(PS-10)。真偽で持たない(保持していないことと、オフラインを、取り違えないためである)。ログイン状態の終わりで捨て、保存の仕組みには、置かない。ui は、`PresenceLabel.tsx` で、文字で示し、色だけでは示さない。変化を、読み上げで知らせない(`role`、`aria-live` を付けない)。
+- 会話ごとに保つ内容(開いていない会話の、入力中の本文、送信中と、送信できなかったメッセージ、送信の拒否の理由。C-33)は、`ChatApp` が、状態の外(メモリ)に持ち、ログイン状態の終わりで捨てる。保存の仕組みには、置かない(「切断からの復帰」の仕様 RC-D7、RC-17)。会話は、会話の参照から作る文字列(成立した会話は `c:` に会話の識別子、成立していない会話は `h:` に指定した識別名を続けたもの)で見分け、成立を知った時点で、`h:` の分を `c:` の分に移す(C-40、C-41)。
+- 成立した会話は、会話の識別子で見分け、操作も、会話の識別子で指定する。識別名で、成立した会話を見分けない(ADR-048、C-40)。
+- 相手のプロフィールは、`ChatState.peerProfiles`(会話の識別子ごとの `Map`)に、本人のプロフィールは、`session.user` に持つ。どの経路(取得の応答、配信、知らせ)で届いたものも、番号の大きいものを採る(`profiles.ts` の `newerProfile`。ADR-049、C-42)。ui は、一覧の項目、開いている会話、メッセージの送信者の表示名を、示すたびに、ここから引く。一覧の項目と、会話に、相手の表示を写さない。ログイン状態の終わりで捨て、保存の仕組みには、置かない。
+- 自分のメッセージかどうかは、メッセージの `own` で見分ける。識別名で比べない(ADR-048)。
+- プロフィールの保存の操作の状態は、`ChatState.account.profileSave` に持ち、書き換えた入力欄の内容は、ui の部品(`ProfileForm.tsx`)が持つ。保存に渡す、書き換えた項目の型(`ProfileChanges`)は、application の型(`model.ts`)に置く(ui は、ポートを import できない)。
 - 保存の仕組みに置いてよいのは、選んだ表示言語(対応する言語のどちらであるかを表す値)だけである(ADR-026、PRV-1)。読み書きは、ポート(`DisplayLanguageStore`)を通す。読んだ値は、adapter では確かめず、application の規則(`isDisplayLanguage`)が確かめる。置く項目を加える場合は、開発者に相談し、取得する個人データの一覧を、併せて直す。
 - 端末の表示言語は、application の状態である(C-20〜C-22)。ui は、状態の表示言語を、表示に使うだけとし、案内の言語として、操作の引数で渡さない。登録、再設定、連絡先の変更の申し込みに添えるのは、application である(ADR-024)。
 - 認証の拒否(`unauthenticated`)と、接続の、ログイン状態が無効になったことを示す終了は、どの操作でも、ログイン状態の終わり(C-1、C-14)として扱う。操作を加えたときは、この扱いを、併せて加える。

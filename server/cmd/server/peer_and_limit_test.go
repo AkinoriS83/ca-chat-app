@@ -19,6 +19,7 @@ func TestFindUser_ReturnsHandleAsRegistered(t *testing.T) {
 
 	for _, input := range []string{"Dave_01", "dave_01", "DAVE_01"} {
 		resp := s.findUser(alice, input)
+		// 成立していない会話の相手の特定は、会話の識別子と番号を運ばない(ADR-048)。
 		if resp.Status != http.StatusOK || string(resp.Body) != `{"displayName":"Dave D","handle":"Dave_01"}` {
 			t.Fatalf("%q: 特定の応答が違う: %d %s", input, resp.Status, resp.Body)
 		}
@@ -34,7 +35,7 @@ func TestFindUser_ReturnsHandleAsRegistered(t *testing.T) {
 		t.Fatalf("履歴の応答が違う: %d %s", got.Status, got.Body)
 	}
 	sent := s.sendFrom(alice, "DAVE_01", "hello dave")
-	if sent.Status != http.StatusOK || !strings.Contains(string(sent.Body), `"participants":["Dave_01","alice"]`) {
+	if sent.Status != http.StatusOK || !strings.Contains(string(sent.Body), `"conversationId":"`+s.conversationID("alice", "Dave_01")+`"`) {
 		t.Fatalf("送信の応答が違う: %d %s", sent.Status, sent.Body)
 	}
 	daveBrowser := s.mustLogin(dave.Contact, dave.Secret)

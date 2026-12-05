@@ -105,7 +105,7 @@ func (l *Authenticator) Login(ctx context.Context, in LoginInput) (out LoginOutp
 		Credential: credential,
 		SessionID:  string(session.ID),
 		ExpiresAt:  session.ExpiresAt,
-		User:       toUserView(user),
+		User:       toProfileView(user),
 	}, nil
 }
 
@@ -160,7 +160,7 @@ func (k *SessionKeeper) Current(ctx context.Context, in CurrentSessionInput) (ou
 	if !found {
 		return CurrentSessionOutput{}, nil
 	}
-	return CurrentSessionOutput{Authenticated: true, SessionID: string(session.ID), User: toUserView(user)}, nil
+	return CurrentSessionOutput{Authenticated: true, SessionID: string(session.ID), User: toProfileView(user)}, nil
 }
 
 // Logout は、ログイン状態を無効にし、そのログイン状態による接続を閉じる。

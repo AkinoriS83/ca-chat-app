@@ -10,8 +10,8 @@ import (
 // WS-23、WS-24、WS-26: carol は、alice と bob の会話のメッセージを、提供されるどの操作によっても
 // 取得できず、その会話へ送信できない。要求は、サーバーへ直接に送る。
 //
-// 本スライスの操作は、会話を、相手の識別名で指定する。会話の識別子で指定する操作は、ない。
-// carol が行える操作は、alice、bob のそれぞれを相手とする、履歴の取得と送信である。
+// ここでは、相手の識別名で指定する操作を確かめる。会話の識別子で指定する操作(ADR-048)は、
+// conversation_designation_test.go が確かめる(PF-16)。
 func TestNonParticipant_CannotReadOrWriteConversation(t *testing.T) {
 	s := startServer(t)
 	aliceConn := s.connect("alice")
@@ -47,7 +47,7 @@ func TestNonParticipant_CannotReadOrWriteConversation(t *testing.T) {
 	}
 	for _, viewer := range [][2]string{{"alice", "bob"}, {"bob", "alice"}} {
 		got := s.mustHistory(viewer[0], viewer[1])
-		if canonicalJSON(got) != canonicalJSON(original) {
+		if len(got) != len(original) || !sameMessage(got[0], original[0]) || !sameMessage(got[1], original[1]) {
 			t.Fatalf("alice と bob の会話が変わった: %+v", got)
 		}
 	}

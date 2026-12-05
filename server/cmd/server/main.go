@@ -84,6 +84,7 @@ func run(logger *slog.Logger) error {
 		Connections:    hub,
 		Tracker:        hub,
 		Presence:       hub,
+		Profiles:       hub,
 		Credentials:    system.CredentialSource{},
 		Hasher:         argon2id.NewHasher(),
 		CommonSecrets:  commonsecrets.NewList(),

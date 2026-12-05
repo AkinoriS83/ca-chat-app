@@ -6,8 +6,9 @@ function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-const wireSession = { sessionId: 'session-1', user: { handle: 'Alice_01', displayName: 'Alice' } }
-const session = { sessionId: 'session-1', user: { handle: 'Alice_01', displayName: 'Alice' } }
+// 利用者は、プロフィールの番号を持つ(ADR-049)。
+const wireSession = { sessionId: 'session-1', user: { handle: 'Alice_01', displayName: 'Alice', revision: 3 } }
+const session = { sessionId: 'session-1', user: { handle: 'Alice_01', displayName: 'Alice', revision: 3 } }
 const json = { 'Content-Type': 'application/json' }
 
 describe('HttpAuthApi', () => {
@@ -42,6 +43,9 @@ describe('HttpAuthApi', () => {
         jsonResponse(200, { authenticated: true }),
         jsonResponse(200, { authenticated: true, session: { sessionId: '', user: wireSession.user } }),
         jsonResponse(200, { authenticated: true, session: { sessionId: 's', user: { handle: 'a' } } }),
+        // 番号を持たない、または、正の整数でない利用者。
+        jsonResponse(200, { authenticated: true, session: { sessionId: 's', user: { handle: 'a', displayName: 'A' } } }),
+        jsonResponse(200, { authenticated: true, session: { sessionId: 's', user: { handle: 'a', displayName: 'A', revision: 0 } } }),
         new Response('<html>proxy error</html>', { status: 200 }),
       ]
       for (const response of responses) {

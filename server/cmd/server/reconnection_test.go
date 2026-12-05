@@ -114,11 +114,12 @@ func TestPositions_AfterDoesNotRevealOtherConversations(t *testing.T) {
 	s.mustSendMany("alice", "bob", 3)
 	s.mustSend("carol", "bob", "carol to bob")
 
+	ab := s.conversationID("alice", "bob")
 	for _, after := range []string{"0", "1", "3", "9223372036854775807"} {
 		for _, peer := range []string{"alice", "bob"} {
 			page := s.historyPageFrom(carol, peer, "?after="+after)
 			for _, m := range page.Messages {
-				if m.Participants[0] == "alice" && m.Participants[1] == "bob" {
+				if m.ConversationId == ab {
 					t.Fatalf("参加していない会話のメッセージを、取得した: %+v", m)
 				}
 			}

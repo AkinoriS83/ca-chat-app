@@ -27,6 +27,7 @@ type ports struct {
 	Connections    port.SessionConnections
 	Tracker        port.PresenceTracker
 	Presence       port.PresenceDelivery
+	Profiles       port.ProfileDelivery
 	Credentials    port.CredentialSource
 	Hasher         port.SecretHasher
 	CommonSecrets  port.CommonSecretList
@@ -64,7 +65,7 @@ func assemble(p ports, limits domain.LimitRules, appOrigin string, timings wsacc
 	// ログイン状態の確認は、1つにまとめ、認証を要するユースケースに渡す(ADR-019)。
 	gate := usecase.NewSessionGate(p.Sessions, p.Clock)
 	// プレゼンスの変化を届ける手順も、1つにまとめ、ログアウト、ログインし直し、猶予の確認に渡す。
-	announcer := usecase.NewPresenceAnnouncer(p.Users, p.Reader, p.Presence, p.Clock)
+	announcer := usecase.NewPresenceAnnouncer(p.Reader, p.Presence, p.Clock)
 	// 確かめ直しも、1つにまとめ、秘密の変更と、連絡先の変更の申し込みに渡す。2つの操作は、同じ計数を使う(SC-14)。
 	reauth := usecase.NewReauthenticator(p.Users, p.Hasher, p.Limiter, limits, p.Clock)
 
@@ -76,6 +77,7 @@ func assemble(p ports, limits domain.LimitRules, appOrigin string, timings wsacc
 		PeerFinder:      usecase.NewPeerFinder(gate, p.Users, p.Reader, p.Limiter, limits, p.Clock, p.Events),
 		MessageSender:   usecase.NewMessageSender(gate, p.Users, p.Reader, p.Tx, p.Delivery, p.Presence, p.Limiter, limits, p.Clock, p.Events),
 		HistoryReader:   usecase.NewHistoryReader(gate, p.Users, p.Reader, p.Limiter, limits, p.Clock, p.Events),
+		ProfileEditor:   usecase.NewProfileEditor(gate, p.Users, p.Reader, p.Profiles, p.Limiter, limits, p.Clock, p.Events),
 
 		ConversationLister: usecase.NewConversationLister(gate, p.Reader, p.Events),
 

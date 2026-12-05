@@ -24,13 +24,37 @@ export type UserProfile = {
   displayName: string
 }
 
-/** 完了したメッセージ。 */
+/**
+ * 番号を持つプロフィール(ADR-049)。本人と、成立した会話の相手のもの。番号が大きいものを採る(C-42)。
+ * 番号 0 は、番号を持たないプロフィールである(送信の完了の応答で、成立を知った会話の相手。DD-25)。
+ */
+export type Profile = UserProfile & {
+  /** プロフィールの番号。1 から始まり、識別名か表示名が変わるたびに増える。日時を表さない。 */
+  revision: number
+}
+
+/** 保存する項目(C-43)。利用者が書き換えた項目だけを持つ。 */
+export type ProfileChanges = { handle?: string; displayName?: string }
+
+/**
+ * 会話の参照(ADR-048、C-40)。成立した会話は、会話の識別子で、成立していない会話は、指定した識別名で見分ける。
+ * 成立した会話と、成立していない会話は、識別名が同じでも、別のものとする。
+ */
+export type ConversationRef =
+  | { kind: 'established'; conversationId: string }
+  /** 成立していない会話。peer.handle が、指定した識別名である。 */
+  | { kind: 'pending'; peer: UserProfile }
+
+/** 完了したメッセージ。送信者の識別名と表示名は、持たない(示すときに、保持するプロフィールから引く。ADR-049)。 */
 export type Message = {
   /** 会話ごとの連番。表示の並びは、この順とする(ADR-010)。 */
   seq: number
-  sender: { handle: string; displayName: string }
+  /** 会話の識別子(ADR-048)。 */
+  conversationId: string
+  /** 送信者が、自分であるか(C-6)。 */
+  own: boolean
   /**
-   * 送信の識別子(ADR-036)。送信者が誰であっても持つ。保っている送信との対応付けは、送信者と、この値の、
+   * 送信の識別子(ADR-036)。送信者が誰であっても持つ。保っている送信との対応付けは、own と、この値の、
    * 文字列の一致で判定する(C-6)。
    */
   sendId: string
@@ -41,9 +65,12 @@ export type Message = {
   sentAtMicros: number
 }
 
-/** 会話の一覧の1件。会話は、相手の識別名で見分ける(ADR-030)。 */
+/**
+ * 会話の一覧の1件。会話は、会話の識別子で見分ける(ADR-048)。相手の表示は、持たない(示すときに、ChatState の
+ * peerProfiles から引く。DD-24)。
+ */
 export type ConversationEntry = {
-  peer: UserProfile
+  conversationId: string
   /** 最後のメッセージの連番。届いた情報のうち、連番が大きい方を採る(ADR-032)。 */
   lastMessageSeq: number
   /** 最後のメッセージの、送信の日時(UTC の文字列)。 */
@@ -133,19 +160,24 @@ export type SessionState =
       error: FormError | null
       notice: SignedOutNotice | null
     }
-  | { kind: 'signedIn'; user: UserProfile; logout: 'idle' | 'pending' | 'failed' }
+  /** user は、本人のプロフィールである。番号が大きいものを採る(C-42)。 */
+  | { kind: 'signedIn'; user: Profile; logout: 'idle' | 'pending' | 'failed' }
 
 /** 相手の特定の状態。 */
 export type PeerSearch = {
   pending: boolean
-  /** 特定した相手。 */
-  found: UserProfile | null
+  /**
+   * 特定した相手。conversation は、自分と、成立した会話がある場合の、会話の識別子と、相手のプロフィールの番号である
+   * (C-18)。成立していなければ、null。
+   */
+  found: { peer: UserProfile; conversation: { conversationId: string; revision: number } | null } | null
   error: RejectionCode | 'failed' | null
 }
 
 /** 開いている会話の状態。 */
 export type Conversation = {
-  peer: UserProfile
+  /** 会話の参照(C-40)。相手の表示は、成立した会話では peerProfiles から、成立していない会話では ref.peer から引く。 */
+  ref: ConversationRef
   history: 'loading' | 'loaded' | 'failed'
   /** 履歴の取得が拒否された理由。拒否でなく、取得できなかった場合は、null。 */
   historyRejection: RejectionCode | null
@@ -190,6 +222,8 @@ export type AccountState = {
   secretChange: AccountAction
   contactChangeRequest: AccountAction
   contactChangeConfirm: AccountAction
+  /** プロフィールの保存(C-43)。 */
+  profileSave: AccountAction
 }
 
 export type ChatState = {
@@ -206,7 +240,12 @@ export type ChatState = {
   peerSearch: PeerSearch
   conversation: Conversation | null
   /**
-   * 会話を共有する相手の、プレゼンス。キーは、相手の識別名(登録した通り)である。保持していない相手は、
+   * 成立した会話の相手の、プロフィール(DD-24)。キーは、会話の識別子である。一覧と会話にない会話の分も持つ(C-42)。
+   * ログインしていない間は、空である(C-1)。
+   */
+  peerProfiles: ReadonlyMap<string, Profile>
+  /**
+   * 会話を共有する相手の、プレゼンス。キーは、会話の識別子である(C-34)。保持していない相手は、
    * キーを持たない(PS-D4)。ログインしていない間は、空である(C-1)。
    */
   presences: ReadonlyMap<string, Presence>

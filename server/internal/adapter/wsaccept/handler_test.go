@@ -103,14 +103,19 @@ func TestPingTimings_AreFixed(t *testing.T) {
 	}
 }
 
-// ADR-040: 知らせは、プレゼンスの一覧を運ぶ。空の一覧は、空の配列として書く。
+// ADR-040、ADR-048、ADR-049: 知らせは、本人のプロフィールと、プレゼンスの一覧を運ぶ。プレゼンスは、会話の
+// 識別子で示す。空の一覧は、空の配列として書く。
 func TestEncodeReady(t *testing.T) {
-	data, err := encodeReady(nil)
-	if err != nil || string(data) != `{"presences":[],"type":"ready"}` {
+	self := usecase.ProfileView{Handle: "alice", DisplayName: "Alice", Revision: 2}
+	data, err := encodeReady(self, nil)
+	if err != nil || string(data) != `{"presences":[],"self":{"displayName":"Alice","handle":"alice","revision":2},"type":"ready"}` {
 		t.Fatalf("空の一覧の知らせが違う: %s, %v", data, err)
 	}
-	data, err = encodeReady([]usecase.PresenceView{{Handle: "Bob", Online: true}, {Handle: "carol", Online: false}})
-	if err != nil || string(data) != `{"presences":[{"handle":"Bob","online":true},{"handle":"carol","online":false}],"type":"ready"}` {
+	data, err = encodeReady(self, []usecase.PresenceView{
+		{ConversationID: "c0000000-0000-4000-8000-000000000001", Online: true},
+		{ConversationID: "c0000000-0000-4000-8000-000000000002", Online: false},
+	})
+	if err != nil || string(data) != `{"presences":[{"conversationId":"c0000000-0000-4000-8000-000000000001","online":true},{"conversationId":"c0000000-0000-4000-8000-000000000002","online":false}],"self":{"displayName":"Alice","handle":"alice","revision":2},"type":"ready"}` {
 		t.Fatalf("知らせが違う: %s, %v", data, err)
 	}
 }

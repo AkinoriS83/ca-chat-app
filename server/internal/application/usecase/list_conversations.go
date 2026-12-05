@@ -57,7 +57,8 @@ func (l *ConversationLister) List(ctx context.Context, in ListConversationsInput
 	views := make([]ConversationView, 0, len(summaries))
 	for _, s := range summaries {
 		views = append(views, ConversationView{
-			Peer:           toUserView(s.Peer),
+			ConversationID: string(s.ID),
+			Peer:           toProfileView(s.Peer),
 			LastMessageSeq: s.LastMessageSeq,
 			LastMessageAt:  s.LastMessageAt,
 		})

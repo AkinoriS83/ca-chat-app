@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { SEND_TIMEOUT_MS } from '../application/chatApp'
-import { alice, bob, carol, delivery, message, sessionOf } from '../application/testPorts'
+import { alice, bob, carol, conversationIdOf, delivery, foundPeer, listing, message, sessionOf, targetOf } from '../application/testPorts'
 import { happen, renderApp } from './testSupport'
 import type { AppContext } from './testSupport'
 
@@ -61,16 +61,16 @@ async function signedIn(): Promise<Context> {
 async function findAndOpen(context: Context, name: keyof typeof users): Promise<void> {
   fill('相手の識別名', name)
   click('探す')
-  await happen(() => context.api.peerCalls.at(-1)?.resolve({ kind: 'found', peer: users[name] }))
+  await happen(() => context.api.peerCalls.at(-1)?.resolve(foundPeer(users[name])))
   click('会話を開く')
 }
 
 /** alice として、bob との会話を開き、履歴を取得し終えた状態にする。 */
 async function openConversation(history = [] as ReturnType<typeof message>[]) {
   const context = await signedIn()
-  await happen(() => context.realtime.latest.listener.onReady([]))
+  await happen(() => context.realtime.latest.ready([]))
   await findAndOpen(context, 'bob')
-  await happen(() => context.api.historyCalls[0]?.resolve({ kind: 'loaded', messages: history, hasOlder: false }))
+  await happen(() => context.api.historyCalls[0]?.resolve({ kind: 'loaded', messages: history, hasOlder: false, conversation: null }))
   return context
 }
 
@@ -356,8 +356,18 @@ describe('ログアウトと、ログイン状態の終わり(RL-17、RL-19、RL
     await happen(() => asAlice.listener.onClosed(true))
 
     await loginAs(context, 'carol')
-    await happen(() => context.realtime.latest.listener.onReady([]))
-    await findAndOpen(context, 'bob')
+    await happen(() => context.realtime.latest.ready([]))
+    // carol と bob の会話を開く。前の利用者の会話(alice と bob)の配信は、開いている会話に示さない。
+    fill('相手の識別名', 'bob')
+    click('探す')
+    await happen(() =>
+      context.api.peerCalls.at(-1)?.resolve({
+        kind: 'found',
+        peer: { handle: bob.handle, displayName: bob.displayName },
+        conversation: { conversationId: conversationIdOf(carol, bob), revision: bob.revision },
+      }),
+    )
+    click('会話を開く')
     await happen(() => {
       asAlice.listener.onMessage(delivery([alice, bob], message(2, bob, '前の接続に届いた')))
       context.realtime.latest.listener.onMessage(delivery([alice, bob], message(3, bob, '宛先でない配信')))
@@ -373,12 +383,15 @@ describe('ログアウトと、ログイン状態の終わり(RL-17、RL-19、RL
 describe('相手の特定(RL-24〜RL-26、RL-31)', () => {
   it('識別名を入力して探すと、相手の識別名(登録した通り)と表示名を示す。会話は、開くまで、示さない', async () => {
     const { api, realtime } = await signedIn()
-    await happen(() => realtime.latest.listener.onReady([]))
+    await happen(() => realtime.latest.ready([]))
 
     fill('相手の識別名', 'BOB_SMITH')
     click('探す')
     expect(api.peerCalls[0]?.request).toEqual({ sessionId: 'session-alice', handle: 'BOB_SMITH' })
-    await happen(() => api.peerCalls[0]?.resolve({ kind: 'found', peer: { handle: 'Bob_Smith', displayName: 'Bob S.' } }))
+    // 成立した会話がない相手(PF-08: 成立していない会話の操作は、識別名による指定で行う)。
+    await happen(() =>
+      api.peerCalls[0]?.resolve({ kind: 'found', peer: { handle: 'Bob_Smith', displayName: 'Bob S.' }, conversation: null }),
+    )
 
     expect(screen.getByTestId('found-peer').textContent).toContain('Bob S.')
     expect(screen.getByTestId('found-peer').textContent).toContain('@Bob_Smith')
@@ -386,7 +399,7 @@ describe('相手の特定(RL-24〜RL-26、RL-31)', () => {
 
     click('会話を開く')
     expect(screen.getByRole('region', { name: 'Bob S. との会話' })).toBeTruthy()
-    expect(api.historyCalls[0]?.request).toEqual({ sessionId: 'session-alice', peer: 'Bob_Smith', before: null })
+    expect(api.historyCalls[0]?.request).toEqual({ sessionId: 'session-alice', target: { kind: 'peer', handle: 'Bob_Smith' }, before: null })
   })
 
   it('見つからない場合、自分自身の場合、上限の場合の、理由を示す。候補は、示さない', async () => {
@@ -410,7 +423,7 @@ describe('相手の特定(RL-24〜RL-26、RL-31)', () => {
 
   it('履歴の取得が、上限によって拒否された場合は、理由を示す(RL-31)', async () => {
     const context = await signedIn()
-    await happen(() => context.realtime.latest.listener.onReady([]))
+    await happen(() => context.realtime.latest.ready([]))
     await findAndOpen(context, 'bob')
 
     await happen(() => context.api.historyCalls[0]?.resolve({ kind: 'rejected', code: 'rate_limited' }))
@@ -423,21 +436,21 @@ describe('画面の構造やプログラムとして解釈されうる表示名�
   const markup = '<img src=x onerror="window.hacked = true"><b>bold</b>'
 
   it('表示名を、文字として示し、要素を作らない', async () => {
-    const evil = { handle: 'evil_user', displayName: markup }
+    const evil = { handle: 'evil_user', displayName: markup, revision: 1 }
     const { auth, api, realtime, container } = renderApp()
     await happen(() => auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: { sessionId: 's', user: evil } }))
-    await happen(() => realtime.latest.listener.onReady([]))
+    await happen(() => realtime.latest.ready([], evil))
 
     expect(screen.getByTestId('current-user').textContent).toBe(markup)
 
     fill('相手の識別名', 'peer')
     click('探す')
-    await happen(() => api.peerCalls[0]?.resolve({ kind: 'found', peer: { handle: 'peer', displayName: markup } }))
+    await happen(() => api.peerCalls[0]?.resolve({ kind: 'found', peer: { handle: 'peer', displayName: markup }, conversation: null }))
     expect(screen.getByTestId('found-peer').textContent).toContain(markup)
 
     click('会話を開く')
     await happen(() =>
-      api.historyCalls[0]?.resolve({ kind: 'loaded', messages: [message(1, { handle: 'peer', displayName: markup }, 'hello')], hasOlder: false }),
+      api.historyCalls[0]?.resolve({ kind: 'loaded', messages: [message(1, { handle: 'peer', displayName: markup }, 'hello')], hasOlder: false, conversation: null }),
     )
 
     expect(screen.getByTestId('conversation-peer').textContent).toContain(markup)
@@ -459,7 +472,7 @@ describe('会話', () => {
 
   it('取得中であることを示す', async () => {
     const context = await signedIn()
-    await happen(() => context.realtime.latest.listener.onReady([]))
+    await happen(() => context.realtime.latest.ready([]))
 
     await findAndOpen(context, 'bob')
 
@@ -511,7 +524,7 @@ describe('会話', () => {
   it('履歴を取得できなかった場合は、そのことと、「取得し直す」ボタンを示す', async () => {
     const context = await signedIn()
     const { api, realtime } = context
-    await happen(() => realtime.latest.listener.onReady([]))
+    await happen(() => realtime.latest.ready([]))
     await findAndOpen(context, 'bob')
     await happen(() => api.historyCalls[0]?.resolve({ kind: 'failed' }))
 
@@ -520,7 +533,7 @@ describe('会話', () => {
 
     click('取得し直す')
     expect(screen.getByText('履歴を取得しています…')).toBeTruthy()
-    await happen(() => api.historyCalls[1]?.resolve({ kind: 'loaded', messages: [message(1, bob, '取得できた')], hasOlder: false }))
+    await happen(() => api.historyCalls[1]?.resolve({ kind: 'loaded', messages: [message(1, bob, '取得できた')], hasOlder: false, conversation: null }))
 
     expect(screen.getByText('取得できた')).toBeTruthy()
     expect(screen.queryByText('履歴を取得できませんでした。')).toBeNull()
@@ -597,7 +610,7 @@ describe('送信', () => {
 
     click('送信')
 
-    expect(api.sendCalls[0]?.request).toEqual({ sessionId: 'session-alice', peer: 'bob', sendId: 'send-1', body: 'こんにちは' })
+    expect(api.sendCalls[0]?.request).toEqual({ sessionId: 'session-alice', target: targetOf(bob), sendId: 'send-1', body: 'こんにちは' })
     expect(composer().value).toBe('')
     const outgoing = screen.getByTestId('outgoing')
     expect(within(outgoing).getByText('こんにちは')).toBeTruthy()
@@ -732,8 +745,8 @@ describe('送信できなかった場合(WS-17)', () => {
     click('送り直す')
 
     expect(api.sendCalls.map((c) => c.request)).toEqual([
-      { sessionId: 'session-alice', peer: 'bob', sendId: 'send-1', body: '届かない本文' },
-      { sessionId: 'session-alice', peer: 'bob', sendId: 'send-1', body: '届かない本文' },
+      { sessionId: 'session-alice', target: targetOf(bob), sendId: 'send-1', body: '届かない本文' },
+      { sessionId: 'session-alice', target: targetOf(bob), sendId: 'send-1', body: '届かない本文' },
     ])
     expect(within(screen.getByTestId('outgoing')).getByText('送信中')).toBeTruthy()
 
@@ -787,12 +800,12 @@ describe('切断からの復帰(RC-01、RC-05、RC-11、RC-15)', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: '送信' }).disabled).toBe(false)
 
     // 受信を開始しても、復帰の取得を終えるまでは、除かない(RC-05)。
-    await happen(() => context.realtime.latest.listener.onReady([]))
+    await happen(() => context.realtime.latest.ready([]))
     expect(disconnectedBanner()).not.toBeNull()
-    await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: [], nextCursor: null }))
+    await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: listing([]), nextCursor: null }))
     expect(disconnectedBanner()).not.toBeNull()
     await happen(() =>
-      context.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(2, bob, 'missed')], hasNewer: false }),
+      context.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(2, bob, 'missed')], hasNewer: false, conversation: null }),
     )
 
     expect(disconnectedBanner()).toBeNull()
@@ -809,8 +822,8 @@ describe('切断からの復帰(RC-01、RC-05、RC-11、RC-15)', () => {
   it('RC-11: 復帰の取得が、認証の拒否のほかの拒否を受けると、メッセージの並びの後ろに、理由を示す', async () => {
     const context = await openConversation([message(1, bob, 'hello')])
     await happen(() => context.realtime.latest.listener.onClosed(false))
-    await happen(() => context.realtime.latest.listener.onReady([]))
-    await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: [], nextCursor: null }))
+    await happen(() => context.realtime.latest.ready([]))
+    await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: listing([]), nextCursor: null }))
     await happen(() => context.api.afterCalls.at(-1)?.resolve({ kind: 'rejected', code: 'rate_limited' }))
 
     const alert = screen.getByRole('alert')
@@ -850,7 +863,7 @@ describe('秘密と連絡先の画面(C-35、C-36、C-39)', () => {
   it('C-36、SC-23: 見出しの「アカウント」で、右の列に、現在の連絡先と、2つのフォームを示す。閉じると、会話の列に戻る', async () => {
     const context = renderApp()
     await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: sessionOf(alice) }))
-    await happen(() => context.realtime.latest.listener.onReady([]))
+    await happen(() => context.realtime.latest.ready([]))
     fireEvent.click(screen.getByRole('button', { name: 'アカウント' }))
     expect(screen.getByText('連絡先を取得しています…')).toBeTruthy()
     await happen(() => context.account.contactCalls[0]?.resolve({ kind: 'loaded', contact: 'alice@example.com' }))

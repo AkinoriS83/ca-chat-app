@@ -27,6 +27,13 @@ func NewDirectPair(a, b UserID) (DirectPair, error) {
 	return DirectPair{low: b, high: a}, nil
 }
 
+// RestoreDirectPair は、保管した値から、2人の組を組み立てる。規則は、確かめない(low が、high より小さく、
+// 2人が異なることは、保管先の行が保っている)。呼ぶのは、ポートを実装する adapter と、テスト用のポートの実装だけとする
+// (規約)。
+func RestoreDirectPair(low, high UserID) DirectPair {
+	return DirectPair{low: low, high: high}
+}
+
 // Low は、2人のうち、識別子が小さい方を返す。
 func (p DirectPair) Low() UserID { return p.low }
 
@@ -35,6 +42,33 @@ func (p DirectPair) High() UserID { return p.high }
 
 // ConversationID は、会話の識別子である。UUID の文字列(小文字)で表す。
 type ConversationID string
+
+// ErrInvalidConversationID は、会話の識別子の指定が、形式に合わないことを示す。
+var ErrInvalidConversationID = errors.New("domain: invalid conversation id")
+
+// ParseConversationID は、要求の文字列から、会話の識別子を読む(ADR-048)。
+// 受け付けるのは、小文字の16進数とハイフンからなる、UUID の正規の形(36文字、8-4-4-4-12)だけである。
+// 大文字を含む指定は、形式に合わないものとする(サーバーが届ける値は、小文字であり、端末は、届いた値を、
+// そのまま使う)。版の桁は、確かめない(保管先の会話の識別子を、作り方によって選り分けない)。
+func ParseConversationID(raw string) (ConversationID, error) {
+	if len(raw) != 36 {
+		return "", ErrInvalidConversationID
+	}
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return "", ErrInvalidConversationID
+			}
+		default:
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return "", ErrInvalidConversationID
+			}
+		}
+	}
+	return ConversationID(raw), nil
+}
 
 // Conversation は、成立した1on1会話である。
 type Conversation struct {

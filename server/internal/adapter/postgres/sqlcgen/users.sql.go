@@ -12,17 +12,18 @@ import (
 )
 
 const findAccountByID = `-- name: FindAccountByID :one
-SELECT id, handle, display_name, contact, secret_hash
+SELECT id, handle, display_name, profile_revision, contact, secret_hash
 FROM users
 WHERE id = $1
 `
 
 type FindAccountByIDRow struct {
-	ID          pgtype.UUID
-	Handle      string
-	DisplayName string
-	Contact     string
-	SecretHash  string
+	ID              pgtype.UUID
+	Handle          string
+	DisplayName     string
+	ProfileRevision int64
+	Contact         string
+	SecretHash      string
 }
 
 // 本人の、連絡先と、保管した秘密を読む(ADR-046)。本人のユースケースだけが使う。
@@ -33,6 +34,7 @@ func (q *Queries) FindAccountByID(ctx context.Context, id pgtype.UUID) (FindAcco
 		&i.ID,
 		&i.Handle,
 		&i.DisplayName,
+		&i.ProfileRevision,
 		&i.Contact,
 		&i.SecretHash,
 	)
@@ -53,16 +55,17 @@ func (q *Queries) FindSecretHashByID(ctx context.Context, id pgtype.UUID) (strin
 }
 
 const findUserByContact = `-- name: FindUserByContact :one
-SELECT id, handle, display_name, secret_hash
+SELECT id, handle, display_name, profile_revision, secret_hash
 FROM users
 WHERE contact = $1
 `
 
 type FindUserByContactRow struct {
-	ID          pgtype.UUID
-	Handle      string
-	DisplayName string
-	SecretHash  string
+	ID              pgtype.UUID
+	Handle          string
+	DisplayName     string
+	ProfileRevision int64
+	SecretHash      string
 }
 
 func (q *Queries) FindUserByContact(ctx context.Context, contact string) (FindUserByContactRow, error) {
@@ -72,55 +75,68 @@ func (q *Queries) FindUserByContact(ctx context.Context, contact string) (FindUs
 		&i.ID,
 		&i.Handle,
 		&i.DisplayName,
+		&i.ProfileRevision,
 		&i.SecretHash,
 	)
 	return i, err
 }
 
 const findUserByHandle = `-- name: FindUserByHandle :one
-SELECT id, handle, display_name
+SELECT id, handle, display_name, profile_revision
 FROM users
 WHERE lower(handle) = lower($1::text)
 `
 
 type FindUserByHandleRow struct {
-	ID          pgtype.UUID
-	Handle      string
-	DisplayName string
+	ID              pgtype.UUID
+	Handle          string
+	DisplayName     string
+	ProfileRevision int64
 }
 
 // 識別名の照合では、大文字と小文字を区別しない(RL-D6)。索引 users_handle_key を使う。
 func (q *Queries) FindUserByHandle(ctx context.Context, handle string) (FindUserByHandleRow, error) {
 	row := q.db.QueryRow(ctx, findUserByHandle, handle)
 	var i FindUserByHandleRow
-	err := row.Scan(&i.ID, &i.Handle, &i.DisplayName)
+	err := row.Scan(
+		&i.ID,
+		&i.Handle,
+		&i.DisplayName,
+		&i.ProfileRevision,
+	)
 	return i, err
 }
 
 const findUserByID = `-- name: FindUserByID :one
-SELECT id, handle, display_name
+SELECT id, handle, display_name, profile_revision
 FROM users
 WHERE id = $1
 `
 
 type FindUserByIDRow struct {
-	ID          pgtype.UUID
-	Handle      string
-	DisplayName string
+	ID              pgtype.UUID
+	Handle          string
+	DisplayName     string
+	ProfileRevision int64
 }
 
-// プレゼンスの変化を届けるときに、変わった利用者の識別名を読む(ADR-041)。主キーで引く。
+// 識別子による指定の相手と、会話の成立のときの参加者を読む(ADR-048、ADR-049)。主キーで引く。
 func (q *Queries) FindUserByID(ctx context.Context, id pgtype.UUID) (FindUserByIDRow, error) {
 	row := q.db.QueryRow(ctx, findUserByID, id)
 	var i FindUserByIDRow
-	err := row.Scan(&i.ID, &i.Handle, &i.DisplayName)
+	err := row.Scan(
+		&i.ID,
+		&i.Handle,
+		&i.DisplayName,
+		&i.ProfileRevision,
+	)
 	return i, err
 }
 
 const insertUser = `-- name: InsertUser :one
 INSERT INTO users (contact, handle, display_name, secret_hash)
 VALUES ($1, $2, $3, $4)
-RETURNING id
+RETURNING id, profile_revision
 `
 
 type InsertUserParams struct {
@@ -130,16 +146,21 @@ type InsertUserParams struct {
 	SecretHash  string
 }
 
-func (q *Queries) InsertUser(ctx context.Context, arg InsertUserParams) (pgtype.UUID, error) {
+type InsertUserRow struct {
+	ID              pgtype.UUID
+	ProfileRevision int64
+}
+
+func (q *Queries) InsertUser(ctx context.Context, arg InsertUserParams) (InsertUserRow, error) {
 	row := q.db.QueryRow(ctx, insertUser,
 		arg.Contact,
 		arg.Handle,
 		arg.DisplayName,
 		arg.SecretHash,
 	)
-	var id pgtype.UUID
-	err := row.Scan(&id)
-	return id, err
+	var i InsertUserRow
+	err := row.Scan(&i.ID, &i.ProfileRevision)
+	return i, err
 }
 
 const lockUserForReplacement = `-- name: LockUserForReplacement :one
@@ -173,6 +194,46 @@ func (q *Queries) UpdateUserContact(ctx context.Context, arg UpdateUserContactPa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const updateUserProfile = `-- name: UpdateUserProfile :one
+UPDATE users
+SET handle           = COALESCE($1::text, handle),
+    display_name     = COALESCE($2::text, display_name),
+    profile_revision = profile_revision + 1
+WHERE id = $3
+  AND (handle, display_name) IS DISTINCT FROM
+      (COALESCE($1::text, handle), COALESCE($2::text, display_name))
+RETURNING id, handle, display_name, profile_revision
+`
+
+type UpdateUserProfileParams struct {
+	Handle      pgtype.Text
+	DisplayName pgtype.Text
+	ID          pgtype.UUID
+}
+
+type UpdateUserProfileRow struct {
+	ID              pgtype.UUID
+	Handle          string
+	DisplayName     string
+	ProfileRevision int64
+}
+
+// 渡された項目(NULL の項目は、そのまま)を置き換え、プロフィールの番号を1増やす(ADR-049)。置き換えた後の内容が、
+// 置き換える前と異なる場合にだけ、行を改め、改めた行を返す。識別名の比較は、大文字と小文字を区別する。
+// 同じ利用者の更新が確定していなければ、その確定を待ち、確定した行について、条件と、置き換える値を評価し直す
+// (別の項目を書き換えた、先の保存を、以前の値に戻さない。PF-01)。識別名の一意性は、users_handle_key が保つ。
+func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (UpdateUserProfileRow, error) {
+	row := q.db.QueryRow(ctx, updateUserProfile, arg.Handle, arg.DisplayName, arg.ID)
+	var i UpdateUserProfileRow
+	err := row.Scan(
+		&i.ID,
+		&i.Handle,
+		&i.DisplayName,
+		&i.ProfileRevision,
+	)
+	return i, err
 }
 
 const updateUserSecret = `-- name: UpdateUserSecret :execrows

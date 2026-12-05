@@ -52,6 +52,8 @@
 | DD-27 | プロフィールの番号による統合は、`application/profiles.ts`(加える)の、1つの関数 `newerProfile` に置く | 本人と相手、取得と配信の、すべての経路が、同じ規則を使う |
 | DD-28 | 保存の操作の状態は、`ChatState.account.profileSave`(`AccountAction`)に持つ。アカウントの画面を開く操作は、ほかの3つの操作と同じく、結果を待っていなければ、最初の値に戻す(C-36) | 既存の、アカウントの画面の操作と、同じ持ち方である |
 | DD-29 | E2Eテストに、経路を、1つ加える(9) | 新しい配信の種類と、識別子による指定の操作の、サーバーとクライアントのつなぎは、E2Eテストだけが通す。受け入れ基準は、網羅しない(ADR-006) |
+| DD-31 | 保管した会話の参加者の組を、`domain.RestoreDirectPair`(復元用の関数。加える)で組み立てる。`postgres` の `FindConversation` が使い、`postgres` のテストの、組を作る手段も、`NewDirectPair` から、これに改める(実装の中で加えた。2026-12-05) | `FindConversation` は、保管した行から、`domain.Conversation`(`Pair` を持つ)を返す。`DirectPair` は、規則を通してしか作れない型であり、ポートを実装する adapter は、規則を確かめる関数(`NewDirectPair`)を呼べない(`server.md`「adapter」)。復元用の関数は、adapter が、保管した値から組み立てる必要が、現にある型にだけ置く、という規則に当たる。`postgres` のテストは、これまで、組を作る手段がないため、`NewDirectPair` を呼んでいた(ADR-020 の例外1)。復元用の関数ができたため、本文などと同じく、テストでも、復元用の関数で作る形に揃え、例外を1つ減らす |
+| DD-32 | クライアントの細部(実装の中で決めた。2026-12-05)。(1) 受信の開始の知らせが、形式に合う本人のプロフィール(`self`)を持たない場合は、知らせとして扱わない(C-29 の上限で、失敗になる)。(2) C-41 で、保っている内容を移すとき、移す先にも内容があれば、入力中の本文は改行でつなぎ、送信の試行は続けて並べて重複を除き、拒否の理由は、移す側のものを採る。(3) 送信の完了の応答で成立を知った会話は、開いていなくても、相手のプロフィールを、番号 0 で保持する(DD-25)。(4) プロフィールを保持していない会話は、一覧と会話の名前を、空で示す。(5) 端末は、会話の識別子を、空でない文字列であることだけ確かめる。(6) 書き換えた入力欄の印は、保存の完了を示した時点で消す。(7) 成立した会話の履歴の応答が、会話を運ばなくても、受け付ける。(8) 「登録とログイン」の画面のテスト(RL-20)は、別の会話の配信を、開いている会話に示さないことを確かめる形に改めた(宛先の判定は、サーバーが行う。R-4) | 仕様、ADR、本書のどれも、定めていなかった。既存の振る舞い(C-29、C-33)と、受け入れ基準を満たす、最も小さい扱いとした |
 | DD-30 | 実装は、サーバーを先に作り、通信の形式を変える手順で、クライアントの adapter と application を、併せて変える | 通信の形式の変更(メッセージ、一覧、プレゼンス)は、既存の操作の応答を変えるため、サーバーだけを先に変えると、`make e2e` が通らない。`make check` は、生成した型を使う、クライアントの adapter の型の検査で失敗する。新しい項目を先に加え、クライアントを移してから、古い項目を除く順(手順を分けられる)は、採らない。ADR-048 が除くと定めた項目(`participants`、`sender`、`Presence.handle`)を、途中の手順で、通信の形式とサーバーの2箇所の変換に残し、既存のテストの期待する内容を、2度改めることになるためである。手順2の中の進め方は、10 の末尾に書く |
 
 ### レビューで確かめたい事項
@@ -78,7 +80,7 @@
 
 | 側 | 境界要素 | 変更 |
 |---|---|---|
-| サーバー | domain の型 | `User` に `ProfileRevision` を加える(DD-11)。`DirectPeer`(`Conversation ConversationID`、`User User`)、`ProfileEdit`(5)、`ParseConversationID`、上限の種類1つ、出来事の種類1つを加える |
+| サーバー | domain の型 | `User` に `ProfileRevision` を加える(DD-11)。`DirectPeer`(`Conversation ConversationID`、`User User`)、`ProfileEdit`(5)、`ParseConversationID`、`RestoreDirectPair`(DD-31)、上限の種類1つ、出来事の種類1つを加える |
 | サーバー | ポート `UserDirectory` | `ReplaceProfile` を加える |
 | サーバー | ポート `ConversationReader` | `FindConversation` を加える。`ListDirectPeers` が、`[]domain.DirectPeer` を返す |
 | サーバー | ポート `PresenceDelivery` | `Announce` が、利用者の識別子と、`[]domain.DirectPeer` を受ける。`Introduce` が、会話の識別子を受ける |
@@ -161,7 +163,7 @@
 | 層 | ファイル | 加える・変えるもの |
 |---|---|---|
 | domain | `user.go` | `User.ProfileRevision`(DD-11)。`DirectPeer`。`ProfileEdit`(`Handle Handle`、`HasHandle bool`、`DisplayName DisplayName`、`HasDisplayName bool`) |
-| domain | `conversation.go` | `ParseConversationID`(DD-08)。`ErrInvalidConversationID` |
+| domain | `conversation.go` | `ParseConversationID`(DD-08)。`ErrInvalidConversationID`。`RestoreDirectPair`(DD-31) |
 | domain | `limit.go`、`event.go` | `LimitProfileSavePerUser`、`LimitRules.ProfileSavePerUser` と既定値、`ProfileSaveByUser`。`EventAuthorizationDenied`(`authorization_denied`) |
 | adapter | `eventlog` | `authorization_denied` を、ログの水準 Warn で出力する(`levelOf` に加える。認証の拒否と同じ水準)。項目は、既存の通り(DD-18) |
 | port | `port.go` | 下の「ポートの操作」の通り |
@@ -385,7 +387,7 @@
 
 | # | 手順 | 内容 |
 |---|---|---|
-| 0 | 事前の確認 | 本書を書く中で、確かめたこと(2026-12-05)。(1) 生成したコード(oapi-codegen の std-http の出力)は、パスの指定を、`r.PathValue` で取り出し、`Type: "string"`、`Format: ""` で、値を確かめずに渡す(`/api/direct-conversations/{peer}/messages` で読んだ)。`format` を付けない文字列のパスは、同じ扱いになる見込みである。実装の中で確かめること。(2) oapi-codegen が、`PATCH` の操作を、std-http の経路に生成し、openapi-typescript が、`ServerEvent` の種類の追加と、省いてよい `conversationId` を、型にすること。(3) `UpdateUserProfile` の文(省いた項目を保つ形、変更がある場合だけの条件、`RETURNING`)を、sqlc が生成でき、ADR-049 の Context の表の1〜2行目と同じ結果になること。(4) 識別名の一意性への違反が、`users_handle_key`(一意の索引)の名前で返り、既存の `isUniqueViolation` が、`ErrHandleTaken` に置き換えること(登録の完了と同じ判定である)。(5) 一方の置き換えを止めておくテスト(DD-05)が、条件の「変更がある場合だけ」を外すと、PF-04 の番号のテストで失敗すること(1度、外して確かめ、戻す)。(6) 履歴の取得が、識別子による指定で、索引の順に、1回分だけを読むこと(`TestQueries_ReadBoundedRows` に、`FindEstablishedConversation` を加える) |
+| 0 | 事前の確認 | 本書を書く中で、確かめたこと(2026-12-05)。(1) 生成したコード(oapi-codegen の std-http の出力)は、パスの指定を、`r.PathValue` で取り出し、`Type: "string"`、`Format: ""` で、値を確かめずに渡す(`/api/direct-conversations/{peer}/messages` で読んだ)。`format` を付けない文字列のパスは、同じ扱いになる見込みである。実装の中で確かめること。(2) oapi-codegen が、`PATCH` の操作を、std-http の経路に生成し、openapi-typescript が、`ServerEvent` の種類の追加と、省いてよい `conversationId` を、型にすること。(3) `UpdateUserProfile` の文(省いた項目を保つ形、変更がある場合だけの条件、`RETURNING`)を、sqlc が生成でき、ADR-049 の Context の表の1〜2行目と同じ結果になること。(4) 識別名の一意性への違反が、`users_handle_key`(一意の索引)の名前で返り、既存の `isUniqueViolation` が、`ErrHandleTaken` に置き換えること(登録の完了と同じ判定である)。(5) 一方の置き換えを止めておくテスト(DD-05)が、条件の「変更がある場合だけ」を外すと、PF-04 の番号のテストで失敗すること(1度、外して確かめ、戻す)。(6) 履歴の取得が、識別子による指定で、索引の順に、1回分だけを読むこと(`TestQueries_ReadBoundedRows` に、`FindEstablishedConversation` を加える)。**実装の中で確かめた結果(2026-12-05)**: (1) 生成したコードは、`/api/conversations/{conversationId}/messages` のパスの指定を、値を確かめずに、文字列として渡した。(2) `PATCH` の操作が、std-http の経路に生成され、`ServerEvent` の種類の追加と、省いてよい `conversationId` が、型になった。(3) sqlc は、`UpdateUserProfile` を生成でき、`postgres` のテスト(`TestReplaceProfile`)で、ADR-049 の Context の表の1〜2行目と同じ結果になった。(4) 識別名の一意性への違反は、`ErrHandleTaken` に置き換わった(`TestReplaceProfile_HandleTaken`)。(5) 条件の「変更がある場合だけ」を外すと、`TestReplaceProfile` と `TestReplaceProfile_ConcurrentSameContent` が失敗した。戻して、生成し直した。(6) `TestQueries_ReadBoundedRows` は、読む行の数を、範囲から求める形であり、会話を1つ読む問い合わせに合わないため、期待する行の数を持つ `TestPresenceQueries_ReadBoundedRows` に加えた(会話を1行だけ読む) |
 | 1 | サーバー: domain と保管 | `User.ProfileRevision`、`DirectPeer`、`ProfileEdit`、`ParseConversationID`、上限と出来事の種類。マイグレーション、問い合わせ、`postgres`(`ReplaceProfile`、`FindConversation`、`ListDirectPeers` の形)。ポートの形を改め、usecase と、テスト用の実装を、形だけ合わせる。`PresenceDelivery.Announce` は、この手順では、宛先の型(`[]domain.DirectPeer`)だけを改め、subject は、`domain.User` のままとする(通信の形式の `Presence` が、手順2まで `handle` を持つため。`PresenceAnnouncer` の読み取りも、まだ除かない)。`wsdelivery` は、この手順では、宛先の会話の識別子を、まだ運ばない |
 | 2 | 通信の形式と、届ける内容 | `api/openapi.yaml`(3 の、スキーマの変更と、識別子による指定の2つの操作。保存の操作は、手順3)。usecase の出力(5.1)、`conversationResolver`、`ReadConversation`、`SendToConversation`、成立のときの読み直し、`Accept` の出力。`httpapi`、`wsaccept`、`wsdelivery`(`own`、`peer`、会話の識別子)。`PresenceDelivery.Announce` の subject を、利用者の識別子にし、`PresenceAnnouncer` の利用者の読み取りを除く(DD-06。`Presence` から `handle` を除くのと、同じ手順で行う)。`cmd/server` の既存のテストの読み替えと、PF-10、PF-12〜PF-17 のテスト。クライアント: `wire.ts`、`httpChatApi.ts`、`httpAuthApi.ts`、`webSocketRealtime.ts`、ポートの形、`model.ts`、`profiles.ts`、`conversations.ts`、`messages.ts`、`chatApp.ts`(C-40〜C-42 と、改める規則)、ui(一覧、会話、メッセージ、`App.tsx`)、テスト用の実装と、既存のテストの読み替え。`make e2e` |
 | 3 | 保存 | 通信の形式(保存の操作と、`ProfileEvent`)、`ProfileDelivery` と `Hub` の実装、`ProfileEditor`、上限の設定、`httpapi`、組み立て。クライアント: `AccountApi.saveProfile`、`onProfile`、C-43、C-36、`ProfileForm.tsx`、`AccountPanel.tsx`、文言、`catalogKeys.ts`、`screenTexts.test.tsx` |
@@ -394,12 +396,14 @@
 
 手順2は、大きくなります。通信の形式の変更(メッセージ、一覧、プレゼンス、ログイン状態)は、既存の操作の応答を変え、サーバーとクライアントの、どちらか一方だけを変えた状態では、`make check` か `make e2e` が通らないためです(DD-30)。手順2の中は、サーバー、クライアントの adapter、application、ui の順に進め、`make check` は、手順2の終わりで通します。
 
+実装(2026-12-05)では、サーバーの手順1〜3を続けて行い、クライアントの手順2〜3を、続けて行いました。手順ごとには、`make check` を通しておらず、通したのは、手順3の終わり(サーバーとクライアントの両方を変えた後)です。サーバーのパッケージごとのテストは、手順の途中でも実行しました。
+
 ## 11. 完了時に行うこと
 
 - 動作検証(仕様の手順1〜12)を、開発者が行う。使ったブラウザの名前、版、確かめた日を、手順書に記録する(PF-24)。
 - 手順書(README)に、動作検証の手順と、上限の設定の名前を加え、前のスライスの手順を、「前のスライスの手順」に移す。`.env.example` に、設定の名前を加える。
 - アーキテクチャ概要を、現状と一致させる(ユースケースとポートの表と数、経路〈識別子による指定、保存、配信の内容、プレゼンス〉、「通信の形式への変換が、2箇所にあること」、状態の置き場所、保管先の表、クライアントの「ポート」「振る舞い」、検査とテスト、「最終更新」と「現在の範囲」)。
-- 置き場所ごとの指示を直す。`server.md`(ポートの境界の例、公開しない手順の列挙、規則を確かめる関数の列挙に `ParseConversationID`)、`client.md`(プレゼンスのキー、会話ごとに保つ内容のキー、プロフィールの保持、振る舞いの規則の番号)、`contract-and-codegen.md`(プレゼンスが運ぶもの、`UserProfile` と `Profile`、項目を1つ加えるときに変わる箇所の、`participantProfiles`)、`catalogs.md`(まとまり、用語の対訳)。
+- 置き場所ごとの指示を直す。`server.md`(ポートの境界の例、公開しない手順の列挙、規則を確かめる関数の列挙に `ParseConversationID`、復元用の関数の列挙に `RestoreDirectPair`、ADR-020 の例外1から `NewDirectPair` を除く。DD-31)、`client.md`(プレゼンスのキー、会話ごとに保つ内容のキー、プロフィールの保持、振る舞いの規則の番号)、`contract-and-codegen.md`(プレゼンスが運ぶもの、`UserProfile` と `Profile`、項目を1つ加えるときに変わる箇所の、`participantProfiles`)、`catalogs.md`(まとまり、用語の対訳)。
 - 取得する個人データの一覧を直す(PF-22)。プロフィールの番号(保管先と、端末に届ける値)、会話の識別子を端末に届けること、保存の計数、記録する出来事(`authorization_denied`)。
 - 観察記録に、スライスの記録を追記し、検査の記録と突き合わせる(ADR-008)。
 - ADR-048、ADR-049 を、frozen にする。本書を、削除する。

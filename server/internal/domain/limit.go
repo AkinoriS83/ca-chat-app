@@ -3,7 +3,8 @@ package domain
 import "time"
 
 // LimitKind は、上限の種類(数える操作と、数える単位)である。「登録とログイン」の仕様「上限」の表の6行と、
-// 「会話の一覧と履歴」の仕様「送信の頻度の上限」の表の1行と、「秘密と連絡先」の仕様「上限」の表の6行に当たる。
+// 「会話の一覧と履歴」の仕様「送信の頻度の上限」の表の1行と、「秘密と連絡先」の仕様「上限」の表の6行と、
+// 「プロフィールの編集」の仕様「上限」の表の1行に当たる。
 type LimitKind int
 
 const (
@@ -33,6 +34,8 @@ const (
 	LimitContactChangeRequestPerUser
 	// LimitContactChangeRequestPerContact は、連絡先の変更の申し込みの、宛先の連絡先ごとの上限である。
 	LimitContactChangeRequestPerContact
+	// LimitProfileSavePerUser は、プロフィールの保存の、利用者ごとの上限である。
+	LimitProfileSavePerUser
 )
 
 // String は、種類の名前を返す。出来事の記録に使う。
@@ -64,6 +67,8 @@ func (k LimitKind) String() string {
 		return "contact_change_request_per_user"
 	case LimitContactChangeRequestPerContact:
 		return "contact_change_request_per_contact"
+	case LimitProfileSavePerUser:
+		return "profile_save_per_user"
 	default:
 		return "unknown"
 	}
@@ -115,10 +120,12 @@ type LimitRules struct {
 	ReauthenticationFailurePerUser LimitRule
 	ContactChangeRequestPerUser    LimitRule
 	ContactChangeRequestPerContact LimitRule
+	// 「プロフィールの編集」の仕様「上限」の表。
+	ProfileSavePerUser LimitRule
 }
 
 // DefaultLimitRules は、既定値を返す(「登録とログイン」の仕様「上限」の表と、
-// 「会話の一覧と履歴」の仕様「送信の頻度の上限」の表と、「秘密と連絡先」の仕様「上限」の表)。
+// 「会話の一覧と履歴」の仕様「送信の頻度の上限」の表と、「秘密と連絡先」の仕様「上限」の表と、「プロフィールの編集」の仕様「上限」の表)。
 func DefaultLimitRules() LimitRules {
 	return LimitRules{
 		SignupRequestPerSource:    LimitRule{Count: 10, Window: time.Hour},
@@ -135,6 +142,8 @@ func DefaultLimitRules() LimitRules {
 		ReauthenticationFailurePerUser: LimitRule{Count: 10, Window: 15 * time.Minute},
 		ContactChangeRequestPerUser:    LimitRule{Count: 5, Window: time.Hour},
 		ContactChangeRequestPerContact: LimitRule{Count: 3, Window: time.Hour},
+
+		ProfileSavePerUser: LimitRule{Count: 10, Window: time.Hour},
 	}
 }
 
@@ -203,4 +212,9 @@ func (r LimitRules) ContactChangeRequestByUser(user UserID) Limit {
 // ContactChangeRequestByContact は、連絡先の変更の申し込みの、宛先の連絡先ごとの上限を返す。
 func (r LimitRules) ContactChangeRequestByContact(contact Contact) Limit {
 	return Limit{Kind: LimitContactChangeRequestPerContact, Subject: contact.String(), Rule: r.ContactChangeRequestPerContact, Mode: LimitWindow}
+}
+
+// ProfileSaveByUser は、プロフィールの保存の、利用者ごとの上限を返す。
+func (r LimitRules) ProfileSaveByUser(user UserID) Limit {
+	return Limit{Kind: LimitProfileSavePerUser, Subject: string(user), Rule: r.ProfileSavePerUser, Mode: LimitWindow}
 }

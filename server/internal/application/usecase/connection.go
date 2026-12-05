@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/AkinoriS83/ca-chat-app/server/internal/application/port"
+	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
 )
 
 // ConnectionKeeper は、「リアルタイムの接続を受け付ける」と「接続の終わりを受ける」ユースケースである。
@@ -29,7 +30,7 @@ func (k *ConnectionKeeper) Accept(ctx context.Context, in AcceptConnectionInput)
 	a := begin(k.events, "accept connection", in.Source)
 	defer a.finish(ctx, &err)
 
-	session, user, err := k.gate.verify(ctx, a, in.Actor)
+	session, _, err := k.gate.verify(ctx, a, in.Actor)
 	if err != nil {
 		return AcceptConnectionOutput{}, err
 	}
@@ -42,7 +43,10 @@ func (k *ConnectionKeeper) Accept(ctx context.Context, in AcceptConnectionInput)
 	// 登録した後に、もう一度確かめる。確かめてから登録するまでの間に、ログアウトが行われると、
 	// 登録が、接続を閉じる処理の後になり、無効なログイン状態の接続が、期限まで残るためである。
 	// 受け付けずに戻る場合は、登録を取り消す。猶予には、入れない(ADR-039)。
-	if _, _, err := k.gate.verify(ctx, a, in.Actor); err != nil {
+	// 確かめ直しが読んだ利用者を、本人のプロフィールとし、以後の手順も、その利用者で行う。登録より前に読んだ値は、
+	// 使わない。登録より後に確定した変更の配信は、知らせの後に届く(ADR-049)。
+	_, user, err := k.gate.verify(ctx, a, in.Actor)
+	if err != nil {
 		k.registry.Cancel(ctx, in.Connection)
 		return AcceptConnectionOutput{}, err
 	}
@@ -57,15 +61,19 @@ func (k *ConnectionKeeper) Accept(ctx context.Context, in AcceptConnectionInput)
 	// オンラインの配信は、確かめ直しより後に行う。無効になったログイン状態による接続のために、届けないためである。
 	// 変化を届ける手順(PresenceAnnouncer)を通さないのは、利用者と宛先を、既に得ているためである(ADR-041)。
 	if cameOnline {
-		k.delivery.Announce(ctx, k.clock.Now(), user, peers)
+		k.delivery.Announce(ctx, k.clock.Now(), user.ID, peers)
 	}
 
-	presences := k.tracker.Lookup(ctx, peers)
+	users := make([]domain.User, len(peers))
+	for i, p := range peers {
+		users[i] = p.User
+	}
+	presences := k.tracker.Lookup(ctx, users)
 	views := make([]PresenceView, len(presences))
 	for i, p := range presences {
-		views[i] = toPresenceView(p)
+		views[i] = toPresenceView(peers[i].Conversation, p)
 	}
-	return AcceptConnectionOutput{Presences: views}, nil
+	return AcceptConnectionOutput{Self: toProfileView(user), Presences: views}, nil
 }
 
 // Close は、接続の終わりである。接続を、時刻の源から得た時刻から、猶予の間にある接続とする(ADR-039)。

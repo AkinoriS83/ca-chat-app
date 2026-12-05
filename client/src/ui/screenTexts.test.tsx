@@ -2,8 +2,8 @@
 import { cleanup } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import type { DisplayLanguage, EntryCredential, RejectionCode } from '../application/model'
-import { alice, bob, carol, entry, message, sessionOf } from '../application/testPorts'
+import type { DisplayLanguage, EntryCredential, Presence, RejectionCode } from '../application/model'
+import { alice, bob, carol, conversationWith, entry, foundPeer, listing, message, sessionOf } from '../application/testPorts'
 import type { CatalogKey } from './catalog'
 import en from './catalog/en.json'
 import ja from './catalog/ja.json'
@@ -81,12 +81,12 @@ async function atLogin({ auth }: AppContext): Promise<void> {
 
 async function signedIn(context: AppContext): Promise<void> {
   await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: sessionOf(alice) }))
-  await happen(() => context.realtime.latest.listener.onReady([]))
+  await happen(() => context.realtime.latest.ready([]))
 }
 
 async function findBob(context: AppContext): Promise<void> {
   await happen(() => context.app.findPeer('bob'))
-  await happen(() => context.api.peerCalls.at(-1)?.resolve({ kind: 'found', peer: bob }))
+  await happen(() => context.api.peerCalls.at(-1)?.resolve(foundPeer(bob)))
 }
 
 async function openBob(context: AppContext): Promise<void> {
@@ -95,30 +95,36 @@ async function openBob(context: AppContext): Promise<void> {
   await happen(() => context.app.openFoundPeer())
 }
 
-async function conversationWith(context: AppContext, messages = [sent, own]): Promise<void> {
+async function conversationOpened(context: AppContext, messages = [sent, own]): Promise<void> {
   await openBob(context)
-  await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages, hasOlder: false }))
+  await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages, hasOlder: false, conversation: null }))
 }
 
 const signedInGiven = (): string[] => [alice.displayName, `@${alice.handle}`]
 
+/** alice と、その識別名の相手との会話の、プレゼンス(会話の識別子で示す。C-34)。 */
+function presenceOf(handle: string, presence: Presence): { conversationId: string; presence: Presence } {
+  return { conversationId: conversationWith({ handle, displayName: handle }), presence }
+}
+
 const listed = [entry(bob, 3, 2_000_000), entry(carol, 1, 1_000_000)]
 const listGiven = (language: DisplayLanguage): string[] => [
   ...signedInGiven(),
-  ...listed.flatMap((e) => [e.peer.displayName, `@${e.peer.handle}`, formatDateTime(language, new Date(e.lastMessageAt))]),
+  ...[bob, carol].flatMap((p) => [p.displayName, `@${p.handle}`]),
+  ...listed.map((e) => formatDateTime(language, new Date(e.lastMessageAt))),
 ]
 
 /** 一覧の先頭の取得を、与えた結果で終える。 */
 async function listLoaded(context: AppContext, entries = listed, nextCursor: string | null = 'cursor-1'): Promise<void> {
   await signedIn(context)
-  await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries, nextCursor }))
+  await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: listing(entries), nextCursor }))
 }
 
 /** 一覧から bob との会話を開き、より古いメッセージがある1回分を取得し終える。 */
 async function olderAvailable(context: AppContext): Promise<void> {
   await listLoaded(context, listed, null)
-  await happen(() => context.app.openConversation('bob'))
-  await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(3, bob, 'latest')], hasOlder: true }))
+  await happen(() => context.app.openConversation(conversationWith(bob)))
+  await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(3, bob, 'latest')], hasOlder: true, conversation: null }))
 }
 const foundGiven = (): string[] => [...signedInGiven(), bob.displayName, `@${bob.handle}`]
 
@@ -155,7 +161,7 @@ function sendRejection(code: RejectionCode): Scenario {
     name: `送信の拒否(${code})`,
     given: foundGiven,
     arrange: async (context) => {
-      await conversationWith(context, [])
+      await conversationOpened(context, [])
       await happen(() => {
         context.app.setDraft('rejected body')
         context.app.send()
@@ -292,10 +298,29 @@ function contactChangeError(code: RejectionCode | 'failed'): Scenario {
   }
 }
 
+/** プロフィールの保存が、完了しなかった状態(C-43。PF-19)。 */
+function profileSaveError(code: RejectionCode | 'failed'): Scenario {
+  return {
+    name: `プロフィールの保存のエラー(${code})`,
+    given: accountGiven,
+    arrange: async (context) => {
+      await accountOpened(context)
+      await happen(() => context.app.saveProfile({ displayName: 'Alice' }))
+      await happen(() =>
+        context.account.profileCalls.at(-1)?.resolve(
+          code === 'failed'
+            ? { kind: 'failed' }
+            : { kind: 'rejected', code, fields: code === 'invalid_fields' ? ['handle', 'displayName'] : [] },
+        ),
+      )
+    },
+  }
+}
+
 /** 確認を続ける画面(C-39)。 */
 async function confirmShown(context: AppContext): Promise<void> {
   await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: sessionOf(alice) }))
-  await happen(() => context.realtime.latest.listener.onReady([]))
+  await happen(() => context.realtime.latest.ready([]))
 }
 
 /** 確認の完了が、完了しなかった状態(C-39)。 */
@@ -438,6 +463,20 @@ const scenarios: Scenario[] = [
       await happen(() => context.account.changeCalls.at(-1)?.resolve({ kind: 'completed' }))
     },
   },
+  {
+    name: 'アカウント(プロフィールを保存した)',
+    given: accountGiven,
+    arrange: async (context) => {
+      await accountOpened(context)
+      await happen(() => context.app.saveProfile({ displayName: 'Alice' }))
+      await happen(() => context.account.profileCalls.at(-1)?.resolve({ kind: 'saved', profile: { ...alice, revision: 2 } }))
+    },
+  },
+  profileSaveError('invalid_fields'),
+  profileSaveError('handle_taken'),
+  profileSaveError('rate_limited'),
+  profileSaveError('other'),
+  profileSaveError('failed'),
   secretChangeError('invalid_fields'),
   secretChangeError('current_secret_mismatch'),
   secretChangeError('rate_limited'),
@@ -504,7 +543,7 @@ const scenarios: Scenario[] = [
   {
     name: '会話(メッセージがない)',
     given: foundGiven,
-    arrange: (context) => conversationWith(context, []),
+    arrange: (context) => conversationOpened(context, []),
   },
   {
     name: '会話(メッセージがある)',
@@ -515,13 +554,13 @@ const scenarios: Scenario[] = [
       formatDateTime(language, new Date(sent.sentAt)),
       formatDateTime(language, new Date(own.sentAt)),
     ],
-    arrange: (context) => conversationWith(context),
+    arrange: (context) => conversationOpened(context),
   },
   {
     name: '会話(送信中のメッセージと、送信できなかったメッセージ)',
     given: () => [...foundGiven(), 'failed body', 'sending body'],
     arrange: async (context) => {
-      await conversationWith(context, [])
+      await conversationOpened(context, [])
       await happen(() => {
         context.app.setDraft('failed body')
         context.app.send()
@@ -566,14 +605,14 @@ const scenarios: Scenario[] = [
     arrange: async (context) => {
       await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: sessionOf(alice) }))
       await happen(() =>
-        context.realtime.latest.listener.onReady([
-          { handle: 'bob', presence: 'online' },
-          { handle: 'carol', presence: 'offline' },
+        context.realtime.latest.ready([
+          presenceOf('bob', 'online'),
+          presenceOf('carol', 'offline'),
         ]),
       )
-      await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: listed, nextCursor: null }))
-      await happen(() => context.app.openConversation('bob'))
-      await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(3, bob, 'latest')], hasOlder: false }))
+      await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: listing(listed), nextCursor: null }))
+      await happen(() => context.app.openConversation(conversationWith(bob)))
+      await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(3, bob, 'latest')], hasOlder: false, conversation: null }))
     },
   },
   // 遡る取得(CH-20)。
@@ -597,7 +636,7 @@ const scenarios: Scenario[] = [
     arrange: async (context) => {
       await olderAvailable(context)
       await happen(() => context.app.loadOlderMessages())
-      await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(1, bob, 'oldest')], hasOlder: false }))
+      await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(1, bob, 'oldest')], hasOlder: false, conversation: null }))
     },
   },
   // 切断からの復帰(RC-18)。
@@ -611,7 +650,7 @@ const scenarios: Scenario[] = [
       formatDateTime(language, new Date(own.sentAt)),
     ],
     arrange: async (context) => {
-      await conversationWith(context)
+      await conversationOpened(context)
       await happen(() => context.realtime.latest.listener.onClosed(false))
     },
   },
@@ -634,9 +673,9 @@ const scenarios: Scenario[] = [
         formatDateTime(language, new Date(own.sentAt)),
       ],
       arrange: async (context) => {
-        await conversationWith(context)
+        await conversationOpened(context)
         await happen(() => context.realtime.latest.listener.onClosed(false))
-        await happen(() => context.realtime.latest.listener.onReady([]))
+        await happen(() => context.realtime.latest.ready([]))
         await happen(() => context.api.afterCalls.at(-1)?.resolve({ kind: 'rejected', code }))
       },
     }),
@@ -645,9 +684,9 @@ const scenarios: Scenario[] = [
     name: '別の相手を特定している間も、開いている会話を示す',
     given: () => [...foundGiven(), carol.displayName, `@${carol.handle}`],
     arrange: async (context) => {
-      await conversationWith(context, [])
+      await conversationOpened(context, [])
       await happen(() => context.app.findPeer('carol'))
-      await happen(() => context.api.peerCalls.at(-1)?.resolve({ kind: 'found', peer: carol }))
+      await happen(() => context.api.peerCalls.at(-1)?.resolve(foundPeer(carol)))
     },
   },
 ]

@@ -93,6 +93,19 @@ func TestMalformedRequests_GetCodeOnlyResponses(t *testing.T) {
 		{"履歴の位置が、同じ名前で複数", "GET", messagesPath("bob") + "?before=2&before=3", ``, 400, "invalid_input"},
 		{"一覧の位置が正しくない", "GET", conversationsPath + "?cursor=x", ``, 400, "invalid_input"},
 		{"一覧の位置が、同じ名前で複数", "GET", conversationsPath + "?cursor=x&cursor=y", ``, 400, "invalid_input"},
+		// PF-16、PF-25: 会話の識別子による指定の操作。識別子の形式は、会話を探す前に確かめる。
+		{"識別子の形式が正しくない(履歴)", "GET", conversationMessagesPath("x"), ``, 400, "invalid_input"},
+		{"識別子の形式が正しくない(送信)", "POST", conversationMessagesPath("X"), valid, 400, "invalid_input"},
+		{"識別子による送信: 壊れた JSON", "POST", conversationMessagesPath(unknownConversation), `{"sendId":`, 400, "invalid_input"},
+		{"識別子による送信: 項目が null", "POST", conversationMessagesPath(unknownConversation), `{"sendId":"x","body":null}`, 400, "invalid_input"},
+		{"識別子による履歴の位置が、同じ名前で複数", "GET", conversationMessagesPath(unknownConversation) + "?before=2&before=3", ``, 400, "invalid_input"},
+		{"識別子による履歴の位置が正しくない", "GET", conversationMessagesPath(unknownConversation) + "?after=-1", ``, 400, "invalid_input"},
+		{"存在しない会話(履歴)", "GET", conversationMessagesPath(unknownConversation), ``, 404, "not_found"},
+		{"存在しない会話(送信)", "POST", conversationMessagesPath(unknownConversation), valid, 404, "not_found"},
+		{"定義されていないパス(/api/conversations)", "GET", "/api/conversations", ``, 404, "not_found"},
+		{"定義されていないパス(会話まで)", "GET", "/api/conversations/" + unknownConversation, ``, 404, "not_found"},
+		{"識別子が空のパス", "GET", "/api/conversations//messages", ``, 404, "not_found"},
+		{"定義されていない方法(識別子による指定への PUT)", "PUT", conversationMessagesPath(unknownConversation), valid, 404, "not_found"},
 		// WebSocket の接続を確立する要求でない、接続先への GET
 		{"接続先への、通常の GET", "GET", realtimePath, ``, 400, "invalid_input"},
 	}

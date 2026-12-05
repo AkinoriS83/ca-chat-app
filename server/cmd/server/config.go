@@ -88,7 +88,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 }
 
 // loadLimitRules は、上限の値を読む(「登録とログイン」の仕様「上限」、RL-28。
-// 「会話の一覧と履歴」の仕様「送信の頻度の上限」、CH-17)。
+// 「会話の一覧と履歴」の仕様「送信の頻度の上限」、CH-17。「プロフィールの編集」の仕様「上限」、PF-18)。
 // 与えられていない値は、既定値で働く。読めない値と、回数か時間が、正の値でない値は、エラーとする。
 func loadLimitRules(getenv func(string) string) (domain.LimitRules, error) {
 	rules := domain.DefaultLimitRules()
@@ -109,6 +109,7 @@ func loadLimitRules(getenv func(string) string) (domain.LimitRules, error) {
 		{"LIMIT_REAUTHENTICATION_FAILURE_PER_USER", &rules.ReauthenticationFailurePerUser},
 		{"LIMIT_CONTACT_CHANGE_REQUEST_PER_USER", &rules.ContactChangeRequestPerUser},
 		{"LIMIT_CONTACT_CHANGE_REQUEST_PER_CONTACT", &rules.ContactChangeRequestPerContact},
+		{"LIMIT_PROFILE_SAVE_PER_USER", &rules.ProfileSavePerUser},
 	}
 	for _, v := range variables {
 		value := getenv(v.name)

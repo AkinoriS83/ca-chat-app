@@ -95,14 +95,18 @@ func NewHandler(keeper *usecase.ConnectionKeeper, appOrigin string, timings Timi
 	return &Handler{keeper: keeper, originHost: u.Host, logger: logger, keepalive: keepalive, timings: timings}, nil
 }
 
-// encodeReady は、受信を開始できたことの知らせを、プレゼンスの一覧とともに組み立てる(ADR-040)。
-// 一覧が空でも、空の配列として書く。
-func encodeReady(presences []usecase.PresenceView) ([]byte, error) {
+// encodeReady は、受信を開始できたことの知らせを、本人のプロフィールと、プレゼンスの一覧とともに組み立てる
+// (ADR-040、ADR-049)。プレゼンスは、会話の識別子で示す(ADR-048)。一覧が空でも、空の配列として書く。
+func encodeReady(self usecase.ProfileView, presences []usecase.PresenceView) ([]byte, error) {
 	items := make([]openapi.Presence, len(presences))
 	for i, p := range presences {
-		items[i] = openapi.Presence{Handle: p.Handle, Online: p.Online}
+		items[i] = openapi.Presence{ConversationId: p.ConversationID, Online: p.Online}
 	}
-	return json.Marshal(openapi.ReadyEvent{Type: openapi.Ready, Presences: items})
+	return json.Marshal(openapi.ReadyEvent{
+		Type:      openapi.Ready,
+		Self:      openapi.Profile{Handle: self.Handle, DisplayName: self.DisplayName, Revision: self.Revision},
+		Presences: items,
+	})
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -133,7 +137,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// 2. 以後、どの経路で終わる場合も、登録を解く。
 	defer h.keeper.Close(context.WithoutCancel(r.Context()), usecase.CloseConnectionInput{Connection: s})
 
-	ready, err := encodeReady(out.Presences)
+	ready, err := encodeReady(out.Self, out.Presences)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, openapi.Internal)
 		return

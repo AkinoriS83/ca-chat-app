@@ -41,7 +41,7 @@ func (s *Store) FindAccount(ctx context.Context, id domain.UserID) (domain.Accou
 		return domain.Account{}, false, newOpError(op, err)
 	}
 	return domain.Account{
-		User:    toUser(row.ID, row.Handle, row.DisplayName),
+		User:    toUser(row.ID, row.Handle, row.DisplayName, row.ProfileRevision),
 		Contact: domain.RestoreContact(row.Contact),
 		Secret:  domain.SecretHash(row.SecretHash),
 	}, true, nil

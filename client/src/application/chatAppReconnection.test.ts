@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { CATCH_UP_TIMEOUT_MS, CONNECT_TIMEOUT_MS, ChatApp, RECONNECT_DELAYS_MS, SEND_TIMEOUT_MS } from './chatApp'
-import type { Conversation, Message, UserProfile } from './model'
+import type { Conversation, Message, Profile, UserProfile } from './model'
 import {
   FakeAccountApi,
   FakeAuthApi,
@@ -17,9 +17,13 @@ import {
   carol,
   delivery,
   entry,
+  foundPeer,
+  listing,
   message,
+  refOf,
   sessionOf,
   settled,
+  targetOf,
 } from './testPorts'
 
 // 「切断からの復帰」の振る舞い(C-28〜C-33 と、改めた C-1、C-2、C-6、C-10、C-11)。
@@ -54,7 +58,7 @@ function setup() {
   const latest = () => realtime.latest.listener
 
   /** ログインする(接続は、受信を開始していない)。 */
-  async function signIn(user: UserProfile = alice): Promise<void> {
+  async function signIn(user: Profile = alice): Promise<void> {
     if (app.getState().session.kind === 'checking') {
       app.start()
       auth.sessionCalls.at(-1)?.resolve({ kind: 'signedOut' })
@@ -66,31 +70,31 @@ function setup() {
   }
 
   /** ログインし、受信を開始し、一覧の先頭を取得し終えた状態にする。 */
-  async function online(user: UserProfile = alice): Promise<void> {
+  async function online(user: Profile = alice): Promise<void> {
     await signIn(user)
-    latest().onReady([])
-    api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: [], nextCursor: null })
+    realtime.latest.ready([])
+    api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: listing([]), nextCursor: null })
     await settled()
   }
 
   /** 相手を特定して、会話を開く。 */
-  async function open(peer: UserProfile): Promise<void> {
+  async function open(peer: Profile): Promise<void> {
     app.findPeer(peer.handle)
-    api.peerCalls.at(-1)?.resolve({ kind: 'found', peer })
+    api.peerCalls.at(-1)?.resolve(foundPeer(peer))
     await settled()
     app.openFoundPeer()
   }
 
   /** 受信を開始した状態で、相手との会話を開き、履歴を、与えた結果で取得し終える。 */
-  async function opened(peer: UserProfile, messages: Message[] = [], hasOlder = false): Promise<void> {
+  async function opened(peer: Profile, messages: Message[] = [], hasOlder = false): Promise<void> {
     await open(peer)
-    api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages, hasOlder })
+    api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages, hasOlder, conversation: null })
     await settled()
   }
 
   /** 回の一覧の取得を、空の一覧で終える。 */
   async function listCaughtUp(): Promise<void> {
-    api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: [], nextCursor: null })
+    api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: listing([]), nextCursor: null })
     await settled()
   }
 
@@ -167,7 +171,7 @@ describe('切断の検知と表示(C-28、RC-01、RC-03)', () => {
     expect(t.realtime.connections).toHaveLength(2)
 
     // 閉じた接続から、後で通知が届いても、捨てる(C-28)。
-    t.realtime.connections[0]?.listener.onReady([])
+    t.realtime.connections[0]?.ready([])
     expect(t.api.conversationCalls).toHaveLength(1)
   })
 
@@ -176,7 +180,7 @@ describe('切断の検知と表示(C-28、RC-01、RC-03)', () => {
       const t = setup()
       await t.signIn()
       if (ready) {
-        t.latest().onReady([])
+        t.realtime.latest.ready([])
       }
 
       t.latest().onClosed(true)
@@ -230,7 +234,7 @@ describe('再接続(C-29、RC-04)', () => {
     const t = setup()
     await t.online()
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
 
     t.latest().onClosed(false)
 
@@ -251,7 +255,7 @@ describe('再接続(C-29、RC-04)', () => {
     t.timer.advance(1_000)
     failAttempt(t)
     t.timer.advance(2_000)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     await t.listCaughtUp()
     expect(t.disconnected()).toBe(false)
 
@@ -267,7 +271,7 @@ describe('再接続(C-29、RC-04)', () => {
     const t = setup()
     await t.online()
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     // 回の取得を、完了できなかった。1秒を待つ。
     t.api.conversationCalls.at(-1)?.resolve({ kind: 'failed' })
     await settled()
@@ -295,7 +299,7 @@ describe('再接続(C-29、RC-04)', () => {
     const previous = t.latest()
     previous.onClosed(false)
 
-    previous.onReady([])
+    previous.onReady(alice, [])
     previous.onMessage(delivery([alice, bob], message(1, bob)))
     previous.onClosed(false)
 
@@ -371,7 +375,7 @@ describe('切断中に、ログイン状態が無効になった場合(C-29、RC
       await t.online()
       await t.opened(bob, [message(1, bob)])
       t.latest().onClosed(false)
-      t.latest().onReady([])
+      t.realtime.latest.ready([])
 
       const calls = reject === 'list' ? t.api.conversationCalls : t.api.afterCalls
       calls.at(-1)?.resolve({ kind: 'rejected', code: 'unauthenticated' })
@@ -413,7 +417,7 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
     await t.online()
     await t.opened(bob, history)
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     return t
   }
 
@@ -421,13 +425,13 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
     const t = await recovering()
 
     expect(t.api.conversationCalls.at(-1)?.request.cursor).toBeNull()
-    expect(t.api.afterCalls.map((c) => c.request)).toEqual([{ sessionId: 'session-alice', peer: 'bob', after: 3 }])
+    expect(t.api.afterCalls.map((c) => c.request)).toEqual([{ sessionId: 'session-alice', target: targetOf(bob), after: 3 }])
     expect(t.disconnected()).toBe(true)
 
     await t.listCaughtUp()
     expect(t.disconnected()).toBe(true)
 
-    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: [], hasNewer: false })
+    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: [], hasNewer: false, conversation: null })
     await settled()
     expect(t.disconnected()).toBe(false)
     expect(t.timer.pending).toBe(0)
@@ -447,7 +451,7 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
       while (t.api.afterCalls.length > served) {
         const call = t.api.afterCalls[served]
         const page = all.filter((m) => m.seq > (call?.request.after ?? 0)).slice(0, 50)
-        call?.resolve({ kind: 'loaded', messages: page, hasNewer: all.filter((m) => m.seq > (call.request.after ?? 0)).length > 50 })
+        call?.resolve({ kind: 'loaded', messages: page, hasNewer: all.filter((m) => m.seq > (call.request.after ?? 0)).length > 50, conversation: null })
         served++
         await settled()
       }
@@ -463,14 +467,14 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
     await t.online()
     await t.opened(bob, range(51, 100), true)
     t.app.loadOlderMessages()
-    t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: range(1, 50), hasOlder: false })
+    t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: range(1, 50), hasOlder: false, conversation: null })
     await settled()
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     await t.listCaughtUp()
 
     expect(t.api.afterCalls.at(-1)?.request.after).toBe(100)
-    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: range(101, 102), hasNewer: false })
+    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: range(101, 102), hasNewer: false, conversation: null })
     await settled()
 
     expect(t.seqs()).toEqual(range(1, 102).map((m) => m.seq))
@@ -483,7 +487,7 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
     expect(t.seqs()).toEqual([1, 2, 3, 6])
 
     await t.listCaughtUp()
-    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: range(4, 6), hasNewer: false })
+    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: range(4, 6), hasNewer: false, conversation: null })
     await settled()
 
     expect(t.seqs()).toEqual([1, 2, 3, 4, 5, 6])
@@ -503,7 +507,7 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
     expect(t.seqs()).toEqual([1, 2, 4])
 
     t.timer.advance(1_000)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     await t.listCaughtUp()
     // 位置は、配信と、完了の応答では、進まない。
     expect(t.api.afterCalls.at(-1)?.request.after).toBe(2)
@@ -511,6 +515,7 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
       kind: 'loaded',
       messages: [message(3, bob), message(4, alice, 'sent while disconnected', 'send-1'), message(5, bob)],
       hasNewer: false,
+      conversation: null,
     })
     await settled()
 
@@ -520,12 +525,12 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
   it('C-30: 復帰の取得が、位置を進める。次の復帰は、前の復帰の末尾から求める', async () => {
     const t = await recovering()
     await t.listCaughtUp()
-    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: range(4, 5), hasNewer: false })
+    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: range(4, 5), hasNewer: false, conversation: null })
     await settled()
     t.latest().onMessage(delivery([alice, bob], message(6, bob)))
 
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
 
     expect(t.api.afterCalls.at(-1)?.request.after).toBe(5)
   })
@@ -545,7 +550,7 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
     expect(t.api.afterCalls).toHaveLength(2)
     expect(t.api.conversationCalls).toHaveLength(2)
     expect(t.realtime.connections).toHaveLength(connections)
-    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: [], hasNewer: false })
+    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: [], hasNewer: false, conversation: null })
     await settled()
     expect(t.disconnected()).toBe(false)
   })
@@ -558,8 +563,8 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
     expect(t.timer.pending).toBeGreaterThan(0)
     t.timer.advance(1)
     // 回を捨て、1秒を待つ。一覧の取得も、捨てる。
-    t.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: [entry(carol, 1, 0)], nextCursor: null })
-    late?.resolve({ kind: 'loaded', messages: range(4, 4), hasNewer: false })
+    t.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: listing([entry(carol, 1, 0)]), nextCursor: null })
+    late?.resolve({ kind: 'loaded', messages: range(4, 4), hasNewer: false, conversation: null })
     await settled()
     expect(t.seqs()).toEqual([1, 2, 3])
     expect(t.app.getState().conversations.entries).toEqual([])
@@ -582,7 +587,7 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
     // 回の途中で、接続が切れ、確立し直す。
     t.latest().onClosed(false)
     t.timer.advance(2_000)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
 
     expect(t.api.conversationCalls).toHaveLength(lists + 1)
     expect(t.api.afterCalls).toHaveLength(3)
@@ -592,7 +597,7 @@ describe('復帰の回(C-30、RC-05、RC-08、RC-09)', () => {
     const t = setup()
     await t.online()
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
 
     await t.listCaughtUp()
 
@@ -608,7 +613,7 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11)',
     await t.online()
     await t.opened(bob, range(1, 3))
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     await t.listCaughtUp()
 
     t.api.afterCalls.at(-1)?.resolve({ kind: 'rejected', code: 'rate_limited' })
@@ -621,7 +626,7 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11)',
     expect(t.api.afterCalls).toHaveLength(1)
 
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     expect(t.conversation().catchUpRejection).toBeNull()
   })
 
@@ -629,7 +634,7 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11)',
     const t = setup()
     await t.online()
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
 
     t.api.conversationCalls.at(-1)?.resolve({ kind: 'rejected', code: 'other' })
     await settled()
@@ -644,17 +649,17 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11)',
     await t.open(bob)
     const first = t.api.historyCalls.at(-1)
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
 
     expect(t.api.historyCalls).toHaveLength(2)
     expect(t.api.historyCalls.at(-1)?.request.before).toBeNull()
     expect(t.api.afterCalls).toHaveLength(0)
-    first?.resolve({ kind: 'loaded', messages: [message(1, bob, 'stale')], hasOlder: false })
+    first?.resolve({ kind: 'loaded', messages: [message(1, bob, 'stale')], hasOlder: false, conversation: null })
     await settled()
     expect(t.conversation().history).toBe('loading')
 
     await t.listCaughtUp()
-    t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: range(1, 50), hasOlder: true })
+    t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: range(1, 50), hasOlder: true, conversation: null })
     await settled()
 
     expect(t.conversation()).toMatchObject({ history: 'loaded', older: 'available' })
@@ -669,7 +674,7 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11)',
     t.api.historyCalls.at(-1)?.resolve({ kind: 'failed' })
     await settled()
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     expect(t.conversation().history).toBe('loading')
     await t.listCaughtUp()
 
@@ -688,9 +693,9 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11)',
     t.api.historyCalls.at(-1)?.resolve({ kind: 'failed' })
     await settled()
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     await t.listCaughtUp()
-    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: [], hasNewer: false })
+    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: [], hasNewer: false, conversation: null })
     await settled()
 
     expect(t.conversation().older).toBe('failed')
@@ -702,7 +707,7 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11)',
     await t.online()
     await t.open(bob)
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     await t.listCaughtUp()
 
     t.api.historyCalls.at(-1)?.resolve({ kind: 'failed' })
@@ -712,7 +717,7 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11)',
 
     t.timer.advance(1_000)
     expect(t.api.historyCalls).toHaveLength(calls + 1)
-    t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [], hasOlder: false })
+    t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [], hasOlder: false, conversation: null })
     await settled()
     expect(t.conversation().history).toBe('loaded')
     expect(t.disconnected()).toBe(false)
@@ -723,7 +728,7 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11)',
     await t.online()
     await t.open(bob)
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     t.api.historyCalls.at(-1)?.resolve({ kind: 'failed' })
     await settled()
     const calls = t.api.historyCalls.length
@@ -741,7 +746,7 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11)',
     await t.online()
     await t.open(bob)
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     const calls = t.api.historyCalls.length
 
     t.latest().onClosed(false)
@@ -766,11 +771,11 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11)',
 
     // 切断中に、連番6〜105が保管された。復帰の取得は、最新の1回分(56〜105)を返す。
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     await t.listCaughtUp()
     // 取得の途中に、新しい接続に届いた配信は、取得した1回分より新しく、保つ。
     t.latest().onMessage(delivery([alice, bob], message(106, bob)))
-    t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: range(56, 105), hasOlder: true })
+    t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: range(56, 105), hasOlder: true, conversation: null })
     await settled()
 
     // 取得した1回分より古い、示していたメッセージ(連番5)は、捨てる。6〜55 が欠けた並びを、示さない。
@@ -789,12 +794,12 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11)',
     t.latest().onClosed(false)
 
     t.app.retryHistory()
-    t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: range(56, 105), hasOlder: true })
+    t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: range(56, 105), hasOlder: true, conversation: null })
     await settled()
     expect(t.seqs()).toEqual(range(56, 105).map((m) => m.seq))
 
     t.timer.advance(1_000)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     expect(t.api.afterCalls.at(-1)?.request.after).toBe(105)
   })
 
@@ -805,7 +810,7 @@ describe('復帰の取得の拒否と、最初の履歴の取得(C-30、RC-11)',
     // 履歴の読み取りの後に、最初のメッセージが保管され、応答より先に、配信で届いた。
     t.latest().onMessage(delivery([alice, bob], message(1, bob)))
 
-    t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [], hasOlder: false })
+    t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [], hasOlder: false, conversation: null })
     await settled()
 
     expect(t.seqs()).toEqual([1])
@@ -818,13 +823,13 @@ describe('復帰の途中で、別の会話を開く(C-31、RC-11)', () => {
     await t.online()
     await t.opened(bob, range(1, 3))
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     const previous = t.api.afterCalls.at(-1)
 
     await t.open(carol)
-    expect(t.api.historyCalls.at(-1)?.request).toEqual({ sessionId: 'session-alice', peer: 'carol', before: null })
+    expect(t.api.historyCalls.at(-1)?.request).toEqual({ sessionId: 'session-alice', target: targetOf(carol), before: null })
     // 前の会話の応答は、捨て、続きを求めない。
-    previous?.resolve({ kind: 'loaded', messages: range(4, 53), hasNewer: true })
+    previous?.resolve({ kind: 'loaded', messages: range(4, 53), hasNewer: true, conversation: null })
     await settled()
     expect(t.api.afterCalls).toHaveLength(1)
     expect(t.conversation().messages).toEqual([])
@@ -842,7 +847,7 @@ describe('復帰の途中で、別の会話を開く(C-31、RC-11)', () => {
     await settled()
     expect(t.conversation().history).toBe('failed')
     t.app.retryHistory()
-    expect(t.api.historyCalls.at(-1)?.request.peer).toBe('carol')
+    expect(t.api.historyCalls.at(-1)?.request.target).toEqual(targetOf(carol))
   })
 
   it('回を捨てて、待っている間に開くと、一覧を終えていれば、その時点で復帰する', async () => {
@@ -850,7 +855,7 @@ describe('復帰の途中で、別の会話を開く(C-31、RC-11)', () => {
     await t.online()
     await t.opened(bob, range(1, 3))
     t.latest().onClosed(false)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     await t.listCaughtUp()
     t.api.afterCalls.at(-1)?.resolve({ kind: 'failed' })
     await settled()
@@ -871,12 +876,12 @@ describe('復帰の途中で、別の会話を開く(C-31、RC-11)', () => {
 
     await t.open(bob)
     expect(t.api.historyCalls).toHaveLength(0)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
 
     expect(t.api.historyCalls).toHaveLength(1)
     await t.listCaughtUp()
     expect(t.disconnected()).toBe(true)
-    t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [], hasOlder: false })
+    t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [], hasOlder: false, conversation: null })
     await settled()
     expect(t.disconnected()).toBe(false)
   })
@@ -900,10 +905,10 @@ describe('送信の対応付け(C-6、RC-10、RC-14)', () => {
     const t = await failedThenRecovering()
     // 切断中の試みは、受信を開始していない(待っている)。
     t.timer.advance(60_000)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     await t.listCaughtUp()
 
-    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(3, alice, 'maybe stored', 'send-1')], hasNewer: false })
+    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(3, alice, 'maybe stored', 'send-1')], hasNewer: false, conversation: null })
     await settled()
 
     expect(t.seqs()).toEqual([1, 2, 3])
@@ -914,13 +919,14 @@ describe('送信の対応付け(C-6、RC-10、RC-14)', () => {
   it('RC-10: 本文が同じで、識別子が異なる送信と、送信者が相手である場合は、完了としない', async () => {
     const t = await failedThenRecovering()
     t.timer.advance(60_000)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     await t.listCaughtUp()
 
     t.api.afterCalls.at(-1)?.resolve({
       kind: 'loaded',
       messages: [message(3, alice, 'maybe stored', 'another'), message(4, bob, 'maybe stored', 'send-1')],
       hasNewer: false,
+      conversation: null,
     })
     await settled()
 
@@ -930,9 +936,9 @@ describe('送信の対応付け(C-6、RC-10、RC-14)', () => {
   it('RC-10、RC-14: 保管されていなかった場合は、送信できなかったメッセージのまま残り、自動では送られない。送り直すと、同じ識別子で送る', async () => {
     const t = await failedThenRecovering()
     t.timer.advance(60_000)
-    t.latest().onReady([])
+    t.realtime.latest.ready([])
     await t.listCaughtUp()
-    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: [], hasNewer: false })
+    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: [], hasNewer: false, conversation: null })
     await settled()
 
     expect(t.disconnected()).toBe(false)
@@ -956,10 +962,10 @@ describe('送信の対応付け(C-6、RC-10、RC-14)', () => {
       if (via === 'history') {
         await t.open(carol)
         await t.open(bob)
-        t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(52, alice, 'maybe stored', 'send-1')], hasOlder: true })
+        t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(52, alice, 'maybe stored', 'send-1')], hasOlder: true, conversation: null })
       } else {
         t.app.loadOlderMessages()
-        t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(1, alice, 'maybe stored', 'send-1')], hasOlder: false })
+        t.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: [message(1, alice, 'maybe stored', 'send-1')], hasOlder: false, conversation: null })
       }
       await settled()
 
@@ -988,8 +994,8 @@ describe('送信の対応付け(C-6、RC-10、RC-14)', () => {
   it('RC-14: 切断中に完了できなかった、遡る取得と、一覧の続きの取得は、復帰の後に、自動では行わない', async () => {
     const t = setup()
     await t.signIn()
-    t.latest().onReady([])
-    t.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: [entry(bob, 1, 0)], nextCursor: 'cursor-1' })
+    t.realtime.latest.ready([])
+    t.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: listing([entry(bob, 1, 0)]), nextCursor: 'cursor-1' })
     await settled()
     await t.opened(bob, range(51, 100), true)
     t.latest().onClosed(false)
@@ -1001,9 +1007,9 @@ describe('送信の対応付け(C-6、RC-10、RC-14)', () => {
     const histories = t.api.historyCalls.length
     const lists = t.api.conversationCalls.length
 
-    t.latest().onReady([])
-    t.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: [entry(bob, 1, 0)], nextCursor: 'cursor-1' })
-    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: [], hasNewer: false })
+    t.realtime.latest.ready([])
+    t.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: listing([entry(bob, 1, 0)]), nextCursor: 'cursor-1' })
+    t.api.afterCalls.at(-1)?.resolve({ kind: 'loaded', messages: [], hasNewer: false, conversation: null })
     await settled()
 
     expect(t.disconnected()).toBe(false)
@@ -1027,7 +1033,7 @@ describe('会話ごとに保つ内容(C-33、RC-15、RC-16、RC-17)', () => {
     t.app.setDraft('draft for bob')
 
     await t.opened(carol)
-    expect(t.conversation()).toMatchObject({ peer: carol, draft: '', outgoing: [], rejection: null })
+    expect(t.conversation()).toMatchObject({ ref: refOf(carol), draft: '', outgoing: [], rejection: null })
     t.app.send()
     expect(t.api.sendCalls).toHaveLength(1)
 
@@ -1039,7 +1045,7 @@ describe('会話ごとに保つ内容(C-33、RC-15、RC-16、RC-17)', () => {
     // 示していたメッセージは、保たれず、最新の1回分から示される。
     expect(t.seqs()).toEqual([1])
     t.app.resend('send-1')
-    expect(t.api.sendCalls.at(-1)?.request).toMatchObject({ peer: 'bob', sendId: 'send-1', body: 'failed body' })
+    expect(t.api.sendCalls.at(-1)?.request).toMatchObject({ target: targetOf(bob), sendId: 'send-1', body: 'failed body' })
   })
 
   it('RC-16: 結果を待つ間に切り替えた後に、完了が届くと、送信中のメッセージを除く。戻ると、履歴として1通だけ示される', async () => {
@@ -1070,7 +1076,7 @@ describe('会話ごとに保つ内容(C-33、RC-15、RC-16、RC-17)', () => {
 
     t.api.sendCalls.at(-1)?.resolve({ kind: 'rejected', code: 'invalid_body' })
     await settled()
-    expect(t.conversation()).toMatchObject({ peer: carol, draft: '', rejection: null })
+    expect(t.conversation()).toMatchObject({ ref: refOf(carol), draft: '', rejection: null })
 
     await t.opened(bob)
     expect(t.conversation()).toMatchObject({ draft: 'too long', rejection: 'invalid_body', outgoing: [] })

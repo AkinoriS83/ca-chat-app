@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/AkinoriS83/ca-chat-app/server/internal/openapi"
 )
 
 // dave は、テストの中で、登録する訪問者である。
@@ -84,15 +86,12 @@ func TestSignup_RequestCompleteAndLogin(t *testing.T) {
 	var status struct {
 		Authenticated bool `json:"authenticated"`
 		Session       struct {
-			SessionID string `json:"sessionId"`
-			User      struct {
-				Handle      string `json:"handle"`
-				DisplayName string `json:"displayName"`
-			} `json:"user"`
+			SessionID string          `json:"sessionId"`
+			User      openapi.Profile `json:"user"`
 		} `json:"session"`
 	}
 	decodeStrict(t, s.getSession(b.Cookie).Body, &status)
-	if !status.Authenticated || status.Session.SessionID != b.SessionID || status.Session.User.Handle != "Dave_01" || status.Session.User.DisplayName != "Dave D" {
+	if !status.Authenticated || status.Session.SessionID != b.SessionID || status.Session.User != (openapi.Profile{Handle: "Dave_01", DisplayName: "Dave D", Revision: 1}) {
 		t.Fatalf("ログイン中の利用者が違う: %+v", status)
 	}
 }
@@ -452,7 +451,7 @@ func TestSignup_DisplayNameIsStoredAsText(t *testing.T) {
 		if resp.Status != http.StatusOK {
 			t.Fatalf("送信が完了しなかった: %d %s", resp.Status, resp.Body)
 		}
-		if got := aliceConn.next().Message.Sender.DisplayName; got != name {
+		if got := aliceConn.next().Peer.DisplayName; got != name {
 			t.Fatalf("配信の表示名が、入力された通りでない: %q", got)
 		}
 		aliceConn.close()

@@ -1,13 +1,13 @@
 import { useState } from 'react'
 
-import type { PeerSearch } from '../application/model'
+import type { ConversationRef, PeerSearch } from '../application/model'
 import { peerSearchErrorKey } from './catalogKeys'
 import { useCatalog } from './useCatalog'
 
 type Props = {
   search: PeerSearch
-  /** 会話を開いている相手の識別名。 */
-  opened: string | null
+  /** 開いている会話の参照。 */
+  opened: ConversationRef | null
   onFind: (handle: string) => void
   onOpen: () => void
 }
@@ -55,13 +55,27 @@ export function PeerFinder({ search, opened, onFind, onOpen }: Props) {
       )}
       {found && (
         <p className="peer-finder-result" data-testid="found-peer">
-          <span className="found-name">{found.displayName}</span>
-          <span className="user-handle">{`@${found.handle}`}</span>
-          <button type="button" onClick={onOpen} aria-pressed={found.handle === opened}>
+          <span className="found-name">{found.peer.displayName}</span>
+          <span className="user-handle">{`@${found.peer.handle}`}</span>
+          <button type="button" onClick={onOpen} aria-pressed={isOpened(found, opened)}>
             {t('peerFinder.open')}
           </button>
         </p>
       )}
     </nav>
   )
+}
+
+/**
+ * 特定した相手との会話を、開いているかを返す。成立した会話は、会話の識別子で、成立していない会話は、識別名で比べる
+ * (C-40)。
+ */
+function isOpened(found: NonNullable<PeerSearch['found']>, opened: ConversationRef | null): boolean {
+  if (opened === null) {
+    return false
+  }
+  if (found.conversation) {
+    return opened.kind === 'established' && opened.conversationId === found.conversation.conversationId
+  }
+  return opened.kind === 'pending' && opened.peer.handle === found.peer.handle
 }

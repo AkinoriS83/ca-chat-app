@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import { ChatApp, RECONNECT_DELAYS_MS } from './chatApp'
-import type { Presence, UserProfile } from './model'
-import type { PeerPresence } from './port/realtimeChannel'
+import type { Presence, Profile } from './model'
+import type { ConversationPresence } from './port/realtimeChannel'
 import {
   FakeAccountApi,
   FakeAuthApi,
@@ -16,8 +16,11 @@ import {
   alice,
   bob,
   carol,
+  conversationWith,
   delivery,
   entry,
+  foundPeer,
+  listing,
   message,
   sessionOf,
   settled,
@@ -43,9 +46,11 @@ function setup() {
     languageStore: new FakeDisplayLanguageStore(),
   })
   const latest = () => realtime.latest.listener
-  const presences = (): Record<string, Presence> => Object.fromEntries(app.getState().presences)
+  // 保持する内容を、相手の識別名ごとに読む(キーは、会話の識別子である。C-34。テストの識別子は、conv-alice-<相手>)。
+  const presences = (): Record<string, Presence> =>
+    Object.fromEntries([...app.getState().presences].map(([id, p]) => [id.replace('conv-alice-', ''), p]))
 
-  async function signIn(user: UserProfile = alice): Promise<void> {
+  async function signIn(user: Profile = alice): Promise<void> {
     if (app.getState().session.kind === 'checking') {
       app.start()
       auth.sessionCalls.at(-1)?.resolve({ kind: 'signedOut' })
@@ -57,18 +62,25 @@ function setup() {
   }
 
   /** ログインし、知らせ(プレゼンスの一覧)を受け、一覧の先頭を取得し終えた状態にする。 */
-  async function online(ready: PeerPresence[], user: UserProfile = alice): Promise<void> {
+  async function online(ready: ConversationPresence[], user: Profile = alice): Promise<void> {
     await signIn(user)
-    latest().onReady(ready)
-    api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: [entry(bob, 1, 0)], nextCursor: null })
+    realtime.latest.ready(ready)
+    api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: listing([entry(bob, 1, 0)]), nextCursor: null })
     await settled()
   }
 
   return { app, auth, api, realtime, timer, latest, presences, signIn, online }
 }
 
-const online = (handle: string): PeerPresence => ({ handle, presence: 'online' })
-const offline = (handle: string): PeerPresence => ({ handle, presence: 'offline' })
+/** alice と、その識別名の相手との会話の、プレゼンス(会話の識別子で示す。PF-14)。 */
+const online = (handle: string): ConversationPresence => ({
+  conversationId: conversationWith({ handle, displayName: handle }),
+  presence: 'online',
+})
+const offline = (handle: string): ConversationPresence => ({
+  conversationId: conversationWith({ handle, displayName: handle }),
+  presence: 'offline',
+})
 
 describe('プレゼンスの保持(C-34)', () => {
   it('PS-10: 知らせを受ける前は、どの相手のプレゼンスも、保持しない', async () => {
@@ -85,7 +97,7 @@ describe('プレゼンスの保持(C-34)', () => {
     expect(t.presences()).toEqual({ bob: 'online', carol: 'offline' })
   })
 
-  it('PS-09: 配信で、その識別名の分を、届いた通りに改める。一覧と会話にない相手の分も、保持する', async () => {
+  it('PS-09: 配信で、その会話の識別子の分を、届いた通りに改める。一覧と会話にない相手の分も、保持する', async () => {
     const t = setup()
     await t.online([online('bob')])
 
@@ -125,7 +137,7 @@ describe('プレゼンスの保持(C-34)', () => {
     expect(t.presences().bob).toBe('offline')
 
     t.app.findPeer('carol')
-    t.api.peerCalls.at(-1)?.resolve({ kind: 'found', peer: carol })
+    t.api.peerCalls.at(-1)?.resolve(foundPeer(carol))
     await settled()
     t.app.openFoundPeer()
     t.latest().onPresence(online('bob'))
@@ -139,7 +151,7 @@ describe('プレゼンスの保持(C-34)', () => {
     const before = t.app.getState().presences
 
     t.latest().onMessage(delivery([alice, carol], message(2, carol)))
-    t.app.openConversation('bob')
+    t.app.openConversation(conversationWith(bob))
     t.app.loadMoreConversations()
     await settled()
 
@@ -157,7 +169,7 @@ describe('切断と復帰(C-34、PS-14)', () => {
     expect(t.presences()).toEqual({ bob: 'online', carol: 'online', erin: 'offline' })
 
     // 切断中に、bob はオフラインに、dave は、会話が成立して、オンラインになった。carol は、一覧から外れた。
-    t.latest().onReady([offline('bob'), online('dave'), offline('erin')])
+    t.realtime.latest.ready([offline('bob'), online('dave'), offline('erin')])
 
     expect(t.presences()).toEqual({ bob: 'offline', dave: 'online', erin: 'offline' })
   })
@@ -169,7 +181,7 @@ describe('切断と復帰(C-34、PS-14)', () => {
 
     previous.onClosed(false)
     previous.onPresence(offline('bob'))
-    previous.onReady([offline('bob')])
+    previous.onReady(alice, [offline('bob')])
 
     expect(t.presences()).toEqual({ bob: 'online' })
   })
@@ -197,7 +209,7 @@ describe('切断と復帰(C-34、PS-14)', () => {
       return list(sessionId, cursor)
     }
 
-    t.latest().onReady([offline('bob')])
+    t.realtime.latest.ready([offline('bob')])
 
     expect(atCatchUp).toEqual({ bob: 'offline' })
   })

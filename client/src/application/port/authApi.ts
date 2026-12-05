@@ -1,9 +1,10 @@
-import type { DisplayLanguage, InputField, RejectionCode, UserProfile } from '../model'
+import type { DisplayLanguage, InputField, Profile, RejectionCode } from '../model'
 
 /** ログイン状態。sessionId は、ログイン状態の識別子である(ADR-014)。資格は、含まない。 */
 export type SessionInfo = {
   sessionId: string
-  user: UserProfile
+  /** 本人のプロフィール(ADR-049)。 */
+  user: Profile
 }
 
 /** 「現在のログイン状態を確かめる」の結果。 */

@@ -2,8 +2,8 @@
 import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import type { DisplayLanguage, EntryCredential, UserProfile } from '../application/model'
-import { FakeDisplayLanguageStore, alice, bob, message, sessionOf } from '../application/testPorts'
+import type { DisplayLanguage, EntryCredential, Profile } from '../application/model'
+import { FakeDisplayLanguageStore, alice, bob, foundPeer, message, sessionOf } from '../application/testPorts'
 import { formatDateTime } from './dateTime'
 import { displayLanguages, happen, renderApp, textsOf } from './testSupport'
 import type { AppContext } from './testSupport'
@@ -36,18 +36,18 @@ async function atLogin(context: AppContext): Promise<void> {
   await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedOut' }))
 }
 
-async function signedIn(context: AppContext, user: UserProfile = alice): Promise<void> {
+async function signedIn(context: AppContext, user: Profile = alice): Promise<void> {
   await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: sessionOf(user) }))
-  await happen(() => context.realtime.latest.listener.onReady([]))
+  await happen(() => context.realtime.latest.ready([], user))
 }
 
 /** alice として、bob との会話を開き、履歴を取得し終えた状態にする。 */
-async function openConversation(context: AppContext, history = [message(1, bob, 'hello')], peer: UserProfile = bob): Promise<void> {
+async function openConversation(context: AppContext, history = [message(1, bob, 'hello')], peer: Profile = bob): Promise<void> {
   await signedIn(context)
   await happen(() => context.app.findPeer(peer.handle))
-  await happen(() => context.api.peerCalls.at(-1)?.resolve({ kind: 'found', peer }))
+  await happen(() => context.api.peerCalls.at(-1)?.resolve(foundPeer(peer)))
   await happen(() => context.app.openFoundPeer())
-  await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: history, hasOlder: false }))
+  await happen(() => context.api.historyCalls.at(-1)?.resolve({ kind: 'loaded', messages: history, hasOlder: false, conversation: null }))
 }
 
 /** 選択肢が、2つとも、その言語自身の名前で示され、端末の表示言語が、押された状態であることを確かめる。 */
@@ -398,7 +398,7 @@ describe.each(displayLanguages)('表示言語を選ぶ(UC-36。最初の表示�
     ['要素の形の記述', '<b>bold</b><img src=x onerror="alert(1)">'],
     ['文言と同じ形の記述', '{name} との会話 Conversation with {name}'],
   ])('ML-10: %s を含む表示名を、会話の名前と、画面に、入力された通りに示す', async (_name, displayName) => {
-    const peer: UserProfile = { handle: 'mallory', displayName }
+    const peer: Profile = { handle: 'mallory', displayName, revision: 1 }
     const context = render(language)
     await openConversation(context, [message(1, peer, 'hello')], peer)
 
@@ -430,7 +430,7 @@ describe.each(displayLanguages)('表示言語を選ぶ(UC-36。最初の表示�
   })
 
   it('ML-10: ログイン中の利用者の、表示名と識別名を、入力された通りに示す。見出しの語は、利用者の表示と分けて示す', async () => {
-    const user: UserProfile = { handle: 'Alice_01', displayName: '{name} <b>$&</b>' }
+    const user: Profile = { handle: 'Alice_01', displayName: '{name} <b>$&</b>', revision: 1 }
     const context = render(language)
     await signedIn(context, user)
 

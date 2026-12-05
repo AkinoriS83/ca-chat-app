@@ -7,7 +7,13 @@ import { historyRejectionKey } from './catalogKeys'
 import { useCatalog } from './useCatalog'
 
 type Props = {
+  /** 本人のプロフィール(自分のメッセージの、送信者の表示名)。 */
   self: UserProfile
+  /**
+   * 相手のプロフィール。成立した会話は、保持する相手のプロフィールから、成立していない会話は、参照から引いたもの
+   * (DD-24)。成立した会話で、保持していなければ、null。
+   */
+  peer: UserProfile | null
   conversation: Conversation
   /** 相手のプレゼンス。保持していなければ、null(示さない。PS-10)。 */
   presence: Presence | null
@@ -21,11 +27,12 @@ type Props = {
 /**
  * 会話。メッセージを、連番の順に示す。その後ろに、送信中と、送信できなかったメッセージを示す。
  * メッセージの並びの前に、より古いメッセージを取得する手段か、ないことを示す。
- * 相手は、表示名に、識別名を併せて示す(RL-D6)。
+ * 相手は、表示名に、識別名を併せて示す(RL-D6)。相手の表示と、メッセージの送信者の表示名は、示すたびに、
+ * 保持するプロフィールから引く(DD-24、PF-09)。
  * 相手のプレゼンスは、見出しの横(見出しの要素の外)に示す。見出しの名前を、状態によって変えないためである。
  */
-export function ConversationView({ self, conversation, presence, onResend, onRetryHistory, onLoadOlder }: Props) {
-  const { peer, history, historyRejection, messages, outgoing, older, catchUpRejection } = conversation
+export function ConversationView({ self, peer, conversation, presence, onResend, onRetryHistory, onLoadOlder }: Props) {
+  const { history, historyRejection, messages, outgoing, older, catchUpRejection } = conversation
   const listRef = useRef<HTMLDivElement>(null)
   const { t } = useCatalog()
 
@@ -55,11 +62,11 @@ export function ConversationView({ self, conversation, presence, onResend, onRet
 
   return (
     // 会話の名前には、相手の表示名を、文字として差し込む。値の中の記述は、解釈されない(ML-10)。
-    <section className="conversation" aria-label={t('conversation.label', { name: peer.displayName })}>
+    <section className="conversation" aria-label={t('conversation.label', { name: peer?.displayName ?? '' })}>
       <div className="conversation-header">
         <h2 className="conversation-peer" data-testid="conversation-peer">
-          <span>{peer.displayName}</span>
-          <span className="user-handle">{`@${peer.handle}`}</span>
+          <span>{peer?.displayName}</span>
+          {peer && <span className="user-handle">{`@${peer.handle}`}</span>}
         </h2>
         {presence !== null && <PresenceLabel presence={presence} />}
       </div>
@@ -96,7 +103,11 @@ export function ConversationView({ self, conversation, presence, onResend, onRet
         {!empty && (
           <ol className="message-list" aria-label={t('conversation.messagesLabel')}>
             {messages.map((message) => (
-              <MessageItem key={message.seq} message={message} own={message.sender.handle === self.handle} />
+              <MessageItem
+                key={message.seq}
+                message={message}
+                senderName={message.own ? self.displayName : (peer?.displayName ?? '')}
+              />
             ))}
             {outgoing.map((item) => (
               <OutgoingItem key={item.sendId} outgoing={item} onResend={onResend} />

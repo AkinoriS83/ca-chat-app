@@ -29,7 +29,7 @@ paths:
 ## domain
 
 - 規則を通してしか作れない型(`Body`、`SendID`、`DirectPair`、`Contact`、`Handle`、`DisplayName`、`Secret`)は、中の値を、パッケージの外から直接には作れない形にする。
-- 作る関数は、2種類ある。規則を確かめる関数(`NewBody`、`ParseSendID`、`NewDirectPair`、`NewContact`、`NewHandle`、`NewDisplayName`、`NewSecret`、`ParseDisplayLanguage`、`ParseHistoryPosition`、`ParseHistoryAfterPosition`、`ParseConversationListPosition`)と、保管した値から、検証せずに組み立てる復元用の関数(`RestoreBody`、`RestoreSendID`、`RestoreContact`、`RestoreHandle`、`RestoreDisplayName`)である。復元用の関数は、ポートを実装する adapter が、保管した値から組み立てる必要が、現にある型にだけ置く。テストのためだけには、加えない(OBS-016)。`Secret` には、置かない(保管するのは、`SecretHash` である)。
+- 作る関数は、2種類ある。規則を確かめる関数(`NewBody`、`ParseSendID`、`NewDirectPair`、`NewContact`、`NewHandle`、`NewDisplayName`、`NewSecret`、`ParseDisplayLanguage`、`ParseHistoryPosition`、`ParseHistoryAfterPosition`、`ParseConversationListPosition`、`ParseConversationID`)と、保管した値から、検証せずに組み立てる復元用の関数(`RestoreBody`、`RestoreSendID`、`RestoreDirectPair`、`RestoreContact`、`RestoreHandle`、`RestoreDisplayName`)である。復元用の関数は、ポートを実装する adapter が、保管した値から組み立てる必要が、現にある型にだけ置く。テストのためだけには、加えない(OBS-016)。`Secret` には、置かない(保管するのは、`SecretHash` である)。
 - 取得を始める位置(`HistoryPosition`、`HistoryAfterPosition`、`ConversationListPosition`)は、中の値を、そのまま持つ型とする。規則は、要求の文字列を読む関数(`ParseHistoryPosition`、`ParseHistoryAfterPosition`、`ParseConversationListPosition`)だけが持ち、呼ぶのは、usecase だけである。ポートを実装する adapter と、そのテストは、位置の値を、そのまま組み立てる(読んだ後の値は、どの値でも、取得の範囲を狭めるだけであるため。規則を通してしか作れない型にすると、adapter のテストが、位置を作るために、規則を確かめる関数を呼ぶことになり、下の「adapter」の例外が増える。OBS-045)。
 - 対応する言語(`DisplayLanguage`)は、ゼロ値を、対応する言語にしない。`ParseDisplayLanguage` は、失敗を返さず、対応する言語でない指定を、既定の言語にする(ML-D5)。文字列にする操作と、復元用の関数は、置かない(記録にも、保管先にも、出力しないためである。ML-20、ML-21)。
 - 秘密の型(`Secret`)は、文字列にする操作(`String`、`GoString`)で、伏せた文字列を返す。値は、`Expose` でだけ取り出す。呼ぶのは、秘密を計算に渡す箇所と、一覧と照合する箇所に限る。
@@ -45,10 +45,10 @@ paths:
   - 生成したコードが、ハンドラーを呼ぶ前に、要求の指定の復号に失敗する場合(同じ名前のクエリが複数ある、など)、`httpapi` は、そこで拒否せずに、形式に合わない印(`Malformed`)を付けて、ユースケースを呼ぶ(`handleParamError`。呼ぶユースケースは、要求が当たった経路と、指定の名前の組で選ぶ)。クエリの指定を持つ操作を加えたときは、ここに加える。
 - **資格**(ログイン状態を示す資格、確認、再設定、変更のための資格)は、ログイン状態と、3種類の申し込みを保持するポート(置き換えのトランザクションの中で、使用済みにする操作を含む)と、案内を送るポートに渡すほかには、使わない。ユースケースの出力(新しく与えた資格を含む、`LoginOutput` を除く)、拒否、エラー、出来事の記録に、資格と秘密を含めない(ADR-019)。
 - **出来事の記録**は、usecase が、記録のポート(`EventRecorder`)を呼んで行う(ADR-021)。出来事は、すべて、`attempt`(`usecase/attempt.go`)を通して記録する。エラーを返す、公開するメソッドは、最初に `begin` で `attempt` を作り、戻るときに、`finish` を `defer` で呼ぶ。`finish` を通さないメソッドが返したエラーは、どこにも記録されない。公開するメソッドを加えたときは、`usecase/recording_test.go` の一覧に加える。
-  - 操作を完了とし、エラーを戻り値にしない場合(ログアウトと、ログインし直しの中で、プレゼンスの変化を届ける手順が失敗した場合)は、`attempt` の `failed` で、その手順の名前(`announce presence`)で記録する。操作の名前では、記録しない(完了した操作が、完了できなかったと読めるためである)。
+  - 操作を完了とし、エラーを戻り値にしない場合(ログアウトと、ログインし直しの中で、プレゼンスの変化を届ける手順が失敗した場合。プロフィールの保存の後に、変更を届ける宛先を読めなかった場合。会話の成立のときに、参加者を読み直せなかった場合)は、`attempt` の `failed` で、その手順の名前(`announce presence`、`deliver profile`、`reload participants`)で記録する。操作の名前では、記録しない(完了した操作が、完了できなかったと読めるためである)。
 - **公開しない手順**を、複数のユースケースが共に使う場合は、main が1つ作り、ユースケースに渡す(`SessionGate`、`PresenceAnnouncer`、`Reauthenticator`)。手順は、公開せず、adapter からは、呼べない。
 - 時刻は、`Clock` のポートから得て、ほかのポートに、引数で渡す。期限と上限の判定を、保管先の時刻や、adapter が読んだ時刻に、頼らない。
-- 復元用の関数(`RestoreBody`、`RestoreSendID`、`RestoreContact`、`RestoreHandle`、`RestoreDisplayName`)を、usecase から呼ばない。呼ぶのは、ポートを実装する adapter と、テスト用のポートの実装だけとする。確かめるには、`grep -rn 'Restore' server/internal/application/usecase/*.go | grep -v _test` を使う(出力は、ない)。
+- 復元用の関数(`RestoreBody`、`RestoreSendID`、`RestoreDirectPair`、`RestoreContact`、`RestoreHandle`、`RestoreDisplayName`)を、usecase から呼ばない。呼ぶのは、ポートを実装する adapter と、テスト用のポートの実装だけとする。確かめるには、`grep -rn 'Restore' server/internal/application/usecase/*.go | grep -v _test` を使う(出力は、ない)。
 - トランザクションの関数(`Transactor.InTransaction`、`InSignupTransaction`、`InAccountTransaction` に渡す関数)の中で、渡された操作(`ConversationWriter`、`SignupWriter`、`AccountWriter`)のほかに、ポートを呼ばない。配信、接続を閉じること、変化を届けること、計数を戻すことは、トランザクションのポートから戻った後に呼ぶ。置き換えのトランザクションは、最初に、`AccountWriter.SerializeReplacements` を呼ぶ(ADR-044)。
   - 置き換えの確定の後に行う手順がエラーになっても、操作は、完了とする。その手順の名前(`announce presence`、`reset login failures`)で、`attempt` の `failed` で記録する。
 - ログの標準ライブラリは、使わない。記録は、上の通り、ポートを通す。
@@ -67,9 +67,9 @@ paths:
 
 - ポートを実装する adapter から、domain の規則(`NewBody`、`ParseSendID`、`NewDirectPair` など)を呼ばない。domain を使うのは、型の受け渡しと、保管した値からの組み立てに限る。
   - 例外は、2つである(ADR-020)。
-    1. adapter のテストが、ポートに渡す入力を用意するために、ほかに作る手段がない値を作る関数を呼ぶこと。当たるのは、`NewDirectPair`(`postgres` のテスト)と、`NewSecret`(`argon2id`、`commonsecrets` のテスト)である。復元用の関数がある型(本文、送信の識別子、連絡先、識別名、表示名)は、テストでも、復元用の関数で作る。
+    1. adapter のテストが、ポートに渡す入力を用意するために、ほかに作る手段がない値を作る関数を呼ぶこと。当たるのは、`NewSecret`(`argon2id`、`commonsecrets` のテスト)である。復元用の関数がある型(本文、送信の識別子、会話の参加者の組、連絡先、識別名、表示名)は、テストでも、復元用の関数で作る。
     2. ポートを実装する adapter が、保持する状態の要素ごとに、既にある domain の値についての判定を呼ぶこと。当たるのは、`wsdelivery` が、保持したログイン状態について呼ぶ、`Session.ValidAt` と、猶予の間にある接続について呼ぶ、`domain.CountsAfterEnd` の2つである(ADR-039)。加える場合は、ADR-020 の条件を、レビューで確かめる。
-  - 確かめるには、`grep -rn 'domain\.\(New\|Parse\)' server/internal/adapter` を使う。出力は、テストのファイルの、上の3箇所だけになる。規則を確かめる関数を domain に加えたときは、本書の列挙に加える。
+  - 確かめるには、`grep -rn 'domain\.\(New\|Parse\)' server/internal/adapter` を使う。出力は、テストのファイルの、上の2箇所だけになる。規則を確かめる関数を domain に加えたときは、本書の列挙に加える。
 - adapter が自分でインターフェイスを定義して、他の adapter を受け取る形を、作らない(import を伴わずに、層を飛ばす経路になる)。
 - 同じ変換が、複数の adapter に要ることがある(メッセージを通信の形式にする変換は、`httpapi` と `wsdelivery` にある。拒否の応答を書く処理、資格を載せる Cookie の名前、送信元の取り出しは、`httpapi` と `wsaccept` にある)。これは、規則の帰結であり、他の adapter の関数を使う近道を、取らない。それぞれに書き、食い違いは、`cmd/server` のテストで検出する。共有のためのパッケージを加えたくなった場合は、開発者に相談する。
 - ポートを実装する adapter は、外部の相手が返したエラーを、そのまま内側へ返さない。行の内容や、宛先を含まない形に、作り直して返す。保管先は、操作の名前と SQLSTATE だけを持つエラー(`postgres.OpError`)、案内の送信は、操作の名前と、SMTP の応答の番号だけを持つエラー(`smtpmail.SendError`)である。返したエラーの文言は、usecase が、出来事として記録する(ADR-021)。この形を、保つ。

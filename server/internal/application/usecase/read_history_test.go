@@ -28,28 +28,37 @@ func TestRead_ReturnsMessagesInOrderWithSenders(t *testing.T) {
 		}
 	}
 
-	// どちらが開いても、同じ会話の、同じ履歴を得る。
-	for _, in := range []ReadHistoryInput{{Actor: as("alice"), Peer: "bob"}, {Actor: as("bob"), Peer: "alice"}} {
-		out, err := f.reader.Read(ctx, in)
+	// どちらが開いても、同じ会話の、同じ履歴を得る。送信者が、自分かどうかは、読んだ利用者ごとに作る(PF-15)。
+	conv := string(f.conversationOf(t, alice.ID, bob.ID))
+	for _, tt := range []struct {
+		in       ReadHistoryInput
+		firstOwn bool
+		peer     ProfileView
+	}{
+		{ReadHistoryInput{Actor: as("alice"), Peer: "bob"}, true, ProfileView{Handle: "bob", DisplayName: "Bob", Revision: 1}},
+		{ReadHistoryInput{Actor: as("bob"), Peer: "alice"}, false, ProfileView{Handle: "alice", DisplayName: "Alice", Revision: 1}},
+	} {
+		out, err := f.reader.Read(ctx, tt.in)
 		if err != nil {
 			t.Fatal(err)
+		}
+		// ADR-048、ADR-049: 成立した会話の応答は、会話の識別子と、相手のプロフィールを運ぶ。
+		if !out.Established || out.ConversationID != conv || out.Peer != tt.peer {
+			t.Fatalf("会話と相手が違う: %+v", out)
 		}
 		if len(out.Messages) != 2 {
 			t.Fatalf("メッセージの数が違う: %d", len(out.Messages))
 		}
 		first, second := out.Messages[0], out.Messages[1]
-		if first.Seq != 1 || first.Body != "one" || first.SenderHandle != "alice" || first.SenderDisplayName != "Alice" {
+		if first.Seq != 1 || first.Body != "one" || first.Own != tt.firstOwn || first.ConversationID != conv {
 			t.Fatalf("1通目が違う: %+v", first)
 		}
-		if second.Seq != 2 || second.Body != "two" || second.SenderHandle != "bob" || second.SenderDisplayName != "Bob" {
+		if second.Seq != 2 || second.Body != "two" || second.Own == tt.firstOwn || second.ConversationID != conv {
 			t.Fatalf("2通目が違う: %+v", second)
 		}
 		// ADR-036: 送信の識別子は、送信者が誰であっても含める。
 		if first.SendID != sendID1 || second.SendID != sendID2 {
 			t.Fatalf("送信の識別子が違う: %q, %q", first.SendID, second.SendID)
-		}
-		if first.Participants[0] != "alice" || first.Participants[1] != "bob" {
-			t.Fatalf("参加者が違う: %v", first.Participants)
 		}
 		if !first.SentAt.Equal(f.store.now) {
 			t.Fatalf("送信の日時が違う: %v", first.SentAt)
@@ -67,6 +76,10 @@ func TestRead_UnestablishedConversation_ReturnsEmptyWithoutEstablishing(t *testi
 
 	if out.Messages == nil || len(out.Messages) != 0 {
 		t.Fatalf("空の一覧ではない: %#v", out.Messages)
+	}
+	// ADR-048: 成立していない会話の応答は、会話の識別子と、相手のプロフィールを運ばない。
+	if out.Established || out.ConversationID != "" || out.Peer != (ProfileView{}) {
+		t.Fatalf("成立していない会話の応答が、会話を運んだ: %+v", out)
 	}
 	if len(f.store.conversations) != 0 || len(f.store.calls) != 0 {
 		t.Fatal("履歴の取得で、会話を成立させた")

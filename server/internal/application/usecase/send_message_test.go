@@ -26,13 +26,12 @@ func TestSend_StoresAndDelivers(t *testing.T) {
 	}
 
 	want := MessageView{
-		Participants:      []string{"alice", "bob"}, // 識別名の昇順。識別子の順(bob、alice)ではない
-		Seq:               1,
-		SenderHandle:      "alice",
-		SenderDisplayName: "Alice",
-		SendID:            sendID1, // ADR-036
-		Body:              "hello",
-		SentAt:            f.store.now,
+		ConversationID: string(f.conversationOf(t, alice.ID, bob.ID)), // ADR-048
+		Seq:            1,
+		Own:            true,    // 送信した利用者への応答(PF-15)
+		SendID:         sendID1, // ADR-036
+		Body:           "hello",
+		SentAt:         f.store.now,
 	}
 	if !reflect.DeepEqual(out.Message, want) {
 		t.Fatalf("出力が違う:\n got %+v\nwant %+v", out.Message, want)
@@ -82,11 +81,11 @@ func TestSend_BothDirectionsShareOneConversation(t *testing.T) {
 	if first.Message.Seq != 1 || second.Message.Seq != 2 {
 		t.Fatalf("連番が違う: %d, %d", first.Message.Seq, second.Message.Seq)
 	}
-	if !reflect.DeepEqual(second.Message.Participants, []string{"alice", "bob"}) {
-		t.Fatalf("参加者が違う: %v", second.Message.Participants)
+	if second.Message.ConversationID != first.Message.ConversationID {
+		t.Fatalf("会話が違う: %q, %q", first.Message.ConversationID, second.Message.ConversationID)
 	}
-	if second.Message.SenderHandle != "bob" || second.Message.SenderDisplayName != "Bob" {
-		t.Fatalf("送信者が違う: %+v", second.Message)
+	if !second.Message.Own {
+		t.Fatalf("送信した利用者への応答が、自分のメッセージでない: %+v", second.Message)
 	}
 }
 
@@ -228,7 +227,7 @@ func TestSend_SameSendIDFromAnotherSender_IsAnotherMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if out.Message.Seq != 2 || out.Message.Body != "from bob" || out.Message.SenderHandle != "bob" {
+	if out.Message.Seq != 2 || out.Message.Body != "from bob" || !out.Message.Own {
 		t.Fatalf("別のメッセージとして保管されていない: %+v", out.Message)
 	}
 	if len(f.delivery.deliveries) != 2 {

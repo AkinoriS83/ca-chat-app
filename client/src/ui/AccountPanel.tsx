@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react'
 
-import type { AccountState } from '../application/model'
+import type { AccountState, ProfileChanges, UserProfile } from '../application/model'
+import { ProfileForm } from './ProfileForm'
 import { contactChangeRequestErrorKey, secretChangeErrorKey } from './catalogKeys'
 import { useCatalog } from './useCatalog'
 
 type Props = {
   account: AccountState
+  /** 本人のプロフィール(C-42)。 */
+  user: UserProfile
+  onSaveProfile: (changes: ProfileChanges) => void
   onClose: () => void
   onRetryContact: () => void
   onChangeSecret: (currentSecret: string, secret: string) => void
@@ -13,10 +17,18 @@ type Props = {
 }
 
 /**
- * アカウントの画面(C-36)。右の列に、会話の代わりに示す。現在の連絡先、秘密の変更、連絡先の変更の申し込みを、
- * この順に並べる。連絡先は、本人にだけ示す(SC-23)。確認を待っている連絡先は、示さない。
+ * アカウントの画面(C-36)。右の列に、会話の代わりに示す。プロフィールの編集(DD-01)、現在の連絡先、秘密の変更、
+ * 連絡先の変更の申し込みを、この順に並べる。連絡先は、本人にだけ示す(SC-23)。確認を待っている連絡先は、示さない。
  */
-export function AccountPanel({ account, onClose, onRetryContact, onChangeSecret, onRequestContactChange }: Props) {
+export function AccountPanel({
+  account,
+  user,
+  onSaveProfile,
+  onClose,
+  onRetryContact,
+  onChangeSecret,
+  onRequestContactChange,
+}: Props) {
   const { t } = useCatalog()
 
   return (
@@ -33,6 +45,7 @@ export function AccountPanel({ account, onClose, onRetryContact, onChangeSecret,
           {t('contactChangeConfirm.done')}
         </p>
       )}
+      <ProfileForm user={user} action={account.profileSave} onSave={onSaveProfile} />
       <section className="account-section">
         <h3>{t('ownContact.label')}</h3>
         {account.contact.status === 'loading' && <p role="status">{t('ownContact.loading')}</p>}

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { ConversationEntry, Message } from '../application/model'
-import { alice, bob, carol, entry, message, sessionOf } from '../application/testPorts'
+import { alice, bob, carol, entry, listing, message, sessionOf, targetOf } from '../application/testPorts'
 import { formatDateTime } from './dateTime'
 import { displayLanguages, happen, renderApp, textsOf } from './testSupport'
 import type { AppContext } from './testSupport'
@@ -19,13 +19,13 @@ const listed = [entry(carol, 2, 2_000_000), entry(bob, 5, 1_000_000)]
 async function signedIn(preferred = ['ja']): Promise<AppContext> {
   const context = renderApp(null, { preferred })
   await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: sessionOf(alice) }))
-  await happen(() => context.realtime.latest.listener.onReady([]))
+  await happen(() => context.realtime.latest.ready([]))
   return context
 }
 
 async function withList(entries: ConversationEntry[] = listed, nextCursor: string | null = null, preferred = ['ja']): Promise<AppContext> {
   const context = await signedIn(preferred)
-  await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries, nextCursor }))
+  await happen(() => context.api.conversationCalls.at(-1)?.resolve({ kind: 'loaded', entries: listing(entries), nextCursor }))
   return context
 }
 
@@ -45,7 +45,9 @@ describe('会話の一覧(CH-01、CH-05、CH-07)', () => {
   it('CH-01: 相手の表示名、@ を付けた識別名、最後のメッセージの日時を、新しい順に示す。本文は、示さない', async () => {
     await withList()
 
-    const shown = (e: ConversationEntry) => `${e.peer.displayName}@${e.peer.handle}${formatDateTime('ja', new Date(e.lastMessageAt))}`
+    const peers = [carol, bob]
+    const shown = (e: ConversationEntry, i: number) =>
+      `${peers[i]?.displayName ?? ''}@${peers[i]?.handle ?? ''}${formatDateTime('ja', new Date(e.lastMessageAt))}`
     expect(items()).toEqual(listed.map(shown))
     const time = within(listNav()).getAllByRole('button')[0]?.querySelector('time')
     expect(time?.getAttribute('dateTime')).toBe(listed[0]?.lastMessageAt)
@@ -71,7 +73,7 @@ describe('会話の一覧(CH-01、CH-05、CH-07)', () => {
 
     fireEvent.click(within(listNav()).getByRole('button', { name: '取得し直す' }))
     expect(api.conversationCalls).toHaveLength(2)
-    await happen(() => api.conversationCalls[1]?.resolve({ kind: 'loaded', entries: listed, nextCursor: null }))
+    await happen(() => api.conversationCalls[1]?.resolve({ kind: 'loaded', entries: listing(listed), nextCursor: null }))
     expect(items()).toHaveLength(2)
   })
 
@@ -83,7 +85,7 @@ describe('会話の一覧(CH-01、CH-05、CH-07)', () => {
     expect(api.conversationCalls[1]?.request.cursor).toBe('cursor-1')
     expect(within(listNav()).getByRole<HTMLButtonElement>('button', { name: '続きを取得する' }).disabled).toBe(true)
 
-    await happen(() => api.conversationCalls[1]?.resolve({ kind: 'loaded', entries: [entry({ handle: 'dave', displayName: 'Dave' }, 1, 0)], nextCursor: null }))
+    await happen(() => api.conversationCalls[1]?.resolve({ kind: 'loaded', entries: listing([entry({ handle: 'dave', displayName: 'Dave' }, 1, 0)]), nextCursor: null }))
     expect(items()).toHaveLength(3)
     expect(within(listNav()).queryByRole('button', { name: '続きを取得する' })).toBeNull()
     expect(app.getState().conversations.more).toBe('none')
@@ -111,7 +113,7 @@ describe('一覧から会話を開く(CH-02、CH-09)', () => {
     fireEvent.click(bobItem)
 
     expect(screen.getByRole('region', { name: 'Bob との会話' })).toBeTruthy()
-    expect(api.historyCalls[0]?.request).toEqual({ sessionId: 'session-alice', peer: 'bob', before: null })
+    expect(api.historyCalls[0]?.request).toEqual({ sessionId: 'session-alice', target: targetOf(bob), before: null })
     expect(api.peerCalls).toHaveLength(0)
     expect(bobItem.getAttribute('aria-current')).toBe('true')
     expect(screen.getAllByTestId('conversation-entry')[0]?.getAttribute('aria-current')).toBeNull()
@@ -124,7 +126,7 @@ describe('一覧から会話を開く(CH-02、CH-09)', () => {
       throw new Error('項目がない')
     }
     fireEvent.click(bobItem)
-    await happen(() => api.historyCalls[0]?.resolve({ kind: 'loaded', messages: [], hasOlder: false }))
+    await happen(() => api.historyCalls[0]?.resolve({ kind: 'loaded', messages: [], hasOlder: false, conversation: null }))
     const textbox = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'メッセージ' })
     fireEvent.change(textbox(), { target: { value: 'for bob' } })
 
@@ -145,7 +147,7 @@ describe('遡る取得(CH-10、CH-12、CH-13)', () => {
       throw new Error('項目がない')
     }
     fireEvent.click(bobItem)
-    await happen(() => context.api.historyCalls[0]?.resolve({ kind: 'loaded', messages: history, hasOlder }))
+    await happen(() => context.api.historyCalls[0]?.resolve({ kind: 'loaded', messages: history, hasOlder, conversation: null }))
     return context
   }
 
@@ -158,7 +160,7 @@ describe('遡る取得(CH-10、CH-12、CH-13)', () => {
 
     fireEvent.click(older)
     expect(within(conversation).getByText('履歴を取得しています…')).toBeTruthy()
-    await happen(() => api.historyCalls[1]?.resolve({ kind: 'loaded', messages: [message(1, bob)], hasOlder: false }))
+    await happen(() => api.historyCalls[1]?.resolve({ kind: 'loaded', messages: [message(1, bob)], hasOlder: false, conversation: null }))
 
     expect(screen.getAllByTestId('message')).toHaveLength(51)
     expect(within(conversation).getByText('これより古いメッセージはありません')).toBeTruthy()
@@ -203,7 +205,7 @@ describe('遡る取得(CH-10、CH-12、CH-13)', () => {
     scroll.scrollTop = 120
     // より古い1回分が加わり、高さが 600 増える。
     height = 1600
-    await happen(() => api.historyCalls[1]?.resolve({ kind: 'loaded', messages: [message(1, bob)], hasOlder: false }))
+    await happen(() => api.historyCalls[1]?.resolve({ kind: 'loaded', messages: [message(1, bob)], hasOlder: false, conversation: null }))
 
     expect(scroll.scrollTop).toBe(120 + 600)
   })

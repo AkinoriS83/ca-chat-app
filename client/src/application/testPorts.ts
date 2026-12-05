@@ -1,5 +1,14 @@
 // テスト用の、ポートの実装。application と ui のテストが使う。
-import type { ConversationEntry, DisplayLanguage, EntryCredential, Message, UserProfile } from './model'
+import type {
+  ConversationEntry,
+  ConversationRef,
+  DisplayLanguage,
+  EntryCredential,
+  Message,
+  Profile,
+  ProfileChanges,
+  UserProfile,
+} from './model'
 import type {
   AuthApi,
   CommandResult,
@@ -12,17 +21,19 @@ import type {
 import type {
   ChatApi,
   ConversationListResult,
+  ConversationTarget,
   FindPeerResult,
   HistoryResult,
   NewerResult,
   SendRequest,
   SendResult,
 } from './port/chatApi'
-import type { AccountApi, OwnContactResult } from './port/accountApi'
+import type { AccountApi, OwnContactResult, ProfileSaveResult } from './port/accountApi'
 import type { DisplayLanguageStore } from './port/displayLanguageStore'
 import type { EntryLink } from './port/entryLink'
 import type { LanguagePreferences } from './port/languagePreferences'
 import type {
+  ConversationPresence,
   DeliveredMessage,
   RealtimeChannel,
   RealtimeConnection,
@@ -90,6 +101,7 @@ export class FakeAccountApi implements AccountApi {
     CommandResult
   >[] = []
   readonly confirmCalls: Pending<{ sessionId: string; credential: string }, CommandResult>[] = []
+  readonly profileCalls: Pending<{ sessionId: string; changes: ProfileChanges }, ProfileSaveResult>[] = []
 
   ownContact(sessionId: string): Promise<OwnContactResult> {
     return pend(this.contactCalls, { sessionId })
@@ -106,13 +118,17 @@ export class FakeAccountApi implements AccountApi {
   completeContactChange(sessionId: string, credential: string): Promise<CommandResult> {
     return pend(this.confirmCalls, { sessionId, credential })
   }
+
+  saveProfile(sessionId: string, changes: ProfileChanges): Promise<ProfileSaveResult> {
+    return pend(this.profileCalls, { sessionId, changes })
+  }
 }
 
 export class FakeChatApi implements ChatApi {
   readonly peerCalls: Pending<{ sessionId: string; handle: string }, FindPeerResult>[] = []
-  readonly historyCalls: Pending<{ sessionId: string; peer: string; before: number | null }, HistoryResult>[] = []
+  readonly historyCalls: Pending<{ sessionId: string; target: ConversationTarget; before: number | null }, HistoryResult>[] = []
   /** 位置より後のメッセージの取得(復帰の取得。C-30)。 */
-  readonly afterCalls: Pending<{ sessionId: string; peer: string; after: number }, NewerResult>[] = []
+  readonly afterCalls: Pending<{ sessionId: string; target: ConversationTarget; after: number }, NewerResult>[] = []
   readonly conversationCalls: Pending<{ sessionId: string; cursor: string | null }, ConversationListResult>[] = []
   readonly sendCalls: Pending<SendRequest, SendResult>[] = []
 
@@ -124,12 +140,12 @@ export class FakeChatApi implements ChatApi {
     return pend(this.conversationCalls, { sessionId, cursor })
   }
 
-  listMessages(sessionId: string, peer: string, before: number | null): Promise<HistoryResult> {
-    return pend(this.historyCalls, { sessionId, peer, before })
+  listMessages(sessionId: string, target: ConversationTarget, before: number | null): Promise<HistoryResult> {
+    return pend(this.historyCalls, { sessionId, target, before })
   }
 
-  listMessagesAfter(sessionId: string, peer: string, after: number): Promise<NewerResult> {
-    return pend(this.afterCalls, { sessionId, peer, after })
+  listMessagesAfter(sessionId: string, target: ConversationTarget, after: number): Promise<NewerResult> {
+    return pend(this.afterCalls, { sessionId, target, after })
   }
 
   sendMessage(request: SendRequest): Promise<SendResult> {
@@ -141,13 +157,23 @@ export type FakeConnection = {
   sessionId: string
   listener: RealtimeListener
   closed: boolean
+  /**
+   * 受信を開始できたことを知らせる(C-34、C-42)。self を与えなければ、接続した利用者(ログイン状態の識別子から求める。
+   * alice、bob、carol)の、テストのプロフィールとする。
+   */
+  ready(presences?: ConversationPresence[], self?: Profile): void
 }
 
 export class FakeRealtimeChannel implements RealtimeChannel {
   readonly connections: FakeConnection[] = []
 
   connect(sessionId: string, listener: RealtimeListener): RealtimeConnection {
-    const connection: FakeConnection = { sessionId, listener, closed: false }
+    const connection: FakeConnection = {
+      sessionId,
+      listener,
+      closed: false,
+      ready: (presences = [], self) => listener.onReady(self ?? userOfSession(sessionId), presences),
+    }
     this.connections.push(connection)
     return {
       close: () => {
@@ -265,13 +291,63 @@ export class FakeSendIdSource implements SendIdSource {
   }
 }
 
-export const alice: UserProfile = { handle: 'alice', displayName: 'Alice' }
-export const bob: UserProfile = { handle: 'bob', displayName: 'Bob' }
-export const carol: UserProfile = { handle: 'carol', displayName: 'Carol' }
+/** テストの利用者。プロフィールの番号は、1 とする(登録の完了の後の値。ADR-049)。 */
+export const alice: Profile = { handle: 'alice', displayName: 'Alice', revision: 1 }
+export const bob: Profile = { handle: 'bob', displayName: 'Bob', revision: 1 }
+export const carol: Profile = { handle: 'carol', displayName: 'Carol', revision: 1 }
+
+/** ログイン状態の識別子から、テストの利用者を求める(sessionOf の逆)。 */
+function userOfSession(sessionId: string): Profile {
+  const user = [alice, bob, carol].find((u) => sessionOf(u).sessionId === sessionId)
+  if (!user) {
+    throw new Error(`テストの利用者でない: ${sessionId}`)
+  }
+  return user
+}
 
 /** テストの利用者の、ログイン状態。識別子は、利用者ごとに定まる。 */
-export function sessionOf(user: UserProfile): SessionInfo {
+export function sessionOf(user: Profile): SessionInfo {
   return { sessionId: `session-${user.handle}`, user }
+}
+
+/**
+ * 2人の間の会話の識別子。テストでは、識別名の昇順に、つないだ文字列とする(端末は、会話の識別子を、解釈しない)。
+ * 同じ日時の項目の並び(DD-09)は、この文字列の降順になる。
+ */
+export function conversationIdOf(a: UserProfile, b: UserProfile): string {
+  const [first, second] = [a.handle, b.handle].sort()
+  return `conv-${first ?? ''}-${second ?? ''}`
+}
+
+/** テストの端末の利用者(alice)と、相手との会話の識別子。 */
+export function conversationWith(peer: UserProfile): string {
+  return conversationIdOf(alice, peer)
+}
+
+/** テストの端末の利用者(alice)と、相手との会話を、識別子で指定する(C-40)。 */
+export function targetOf(peer: UserProfile): ConversationTarget {
+  return { kind: 'conversation', conversationId: conversationWith(peer) }
+}
+
+/** テストの端末の利用者(alice)と、相手との、成立した会話の参照(C-40)。 */
+export function refOf(peer: UserProfile): ConversationRef {
+  return { kind: 'established', conversationId: conversationWith(peer) }
+}
+
+/** 相手の特定の結果。成立した会話がある(既定)か、ない(established が偽)か(C-18)。 */
+export function foundPeer(peer: Profile, established = true): FindPeerResult {
+  return { kind: 'found', ...foundOf(peer, established) }
+}
+
+/** 相手の特定の結果として、状態(PeerSearch の found)に示すもの。 */
+export function foundOf(
+  peer: Profile,
+  established = true,
+): { peer: UserProfile; conversation: { conversationId: string; revision: number } | null } {
+  return {
+    peer: { handle: peer.handle, displayName: peer.displayName },
+    conversation: established ? { conversationId: conversationWith(peer), revision: peer.revision } : null,
+  }
 }
 
 /** テストの日時の基準(2026-11-21T03:00:00Z)の、マイクロ秒。 */
@@ -285,14 +361,24 @@ export function microsToText(micros: number): string {
 }
 
 /**
- * メッセージ。送信の日時は、2026-11-21T03:04 の、連番(60で割った余り)の秒とする。sentAt と sentAtMicros は、揃える。
+ * メッセージ。テストの端末の利用者は、alice とする。sender が alice であれば、自分のメッセージ(own)とし、会話は、
+ * bob との会話とする(ほかの相手との会話は、conversationId を与える)。そうでなければ、alice と sender の会話とする。
+ * 送信の日時は、2026-11-21T03:04 の、連番(60で割った余り)の秒とする。sentAt と sentAtMicros は、揃える。
  * 送信の識別子は、与えなければ、端末が作る識別子(send-n)と一致しない値とする。
  */
-export function message(seq: number, sender: UserProfile, body = `message ${seq}`, sendId = `other-${seq}`): Message {
+export function message(
+  seq: number,
+  sender: UserProfile,
+  body = `message ${seq}`,
+  sendId = `other-${seq}`,
+  conversationId?: string,
+): Message {
   const second = seq % 60
+  const own = sender.handle === alice.handle
   return {
     seq,
-    sender: { handle: sender.handle, displayName: sender.displayName },
+    conversationId: conversationId ?? conversationWith(own ? bob : sender),
+    own,
     sendId,
     body,
     sentAt: `2026-11-21T03:04:${String(second).padStart(2, '0')}.000000Z`,
@@ -300,16 +386,46 @@ export function message(seq: number, sender: UserProfile, body = `message ${seq}
   }
 }
 
-/** 一覧の1件。micros は、最後のメッセージの日時の、基準からのマイクロ秒である。 */
+/** 一覧の1件。会話は、alice と peer の会話である(相手は、listing のために覚える)。micros は、最後のメッセージの日時の、基準からのマイクロ秒である。 */
 export function entry(peer: UserProfile, seq: number, micros: number): ConversationEntry {
   const at = baseMicros + micros
-  return { peer, lastMessageSeq: seq, lastMessageAt: microsToText(at), lastMessageAtMicros: at }
+  entryPeers.set(conversationWith(peer), {
+    handle: peer.handle,
+    displayName: peer.displayName,
+    revision: (peer as Partial<Profile>).revision ?? 1,
+  })
+  return { conversationId: conversationWith(peer), lastMessageSeq: seq, lastMessageAt: microsToText(at), lastMessageAtMicros: at }
 }
 
-/** 配信。参加者は、識別名の昇順に並べる。sendId を与えると、メッセージの送信の識別子を、その値にする。 */
-export function delivery(participants: [UserProfile, UserProfile], msg: Message, sendId?: string): DeliveredMessage {
-  const sorted = [...participants].sort((a, b) => (a.handle < b.handle ? -1 : a.handle > b.handle ? 1 : 0))
-  return { participants: sorted, message: sendId === undefined ? msg : { ...msg, sendId } }
+/** entry で作った項目の、会話の相手(listing が、相手のプロフィールを添えるため)。 */
+const entryPeers = new Map<string, Profile>()
+
+/**
+ * 一覧の応答の要素(項目と、相手のプロフィール)。相手は、entry で作った項目の会話の相手である。番号を持たない相手
+ * (テストのファイルで作った利用者)は、番号を 1 とする。
+ */
+export function listing(entries: ConversationEntry[]): { entry: ConversationEntry; peer: Profile }[] {
+  return entries.map((e) => {
+    const peer = entryPeers.get(e.conversationId)
+    if (!peer) {
+      throw new Error(`entry で作っていない項目: ${e.conversationId}`)
+    }
+    return { entry: e, peer }
+  })
+}
+
+/**
+ * 配信。テストの端末の利用者は、alice とする。peer は、alice から見た相手である(participants のうち、alice でない方。
+ * alice を含まなければ、2人目)。メッセージの会話は、2人の会話にする。sendId を与えると、メッセージの送信の識別子を、
+ * その値にする。
+ */
+export function delivery(participants: [Profile, Profile], msg: Message, sendId?: string): DeliveredMessage {
+  const [first, second] = participants
+  const peer = first.handle === alice.handle ? second : second.handle === alice.handle ? first : second
+  return {
+    message: { ...msg, conversationId: conversationIdOf(first, second), sendId: sendId ?? msg.sendId },
+    peer,
+  }
 }
 
 /** 約束(Promise)の結果が、application に届くまで待つ。 */

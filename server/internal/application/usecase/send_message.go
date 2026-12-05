@@ -13,31 +13,35 @@ var errStoredMessageMissing = errors.New("usecase: stored message for duplicate 
 
 // MessageSender は、「メッセージを送る」ユースケースである(UC-09)。
 type MessageSender struct {
-	gate     *SessionGate
-	resolver *peerResolver
-	reader   port.ConversationReader
-	tx       port.Transactor
-	delivery port.MessageDelivery
-	presence port.PresenceDelivery
-	limiter  port.AttemptLimiter
-	rules    domain.LimitRules
-	clock    port.Clock
-	events   port.EventRecorder
+	gate          *SessionGate
+	resolver      *peerResolver
+	conversations *conversationResolver
+	users         port.UserDirectory
+	reader        port.ConversationReader
+	tx            port.Transactor
+	delivery      port.MessageDelivery
+	presence      port.PresenceDelivery
+	limiter       port.AttemptLimiter
+	rules         domain.LimitRules
+	clock         port.Clock
+	events        port.EventRecorder
 }
 
 // NewMessageSender は、MessageSender を作る。
 func NewMessageSender(gate *SessionGate, users port.UserDirectory, reader port.ConversationReader, tx port.Transactor, delivery port.MessageDelivery, presence port.PresenceDelivery, limiter port.AttemptLimiter, rules domain.LimitRules, clock port.Clock, events port.EventRecorder) *MessageSender {
 	return &MessageSender{
-		gate:     gate,
-		resolver: &peerResolver{users: users, reader: reader, limiter: limiter, rules: rules, clock: clock},
-		reader:   reader,
-		tx:       tx,
-		delivery: delivery,
-		presence: presence,
-		limiter:  limiter,
-		rules:    rules,
-		clock:    clock,
-		events:   events,
+		gate:          gate,
+		resolver:      &peerResolver{users: users, reader: reader, limiter: limiter, rules: rules, clock: clock},
+		conversations: &conversationResolver{users: users, reader: reader},
+		users:         users,
+		reader:        reader,
+		tx:            tx,
+		delivery:      delivery,
+		presence:      presence,
+		limiter:       limiter,
+		rules:         rules,
+		clock:         clock,
+		events:        events,
 	}
 }
 
@@ -72,8 +76,41 @@ func (s *MessageSender) Send(ctx context.Context, in SendMessageInput) (out Send
 	if err != nil {
 		return SendMessageOutput{}, err
 	}
-	peer, pair := resolved.user, resolved.pair
+	return s.store(ctx, a, actor, resolved.user, resolved.pair, sendID, body)
+}
 
+// SendToConversation は、会話の識別子で指定した、成立した会話に、メッセージを保管し、配信する(ADR-048)。
+// 拒否は、次の順に判定する。ログイン状態 → 形式 → 会話の識別子の形式 → 会話が見つからない(参加者でない会話を
+// 含む) → 本文 → 送信の識別子の形式 → 別の会話との一致 → 上限(送信の頻度)(DD-17)。相手の特定の上限には、数えない。
+func (s *MessageSender) SendToConversation(ctx context.Context, in SendConversationMessageInput) (out SendMessageOutput, err error) {
+	a := begin(s.events, "send conversation message", in.Source)
+	defer a.finish(ctx, &err)
+
+	_, actor, err := s.gate.verify(ctx, a, in.Actor)
+	if err != nil {
+		return SendMessageOutput{}, err
+	}
+	if in.Malformed {
+		return SendMessageOutput{}, rejected(InvalidInput)
+	}
+	conv, peer, err := s.conversations.resolve(ctx, a, actor, in.Conversation)
+	if err != nil {
+		return SendMessageOutput{}, err
+	}
+	body, err := domain.NewBody(in.Body)
+	if err != nil {
+		return SendMessageOutput{}, rejected(InvalidBody)
+	}
+	sendID, err := domain.ParseSendID(in.SendID)
+	if err != nil {
+		return SendMessageOutput{}, rejected(InvalidInput)
+	}
+	return s.store(ctx, a, actor, peer, conv.Pair, sendID, body)
+}
+
+// store は、相手を定めた後の手順である。送信の頻度を数え、会話を成立させて(既に成立していれば、その会話)、
+// 追記し、配信する。
+func (s *MessageSender) store(ctx context.Context, a *attempt, actor, peer domain.User, pair domain.DirectPair, sendID domain.SendID, body domain.Body) (SendMessageOutput, error) {
 	// 送信の頻度を数える(CH-D4)。ほかの理由による拒否は、ここより前に返り、数えない。
 	// 保管済みのメッセージの送り直しであるかは、追記の中でしか分からないため、先に数え、送り直しであれば、
 	// 数えた1回を戻す。
@@ -122,12 +159,19 @@ func (s *MessageSender) Send(ctx context.Context, in SendMessageInput) (out Send
 		return SendMessageOutput{}, err
 	}
 
-	// 配信は、保管が確定した後に行う。配信の時点で、期限を過ぎたログイン状態による接続には、届かない。
-	s.delivery.Deliver(ctx, s.clock.Now(), []domain.User{actor, peer}, stored)
-	// 会話が成立した場合は、双方の端末に、相手のプレゼンスを届ける(ADR-040)。保管済みのメッセージの送り直しは、
-	// ここを通らない。
+	// 会話が成立した場合は、保管が確定した後に、2人を読み直し、その値で配信する(ADR-049)。成立の前と、成立と
+	// 前後して確定した変更を、配信が運ぶためである。保管済みのメッセージの送り直しは、ここを通らない。
+	deliverActor, deliverPeer := actor, peer
 	if stored.First() {
-		s.presence.Introduce(ctx, s.clock.Now(), actor, peer)
+		deliverActor = s.reload(ctx, a, actor)
+		deliverPeer = s.reload(ctx, a, peer)
+	}
+
+	// 配信は、保管が確定した後に行う。配信の時点で、期限を過ぎたログイン状態による接続には、届かない。
+	s.delivery.Deliver(ctx, s.clock.Now(), []domain.User{deliverActor, deliverPeer}, stored)
+	// 会話が成立した場合は、双方の端末に、相手のプレゼンスを届ける(ADR-040)。
+	if stored.First() {
+		s.presence.Introduce(ctx, s.clock.Now(), stored.ConversationID, actor.ID, peer.ID)
 	}
 
 	view, err := toMessageView(stored, actor, peer)
@@ -135,6 +179,20 @@ func (s *MessageSender) Send(ctx context.Context, in SendMessageInput) (out Send
 		return SendMessageOutput{}, err
 	}
 	return SendMessageOutput{Message: view}, nil
+}
+
+// reload は、会話の成立のときに、参加者を読み直す(ADR-049)。読み直せなかった場合は、保管の前に読んだ値を返す。
+// エラーは、操作を完了としたまま、手順の名前で記録する(届けられなかった変更と同じ扱いになる)。
+func (s *MessageSender) reload(ctx context.Context, a *attempt, before domain.User) domain.User {
+	user, found, err := s.users.FindByID(ctx, before.ID)
+	if err != nil {
+		a.failed(ctx, "reload participants", err)
+		return before
+	}
+	if !found {
+		return before
+	}
+	return user
 }
 
 // completeDuplicate は、重複した送信を扱う(ADR-009、ADR-012)。

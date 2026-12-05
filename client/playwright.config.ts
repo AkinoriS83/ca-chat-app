@@ -69,6 +69,7 @@ export default defineConfig({
         LIMIT_REAUTHENTICATION_FAILURE_PER_USER: unlimited,
         LIMIT_CONTACT_CHANGE_REQUEST_PER_USER: unlimited,
         LIMIT_CONTACT_CHANGE_REQUEST_PER_CONTACT: unlimited,
+        LIMIT_PROFILE_SAVE_PER_USER: unlimited,
       },
       // 起動は、サーバーが標準出力に出す、起動の記録で確かめる(下記)。
       wait: { stdout: /"msg":"server started"/ },

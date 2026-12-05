@@ -17,39 +17,28 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/openapi"
 )
 
-// summaryOf は、配信から、端末が作る一覧の項目を、組み立てる(ADR-032)。自分でない参加者を、相手とする。
-func summaryOf(t *testing.T, ev wsEvent, self string) openapi.ConversationSummary {
-	t.Helper()
-	if len(ev.Profiles) != 2 {
-		t.Fatalf("参加者が2人ではない: %s", ev.Raw)
-	}
-	var peer *openapi.UserProfile
-	for i := range ev.Profiles {
-		if ev.Profiles[i].Handle != self {
-			peer = &ev.Profiles[i]
-		}
-	}
-	if peer == nil {
-		t.Fatalf("自分でない参加者が居ない: %s", ev.Raw)
-	}
-	return openapi.ConversationSummary{Peer: *peer, LastMessageSeq: ev.Message.Seq, LastMessageAt: ev.Message.SentAt}
+// summaryOf は、配信から、端末が作る一覧の項目を、組み立てる(ADR-032、ADR-048、ADR-049)。
+// 会話の識別子は、メッセージから、相手は、届けた相手から見た相手のプロフィール(peer)から得る。
+func summaryOf(ev wsEvent) openapi.ConversationSummary {
+	return openapi.ConversationSummary{ConversationId: ev.Message.ConversationId, Peer: ev.Peer, LastMessageSeq: ev.Message.Seq, LastMessageAt: ev.Message.SentAt}
 }
 
 func requireSummary(t *testing.T, got openapi.ConversationSummary, want openapi.ConversationSummary) {
 	t.Helper()
-	if got.Peer != want.Peer || got.LastMessageSeq != want.LastMessageSeq || !got.LastMessageAt.Equal(want.LastMessageAt) {
+	if got.ConversationId != want.ConversationId || got.Peer != want.Peer || got.LastMessageSeq != want.LastMessageSeq || !got.LastMessageAt.Equal(want.LastMessageAt) {
 		t.Fatalf("一覧の項目が違う:\n got %+v\nwant %+v", got, want)
 	}
 }
 
-func summaryFor(peer openapi.UserProfile, m openapi.Message) openapi.ConversationSummary {
-	return openapi.ConversationSummary{Peer: peer, LastMessageSeq: m.Seq, LastMessageAt: m.SentAt}
+func summaryFor(peer openapi.Profile, m openapi.Message) openapi.ConversationSummary {
+	return openapi.ConversationSummary{ConversationId: m.ConversationId, Peer: peer, LastMessageSeq: m.Seq, LastMessageAt: m.SentAt}
 }
 
+// あらかじめ置く利用者の、プロフィール。番号は、変更していない利用者の値(1)である(ADR-049)。
 var (
-	aliceProfile = openapi.UserProfile{Handle: "alice", DisplayName: "Alice"}
-	bobProfile   = openapi.UserProfile{Handle: "bob", DisplayName: "Bob"}
-	carolProfile = openapi.UserProfile{Handle: "carol", DisplayName: "Carol"}
+	aliceProfile = openapi.Profile{Handle: "alice", DisplayName: "Alice", Revision: 1}
+	bobProfile   = openapi.Profile{Handle: "bob", DisplayName: "Bob", Revision: 1}
+	carolProfile = openapi.Profile{Handle: "carol", DisplayName: "Carol", Revision: 1}
 )
 
 // CH-01: 一覧は、参加する、成立した会話を、最後のメッセージの日時が新しい順に返す。項目は、相手の識別名と表示名、
@@ -113,10 +102,11 @@ func TestConversationList_DeliveryCarriesProfiles(t *testing.T) {
 
 	cases := []struct {
 		name string
+		own  bool
 		send func() openapi.Message
 	}{
-		{"相手から", func() openapi.Message { return s.mustSend("bob", "alice", "from bob") }},
-		{"他の端末から", func() openapi.Message {
+		{"相手から", false, func() openapi.Message { return s.mustSend("bob", "alice", "from bob") }},
+		{"他の端末から", true, func() openapi.Message {
 			resp := s.sendFrom(otherAlice, "bob", "from other tab")
 			if resp.Status != http.StatusOK {
 				t.Fatalf("送信が完了しなかった: %d", resp.Status)
@@ -125,23 +115,24 @@ func TestConversationList_DeliveryCarriesProfiles(t *testing.T) {
 			decodeStrict(t, resp.Body, &out)
 			return out.Message
 		}},
-		{"その端末から", func() openapi.Message { return s.mustSend("alice", "bob", "from this tab") }},
+		{"その端末から", true, func() openapi.Message { return s.mustSend("alice", "bob", "from this tab") }},
 	}
 	for _, c := range cases {
 		sent := c.send()
 		ev := aliceTab.requireNext(sent)
-		if len(ev.Profiles) != 2 || ev.Profiles[0] != aliceProfile || ev.Profiles[1] != bobProfile {
-			t.Fatalf("%s: 参加者が違う: %s", c.name, ev.Raw)
+		// PF-15: 送信者が、届けた相手自身か(own)は、届けた相手ごとに作る。
+		if ev.Peer != bobProfile || ev.Message.Own != c.own {
+			t.Fatalf("%s: 相手か、送信者が違う: %s", c.name, ev.Raw)
 		}
-		fromDelivery := summaryOf(t, ev, "alice")
+		fromDelivery := summaryOf(ev)
 		requireSummary(t, s.mustListFrom(s.as("alice"), "").Conversations[0], fromDelivery)
 	}
 
 	// carol には、届かない(番兵)。
 	sentinel := s.mustSend("bob", "carol", "sentinel")
 	ev := carolTab.requireNext(sentinel)
-	if len(ev.Profiles) != 2 || ev.Profiles[0] != bobProfile || ev.Profiles[1] != carolProfile {
-		t.Fatalf("参加者が違う: %s", ev.Raw)
+	if ev.Peer != bobProfile || ev.Message.Own {
+		t.Fatalf("相手が違う: %s", ev.Raw)
 	}
 	// carol の一覧に、alice と bob の会話は、現れない。
 	list := s.mustListFrom(s.as("carol"), "")
@@ -150,30 +141,35 @@ func TestConversationList_DeliveryCarriesProfiles(t *testing.T) {
 	}
 }
 
-// CH-08: 一覧の応答と、配信は、定めた項目だけを持つ。連絡先、利用者の識別子、会話の識別子を、含めない。
+// CH-08、PF-12: 一覧の応答と、配信は、定めた項目だけを持つ。連絡先と、利用者の識別子を、含めない。
+// 会話の識別子は、参加者の応答と配信にだけ含める(ADR-048)。
 func TestConversationList_CarriesOnlyDefinedFields(t *testing.T) {
 	s := startServer(t)
 	aliceTab := s.connect("alice")
 	sent := s.mustSend("bob", "alice", "hello")
 	ev := aliceTab.requireNext(sent)
 
-	var convID string
-	if err := s.pool.QueryRow(context.Background(), "SELECT id::text FROM conversations").Scan(&convID); err != nil {
-		t.Fatal(err)
-	}
+	convID := s.conversationID("alice", "bob")
 	resp := s.listFrom(s.as("alice"), "")
 	for _, raw := range [][]byte{resp.Body, ev.Raw} {
 		for _, forbidden := range []string{
-			"@example.com", "contact", convID, presetAccounts["alice"].ID, presetAccounts["bob"].ID, `"id"`,
+			"@example.com", "contact", presetAccounts["alice"].ID, presetAccounts["bob"].ID, `"id"`,
 		} {
 			if strings.Contains(string(raw), forbidden) {
 				t.Fatalf("定めていない項目(%q)を含む: %s", forbidden, raw)
 			}
 		}
+		if !strings.Contains(string(raw), `"conversationId":"`+convID+`"`) {
+			t.Fatalf("会話の識別子を含まない: %s", raw)
+		}
 	}
 	// 定めた項目だけを許して、読める。
 	var list openapi.ConversationList
 	decodeStrict(t, resp.Body, &list)
+	// 参加者でない carol の一覧は、会話の識別子を含まない。
+	if other := s.listFrom(s.as("carol"), ""); strings.Contains(string(other.Body), convID) {
+		t.Fatalf("参加者でない利用者の応答が、会話の識別子を含む: %s", other.Body)
+	}
 }
 
 // CH-05: 30件の会話は、1回で返り、続きの位置を返さない。31件では、新しい30件と、位置を返し、
@@ -205,8 +201,8 @@ func TestConversationList_Paging(t *testing.T) {
 	got := append(first.Conversations, rest.Conversations...)
 	for i, c := range got {
 		// 送った順の逆(新しい順)である。
-		m := sent[len(sent)-1-i]
-		requireSummary(t, c, summaryFor(openapi.UserProfile{Handle: m.Participants[1], DisplayName: "Peer " + m.Participants[1]}, m))
+		m, peer := sent[len(sent)-1-i], peers[len(sent)-1-i]
+		requireSummary(t, c, summaryFor(openapi.Profile{Handle: peer, DisplayName: "Peer " + peer, Revision: 1}, m))
 	}
 }
 
@@ -381,11 +377,12 @@ func TestPositions_DoNotRevealOtherConversations(t *testing.T) {
 	s.mustSendMany("alice", "bob", 3)
 	s.mustSend("carol", "bob", "carol to bob")
 
+	ab := s.conversationID("alice", "bob")
 	for _, before := range []string{"", "?before=1", "?before=2", "?before=4", "?before=9223372036854775807"} {
 		for _, peer := range []string{"alice", "bob"} {
 			page := s.historyPageFrom(carol, peer, before)
 			for _, m := range page.Messages {
-				if m.Participants[0] == "alice" && m.Participants[1] == "bob" {
+				if m.ConversationId == ab {
 					t.Fatalf("参加していない会話のメッセージを、取得した: %+v", m)
 				}
 			}

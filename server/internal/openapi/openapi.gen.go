@@ -144,6 +144,21 @@ func (e PresenceEventType) Valid() bool {
 	}
 }
 
+// Defines values for ProfileEventType.
+const (
+	ProfileEventTypeProfile ProfileEventType = "profile"
+)
+
+// Valid indicates whether the value is a known member of the ProfileEventType enum.
+func (e ProfileEventType) Valid() bool {
+	switch e {
+	case ProfileEventTypeProfile:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ReadyEventType.
 const (
 	Ready ReadyEventType = "ready"
@@ -219,16 +234,20 @@ type ConversationList struct {
 	NextCursor *string `json:"nextCursor,omitempty"`
 }
 
-// ConversationSummary 会話の一覧の1件。会話の識別子は、含めない(ADR-030)
+// ConversationSummary 会話の一覧の1件(ADR-048)
 type ConversationSummary struct {
+	// ConversationId 会話の識別子
+	ConversationId string `json:"conversationId"`
+
 	// LastMessageAt 最後のメッセージの、送信の日時(UTC)
 	LastMessageAt time.Time `json:"lastMessageAt"`
 
 	// LastMessageSeq 最後のメッセージの連番。端末は、会話ごとに、連番が大きい方の情報を採る(ADR-032)
 	LastMessageSeq int64 `json:"lastMessageSeq"`
 
-	// Peer 利用者。識別名と表示名だけを持つ。連絡先は、本人の連絡先を取得する操作の応答のほかには、含めない(ADR-046)
-	Peer UserProfile `json:"peer"`
+	// Peer プロフィールの番号を持つ利用者(ADR-049)。本人と、成立した会話の相手にだけ届く。
+	// 連絡先は、含めない
+	Peer Profile `json:"peer"`
 }
 
 // ErrorCode 拒否とエラーの種類
@@ -241,6 +260,22 @@ type ErrorResponse struct {
 
 	// Fields 正しくない項目のすべて。`code` が `invalid_fields` の場合だけ
 	Fields *[]InputField `json:"fields,omitempty"`
+}
+
+// FoundUser 相手を特定するの応答。`conversationId` と `revision` は、要求した利用者と、成立した会話がある場合だけ、
+// ともに含める(ADR-048、ADR-049)
+type FoundUser struct {
+	// ConversationId 成立した会話の識別子
+	ConversationId *string `json:"conversationId,omitempty"`
+
+	// DisplayName 表示名
+	DisplayName string `json:"displayName"`
+
+	// Handle 識別名
+	Handle string `json:"handle"`
+
+	// Revision プロフィールの番号
+	Revision *int64 `json:"revision,omitempty"`
 }
 
 // InputField 入力の項目
@@ -268,14 +303,15 @@ type Message struct {
 	// Body 本文
 	Body string `json:"body"`
 
-	// Participants 会話の参加者2人の識別名。昇順
-	Participants []string `json:"participants"`
+	// ConversationId 会話の識別子(ADR-048)
+	ConversationId string `json:"conversationId"`
+
+	// Own 送信者が、届ける相手自身(HTTP の応答では、要求した利用者)であるか。送信者の識別名と表示名は、運ばない
+	// (端末は、保持するプロフィールから示す。ADR-049)
+	Own bool `json:"own"`
 
 	// SendId 送信の識別子(ADR-009、ADR-036)。送信者が誰であっても含める
 	SendId string `json:"sendId"`
-
-	// Sender 利用者。識別名と表示名だけを持つ。連絡先は、本人の連絡先を取得する操作の応答のほかには、含めない(ADR-046)
-	Sender UserProfile `json:"sender"`
 
 	// SentAt 送信の日時(保管した日時。UTC)
 	SentAt time.Time `json:"sentAt"`
@@ -284,22 +320,28 @@ type Message struct {
 	Seq int64 `json:"seq"`
 }
 
-// MessageEvent メッセージの配信
+// MessageEvent メッセージの配信。`peer` は、届ける相手から見た、会話の相手のプロフィールである。
+// 端末は、一覧にない会話の項目を、これから作る(ADR-032、ADR-049)
 type MessageEvent struct {
 	Message Message `json:"message"`
 
-	// ParticipantProfiles 会話の参加者2人の、識別名と表示名。順は、`message.participants` と同じ(識別名の昇順)。
-	// 端末は、一覧にない会話の項目を、これから作る(ADR-032)
-	ParticipantProfiles []UserProfile    `json:"participantProfiles"`
-	Type                MessageEventType `json:"type"`
+	// Peer プロフィールの番号を持つ利用者(ADR-049)。本人と、成立した会話の相手にだけ届く。
+	// 連絡先は、含めない
+	Peer Profile          `json:"peer"`
+	Type MessageEventType `json:"type"`
 }
 
 // MessageEventType defines model for MessageEvent.Type.
 type MessageEventType string
 
 // MessageList `after` を添えた要求の応答は、`hasNewer` だけを、そのほかの要求の応答は、`hasOlder` だけを含む。
-// 求めていない向きの有無は、含めない
+// 求めていない向きの有無は、含めない。
+// 成立した会話の応答だけが、`conversationId` と `peer` を、ともに含む。成立していない会話の応答
+// (識別名による指定)は、含めない(ADR-048、ADR-049)
 type MessageList struct {
+	// ConversationId 会話の識別子
+	ConversationId *string `json:"conversationId,omitempty"`
+
 	// HasNewer 返したメッセージより新しいメッセージが、あるかどうか
 	HasNewer *bool `json:"hasNewer,omitempty"`
 
@@ -308,6 +350,10 @@ type MessageList struct {
 
 	// Messages 連番の順
 	Messages []Message `json:"messages"`
+
+	// Peer プロフィールの番号を持つ利用者(ADR-049)。本人と、成立した会話の相手にだけ届く。
+	// 連絡先は、含めない
+	Peer *Profile `json:"peer,omitempty"`
 }
 
 // OwnContact 本人の、現在の連絡先。本人にだけ返す(ADR-046)
@@ -316,11 +362,11 @@ type OwnContact struct {
 	Contact string `json:"contact"`
 }
 
-// Presence 利用者のプレゼンス。識別名と、オンラインかどうかだけを持つ(PS-13)。
-// 前後を判定するための値と、日時を持たない
+// Presence 利用者のプレゼンス。届ける相手と、その利用者の間の、会話の識別子と、オンラインかどうかだけを持つ
+// (PS-13、ADR-048)。識別名と、前後を判定するための値と、日時を持たない
 type Presence struct {
-	// Handle 識別名。登録した通りの、大文字と小文字
-	Handle string `json:"handle"`
+	// ConversationId 届ける相手と、その利用者の間の、会話の識別子
+	ConversationId string `json:"conversationId"`
 
 	// Online オンラインであるか
 	Online bool `json:"online"`
@@ -328,8 +374,8 @@ type Presence struct {
 
 // PresenceEvent プレゼンスの配信(ADR-040)
 type PresenceEvent struct {
-	// Presence 利用者のプレゼンス。識別名と、オンラインかどうかだけを持つ(PS-13)。
-	// 前後を判定するための値と、日時を持たない
+	// Presence 利用者のプレゼンス。届ける相手と、その利用者の間の、会話の識別子と、オンラインかどうかだけを持つ
+	// (PS-13、ADR-048)。識別名と、前後を判定するための値と、日時を持たない
 	Presence Presence          `json:"presence"`
 	Type     PresenceEventType `json:"type"`
 }
@@ -337,12 +383,54 @@ type PresenceEvent struct {
 // PresenceEventType defines model for PresenceEvent.Type.
 type PresenceEventType string
 
+// Profile プロフィールの番号を持つ利用者(ADR-049)。本人と、成立した会話の相手にだけ届く。
+// 連絡先は、含めない
+type Profile struct {
+	// DisplayName 表示名
+	DisplayName string `json:"displayName"`
+
+	// Handle 識別名
+	Handle string `json:"handle"`
+
+	// Revision プロフィールの番号。1から始まり、識別名か表示名が変わるたびに増える。日時を表さない。
+	// 端末は、番号が大きいプロフィールを採る
+	Revision int64 `json:"revision"`
+}
+
+// ProfileEvent プロフィールの変更の配信(ADR-049)。本人の接続に届けるものは、`conversationId` を持たず、本人のプロフィールを
+// 運ぶ。成立した会話の相手の接続に届けるものは、届ける相手と、変えた利用者の間の、会話の識別子を持つ
+type ProfileEvent struct {
+	// ConversationId 届ける相手と、変えた利用者の間の、会話の識別子
+	ConversationId *string `json:"conversationId,omitempty"`
+
+	// Profile プロフィールの番号を持つ利用者(ADR-049)。本人と、成立した会話の相手にだけ届く。
+	// 連絡先は、含めない
+	Profile Profile          `json:"profile"`
+	Type    ProfileEventType `json:"type"`
+}
+
+// ProfileEventType defines model for ProfileEvent.Type.
+type ProfileEventType string
+
+// ProfileUpdate 保存する項目。その端末で書き換えた項目だけを持つ。持たない項目は、変えない。値の検証は、サーバーの内側の層が行う
+type ProfileUpdate struct {
+	// DisplayName 新しい表示名
+	DisplayName *string `json:"displayName,omitempty"`
+
+	// Handle 新しい識別名
+	Handle *string `json:"handle,omitempty"`
+}
+
 // ReadyEvent 受信を開始できたことの知らせ
 type ReadyEvent struct {
 	// Presences プレゼンスの一覧。接続した利用者と、成立した会話を共有する、すべての利用者を含む。分割しない。
 	// 利用者自身は、含めない。順は、定めない。該当する利用者が居なければ、空の配列である(ADR-040)
-	Presences []Presence     `json:"presences"`
-	Type      ReadyEventType `json:"type"`
+	Presences []Presence `json:"presences"`
+
+	// Self プロフィールの番号を持つ利用者(ADR-049)。本人と、成立した会話の相手にだけ届く。
+	// 連絡先は、含めない
+	Self Profile        `json:"self"`
+	Type ReadyEventType `json:"type"`
 }
 
 // ReadyEventType defines model for ReadyEvent.Type.
@@ -381,8 +469,9 @@ type Session struct {
 	// SessionId ログイン状態の識別子
 	SessionId string `json:"sessionId"`
 
-	// User 利用者。識別名と表示名だけを持つ。連絡先は、本人の連絡先を取得する操作の応答のほかには、含めない(ADR-046)
-	User UserProfile `json:"user"`
+	// User プロフィールの番号を持つ利用者(ADR-049)。本人と、成立した会話の相手にだけ届く。
+	// 連絡先は、含めない
+	User Profile `json:"user"`
 }
 
 // SessionStatus defines model for SessionStatus.
@@ -416,6 +505,15 @@ type UserProfile struct {
 // Error defines model for Error.
 type Error = ErrorResponse
 
+// ListConversationMessagesParams defines parameters for ListConversationMessages.
+type ListConversationMessagesParams struct {
+	// Before `listDirectMessages` の `before` と同じ
+	Before *string `form:"before,omitempty" json:"before,omitempty"`
+
+	// After `listDirectMessages` の `after` と同じ
+	After *string `form:"after,omitempty" json:"after,omitempty"`
+}
+
 // ListDirectConversationsParams defines parameters for ListDirectConversations.
 type ListDirectConversationsParams struct {
 	// Cursor 取得を始める位置。前の応答の `nextCursor` を、そのまま添える。添えない場合は、先頭から返す。
@@ -435,6 +533,9 @@ type ListDirectMessagesParams struct {
 	After *string `form:"after,omitempty" json:"after,omitempty"`
 }
 
+// UpdateProfileJSONRequestBody defines body for UpdateProfile for application/json ContentType.
+type UpdateProfileJSONRequestBody = ProfileUpdate
+
 // ChangeSecretJSONRequestBody defines body for ChangeSecret for application/json ContentType.
 type ChangeSecretJSONRequestBody = ChangeSecretRequest
 
@@ -443,6 +544,9 @@ type RequestContactChangeJSONRequestBody = ContactChangeRequest
 
 // CompleteContactChangeJSONRequestBody defines body for CompleteContactChange for application/json ContentType.
 type CompleteContactChangeJSONRequestBody = CompleteContactChangeRequest
+
+// SendConversationMessageJSONRequestBody defines body for SendConversationMessage for application/json ContentType.
+type SendConversationMessageJSONRequestBody = SendMessageRequest
 
 // SendDirectMessageJSONRequestBody defines body for SendDirectMessage for application/json ContentType.
 type SendDirectMessageJSONRequestBody = SendMessageRequest
@@ -598,6 +702,40 @@ func (t *ServerEvent) MergePresenceEvent(v PresenceEvent) error {
 	return err
 }
 
+// AsProfileEvent returns the union data inside the ServerEvent as a ProfileEvent
+func (t ServerEvent) AsProfileEvent() (ProfileEvent, error) {
+	var body ProfileEvent
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromProfileEvent overwrites any union data inside the ServerEvent as the provided ProfileEvent
+func (t *ServerEvent) FromProfileEvent(v ProfileEvent) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"profile"}`))
+	t.union = b
+	return err
+}
+
+// MergeProfileEvent performs a merge with any union data inside the ServerEvent, using the provided ProfileEvent
+func (t *ServerEvent) MergeProfileEvent(v ProfileEvent) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"profile"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t ServerEvent) Discriminator() (string, error) {
 	var discriminator struct {
 		Discriminator string `json:"type"`
@@ -618,6 +756,8 @@ func (t ServerEvent) ValueByDiscriminator() (interface{}, error) {
 		return t.AsMessageEvent()
 	case "presence":
 		return t.AsPresenceEvent()
+	case "profile":
+		return t.AsProfileEvent()
 	case "ready":
 		return t.AsReadyEvent()
 	default:
@@ -640,6 +780,9 @@ type ServerInterface interface {
 	// GetOwnContact 本人の連絡先を取得する
 	// (GET /api/account/contact)
 	GetOwnContact(w http.ResponseWriter, r *http.Request)
+	// UpdateProfile プロフィールを保存する
+	// (PATCH /api/account/profile)
+	UpdateProfile(w http.ResponseWriter, r *http.Request)
 	// ChangeSecret 秘密を変更する
 	// (PUT /api/account/secret)
 	ChangeSecret(w http.ResponseWriter, r *http.Request)
@@ -649,6 +792,12 @@ type ServerInterface interface {
 	// CompleteContactChange 連絡先の変更を完了する
 	// (POST /api/contact-changes/completion)
 	CompleteContactChange(w http.ResponseWriter, r *http.Request)
+	// ListConversationMessages 会話の履歴を読む(識別子による指定)
+	// (GET /api/conversations/{conversationId}/messages)
+	ListConversationMessages(w http.ResponseWriter, r *http.Request, conversationId string, params ListConversationMessagesParams)
+	// SendConversationMessage メッセージを送る(識別子による指定)
+	// (POST /api/conversations/{conversationId}/messages)
+	SendConversationMessage(w http.ResponseWriter, r *http.Request, conversationId string)
 	// ListDirectConversations 会話の一覧を取得する
 	// (GET /api/direct-conversations)
 	ListDirectConversations(w http.ResponseWriter, r *http.Request, params ListDirectConversationsParams)
@@ -707,6 +856,20 @@ func (siw *ServerInterfaceWrapper) GetOwnContact(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// UpdateProfile operation middleware
+func (siw *ServerInterfaceWrapper) UpdateProfile(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateProfile(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ChangeSecret operation middleware
 func (siw *ServerInterfaceWrapper) ChangeSecret(w http.ResponseWriter, r *http.Request) {
 
@@ -740,6 +903,87 @@ func (siw *ServerInterfaceWrapper) CompleteContactChange(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CompleteContactChange(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListConversationMessages operation middleware
+func (siw *ServerInterfaceWrapper) ListConversationMessages(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "conversationId" -------------
+	var conversationId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "conversationId", r.PathValue("conversationId"), &conversationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "conversationId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListConversationMessagesParams
+
+	// ------------- Optional query parameter "before" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "before", r.URL.Query(), &params.Before, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "before"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "before", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "after" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "after", r.URL.Query(), &params.After, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "after"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "after", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListConversationMessages(w, r, conversationId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SendConversationMessage operation middleware
+func (siw *ServerInterfaceWrapper) SendConversationMessage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "conversationId" -------------
+	var conversationId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "conversationId", r.PathValue("conversationId"), &conversationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "conversationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SendConversationMessage(w, r, conversationId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1116,12 +1360,15 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/secret-resets", wrapper.RequestSecretReset)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/secret-resets/completion", wrapper.CompleteSecretReset)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/account/secret", wrapper.ChangeSecret)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/account/profile", wrapper.UpdateProfile)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/account/contact", wrapper.GetOwnContact)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/contact-changes", wrapper.RequestContactChange)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/contact-changes/completion", wrapper.CompleteContactChange)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/direct-conversations", wrapper.ListDirectConversations)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/direct-conversations/{peer}/messages", wrapper.ListDirectMessages)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/direct-conversations/{peer}/messages", wrapper.SendDirectMessage)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/conversations/{conversationId}/messages", wrapper.ListConversationMessages)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/conversations/{conversationId}/messages", wrapper.SendConversationMessage)
 
 	return m
 }

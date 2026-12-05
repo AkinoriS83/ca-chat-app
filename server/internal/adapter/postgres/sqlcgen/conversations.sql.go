@@ -30,6 +30,27 @@ func (q *Queries) FindConversationID(ctx context.Context, arg FindConversationID
 	return id, err
 }
 
+const findEstablishedConversation = `-- name: FindEstablishedConversation :one
+SELECT id, user_low, user_high
+FROM conversations
+WHERE id = $1
+  AND last_message_at IS NOT NULL
+`
+
+type FindEstablishedConversationRow struct {
+	ID       pgtype.UUID
+	UserLow  pgtype.UUID
+	UserHigh pgtype.UUID
+}
+
+// 成立した会話(最後のメッセージの日時を持つ行)を、主キーで読む(識別子による指定。ADR-048)。
+func (q *Queries) FindEstablishedConversation(ctx context.Context, id pgtype.UUID) (FindEstablishedConversationRow, error) {
+	row := q.db.QueryRow(ctx, findEstablishedConversation, id)
+	var i FindEstablishedConversationRow
+	err := row.Scan(&i.ID, &i.UserLow, &i.UserHigh)
+	return i, err
+}
+
 const insertConversationIfAbsent = `-- name: InsertConversationIfAbsent :exec
 INSERT INTO conversations (user_low, user_high)
 VALUES ($1, $2)
@@ -48,7 +69,7 @@ func (q *Queries) InsertConversationIfAbsent(ctx context.Context, arg InsertConv
 
 const listConversationsAfter = `-- name: ListConversationsAfter :many
 SELECT m.id, u.id AS peer_id, u.handle AS peer_handle, u.display_name AS peer_display_name,
-       m.last_message_seq, m.last_message_at
+       u.profile_revision AS peer_profile_revision, m.last_message_seq, m.last_message_at
 FROM (
     (SELECT c.id, c.user_high AS peer_id, c.last_message_seq, c.last_message_at
      FROM conversations c
@@ -79,12 +100,13 @@ type ListConversationsAfterParams struct {
 }
 
 type ListConversationsAfterRow struct {
-	ID              pgtype.UUID
-	PeerID          pgtype.UUID
-	PeerHandle      string
-	PeerDisplayName string
-	LastMessageSeq  pgtype.Int8
-	LastMessageAt   pgtype.Timestamptz
+	ID                  pgtype.UUID
+	PeerID              pgtype.UUID
+	PeerHandle          string
+	PeerDisplayName     string
+	PeerProfileRevision int64
+	LastMessageSeq      pgtype.Int8
+	LastMessageAt       pgtype.Timestamptz
 }
 
 // ListConversationsFromStart に、位置(最後のメッセージの日時と、会話の識別子の組)より後ろの条件を加えたもの。
@@ -108,6 +130,7 @@ func (q *Queries) ListConversationsAfter(ctx context.Context, arg ListConversati
 			&i.PeerID,
 			&i.PeerHandle,
 			&i.PeerDisplayName,
+			&i.PeerProfileRevision,
 			&i.LastMessageSeq,
 			&i.LastMessageAt,
 		); err != nil {
@@ -123,7 +146,7 @@ func (q *Queries) ListConversationsAfter(ctx context.Context, arg ListConversati
 
 const listConversationsFromStart = `-- name: ListConversationsFromStart :many
 SELECT m.id, u.id AS peer_id, u.handle AS peer_handle, u.display_name AS peer_display_name,
-       m.last_message_seq, m.last_message_at
+       u.profile_revision AS peer_profile_revision, m.last_message_seq, m.last_message_at
 FROM (
     (SELECT c.id, c.user_high AS peer_id, c.last_message_seq, c.last_message_at
      FROM conversations c
@@ -150,12 +173,13 @@ type ListConversationsFromStartParams struct {
 }
 
 type ListConversationsFromStartRow struct {
-	ID              pgtype.UUID
-	PeerID          pgtype.UUID
-	PeerHandle      string
-	PeerDisplayName string
-	LastMessageSeq  pgtype.Int8
-	LastMessageAt   pgtype.Timestamptz
+	ID                  pgtype.UUID
+	PeerID              pgtype.UUID
+	PeerHandle          string
+	PeerDisplayName     string
+	PeerProfileRevision int64
+	LastMessageSeq      pgtype.Int8
+	LastMessageAt       pgtype.Timestamptz
 }
 
 // 利用者が参加する、成立した会話を、最後のメッセージの日時が新しい順に、先頭から読む(ADR-031)。
@@ -175,6 +199,7 @@ func (q *Queries) ListConversationsFromStart(ctx context.Context, arg ListConver
 			&i.PeerID,
 			&i.PeerHandle,
 			&i.PeerDisplayName,
+			&i.PeerProfileRevision,
 			&i.LastMessageSeq,
 			&i.LastMessageAt,
 		); err != nil {
@@ -189,14 +214,14 @@ func (q *Queries) ListConversationsFromStart(ctx context.Context, arg ListConver
 }
 
 const listDirectPeers = `-- name: ListDirectPeers :many
-SELECT u.id, u.handle, u.display_name
+SELECT p.conversation_id, u.id, u.handle, u.display_name, u.profile_revision
 FROM (
-    SELECT c.user_high AS peer_id
+    SELECT c.id AS conversation_id, c.user_high AS peer_id
     FROM conversations c
     WHERE c.user_low = $1::uuid
       AND c.last_message_at IS NOT NULL
     UNION ALL
-    SELECT c.user_low AS peer_id
+    SELECT c.id AS conversation_id, c.user_low AS peer_id
     FROM conversations c
     WHERE c.user_high = $1::uuid
       AND c.last_message_at IS NOT NULL
@@ -205,13 +230,15 @@ JOIN users u ON u.id = p.peer_id
 `
 
 type ListDirectPeersRow struct {
-	ID          pgtype.UUID
-	Handle      string
-	DisplayName string
+	ConversationID  pgtype.UUID
+	ID              pgtype.UUID
+	Handle          string
+	DisplayName     string
+	ProfileRevision int64
 }
 
-// 利用者と、成立した会話を共有する利用者の、すべてを読む(プレゼンスの一覧と、変化の宛先。ADR-041)。
-// 分割しない。順は、定めない。会話の一覧のための、2つの索引の、利用者ごとの範囲を読む。
+// 利用者と、成立した会話を共有する利用者の、すべてを、その会話の識別子とともに読む(プレゼンスの一覧と、
+// 変化の宛先。ADR-041、ADR-048)。分割しない。順は、定めない。会話の一覧のための、2つの索引の、利用者ごとの範囲を読む。
 func (q *Queries) ListDirectPeers(ctx context.Context, userID pgtype.UUID) ([]ListDirectPeersRow, error) {
 	rows, err := q.db.Query(ctx, listDirectPeers, userID)
 	if err != nil {
@@ -221,7 +248,13 @@ func (q *Queries) ListDirectPeers(ctx context.Context, userID pgtype.UUID) ([]Li
 	var items []ListDirectPeersRow
 	for rows.Next() {
 		var i ListDirectPeersRow
-		if err := rows.Scan(&i.ID, &i.Handle, &i.DisplayName); err != nil {
+		if err := rows.Scan(
+			&i.ConversationID,
+			&i.ID,
+			&i.Handle,
+			&i.DisplayName,
+			&i.ProfileRevision,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

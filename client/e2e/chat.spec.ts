@@ -9,6 +9,8 @@ import { expect, test, type Browser, type BrowserContext, type Page } from '@pla
 // 動作検証には、代えない。
 //
 // 「秘密と連絡先」の仕様「動作検証」の手順のうち、再設定と、連絡先の変更の経路を、1つのテストで確かめる(受け入れ基準は、網羅しない。ADR-006)。
+// 「プロフィールの編集」の経路を、1つのテストで確かめる(詳細設計 DD-29)。プロフィールの変更の配信と、会話の識別子による指定の
+// 操作の、サーバーとクライアントのつなぎを通す。
 // 案内の印(#secret-reset=、#contact-change=)と、表示言語を表す値の、サーバーとクライアントの食い違いを検出する。
 //
 // 既存の3つのテストは、日本語の表示言語で行う(ブラウザの言語の設定を、ja-JP とする)。
@@ -597,4 +599,45 @@ test('秘密と連絡先: 再設定すると、他のブラウザが、ログイ
   await browser1.getByRole('button', { name: 'ログアウト' }).click()
   await expectLoginScreen(browser1)
   await login(browser1, { ...alice, contact: newContact, secret: newSecret })
+})
+
+test('プロフィールの編集: 識別名と表示名を変えると、相手の画面が、操作なしに改まり、会話は続く', async ({ browser }) => {
+  const alice = account('Alice_pf', 'Alice')
+  const bob = account('Bob_pf', 'Bob')
+  const { page: browser1 } = await registerAndLogin(browser, alice)
+  const { page: browser2 } = await registerAndLogin(browser, bob)
+  const bobList = browser2.getByRole('navigation', { name: '会話の一覧' })
+
+  // 会話を成立させ、双方が、その会話を開く。
+  await openConversation(browser1, bob.handle, bob)
+  await send(browser1, 'はじめまして')
+  await bobList.getByTestId('conversation-entry').click()
+  await expect(browser2.getByRole('region', { name: 'Alice との会話' })).toBeVisible()
+  await expect(bodies(browser2)).toHaveText(['はじめまして'])
+
+  // alice が、アカウントの画面で、識別名と表示名を書き換えて保存する(PF-01)。
+  await browser1.getByRole('button', { name: 'アカウント' }).click()
+  const profileSection = browser1.locator('section', { has: browser1.getByRole('heading', { name: 'プロフィール' }) })
+  await expect(profileSection.getByLabel('識別名', { exact: true })).toHaveValue(alice.handle)
+  await profileSection.getByLabel('識別名', { exact: true }).fill('Alice_new')
+  await profileSection.getByLabel('表示名', { exact: true }).fill('Alice Renamed')
+  await profileSection.getByRole('button', { name: '保存する' }).click()
+  await expect(profileSection.getByRole('status')).toHaveText('プロフィールを保存しました。')
+  await expect(browser1.getByTestId('current-user')).toHaveText('Alice Renamed')
+
+  // bob の画面で、操作なしに、一覧と会話の、alice の表示と、alice のメッセージの送信者の表示名が改まる(PF-09)。
+  await expect(bobList.getByTestId('conversation-entry')).toContainText('Alice Renamed')
+  await expect(bobList.getByTestId('conversation-entry')).toContainText('@Alice_new')
+  await expect(browser2.getByRole('region', { name: 'Alice Renamed との会話' })).toBeVisible()
+  await expect(browser2.getByTestId('conversation-peer')).toContainText('@Alice_new')
+  await expect(browser2.getByTestId('message').locator('.message-sender')).toHaveText(['Alice Renamed'])
+
+  // bob が送信すると、alice に届く(会話の識別子による指定。PF-13)。
+  await send(browser2, 'こんにちは')
+  await browser1.getByRole('navigation', { name: '会話の一覧' }).getByTestId('conversation-entry').click()
+  await expect(bodies(browser1)).toHaveText(['はじめまして', 'こんにちは'])
+
+  // alice の以前の識別名を、bob が入力すると、見つからないと示される(PF-07)。
+  await findPeer(browser2, alice.handle)
+  await expect(browser2.getByText('見つかりませんでした。')).toBeVisible()
 })

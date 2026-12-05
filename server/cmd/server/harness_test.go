@@ -267,6 +267,7 @@ func unlimited() domain.LimitRules {
 		ReauthenticationFailurePerUser: rule,
 		ContactChangeRequestPerUser:    rule,
 		ContactChangeRequestPerContact: rule,
+		ProfileSavePerUser:             rule,
 	}
 }
 
@@ -327,6 +328,7 @@ func startServerOn(t *testing.T, pool *pgxpool.Pool, clock *testClock, options s
 		Connections:    hub,
 		Tracker:        hub,
 		Presence:       hub,
+		Profiles:       hub,
 		Credentials:    system.CredentialSource{},
 		Hasher:         testHasher,
 		CommonSecrets:  commonsecrets.NewList(),
@@ -707,6 +709,62 @@ func messagesPath(peer string) string {
 	return "/api/direct-conversations/" + peer + "/messages"
 }
 
+// conversationMessagesPath は、会話を、会話の識別子で指定する操作のパスである(ADR-048)。
+func conversationMessagesPath(conversation string) string {
+	return "/api/conversations/" + conversation + "/messages"
+}
+
+// unknownConversation は、形式は正しく、存在しない会話の識別子である。
+const unknownConversation = "c0000000-0000-4000-8000-00000000abcd"
+
+// profilePath は、プロフィールを保存する操作のパスである。
+const profilePath = "/api/account/profile"
+
+// saveProfileRaw は、b として、要求の本文をそのまま送って、プロフィールを保存する。
+func (s *testServer) saveProfileRaw(b *browser, body string) response {
+	s.t.Helper()
+	return s.do(http.MethodPatch, profilePath, b.header(), []byte(body))
+}
+
+// saveProfile は、b として、fields(handle、displayName の、一方か両方)を送って、プロフィールを保存する。
+func (s *testServer) saveProfile(b *browser, fields map[string]string) response {
+	s.t.Helper()
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return s.saveProfileRaw(b, string(raw))
+}
+
+// mustSaveProfile は、保存が完了することを確かめ、応答のプロフィールを、定めた項目だけを許して読む。
+func (s *testServer) mustSaveProfile(b *browser, fields map[string]string) openapi.Profile {
+	s.t.Helper()
+	resp := s.saveProfile(b, fields)
+	if resp.Status != http.StatusOK {
+		s.t.Fatalf("保存が完了しなかった: %d %s", resp.Status, resp.Body)
+	}
+	var out openapi.Profile
+	decodeStrict(s.t, resp.Body, &out)
+	return out
+}
+
+// sendToConversationFrom は、b として、会話の識別子で指定して、メッセージを送る。
+func (s *testServer) sendToConversationFrom(b *browser, conversation, body string) response {
+	s.t.Helper()
+	raw, err := json.Marshal(map[string]string{"sendId": newSendID(s.t), "body": body})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return s.do(http.MethodPost, conversationMessagesPath(conversation), b.header(), raw)
+}
+
+// conversationHistoryFrom は、b として、会話の識別子で指定して、履歴を取得する。query は、? から始まるクエリ
+// (空でもよい)である。
+func (s *testServer) conversationHistoryFrom(b *browser, conversation, query string) response {
+	s.t.Helper()
+	return s.do(http.MethodGet, conversationMessagesPath(conversation)+query, b.header(), nil)
+}
+
 // sendRaw は、actor として、peer へ、要求の本文をそのまま送る。
 func (s *testServer) sendRaw(actor, peer string, rawBody []byte) response {
 	s.t.Helper()
@@ -929,20 +987,25 @@ func newSendID(t *testing.T) string {
 // wsClient は、WebSocket の接続(端末)である。
 type wsClient struct {
 	t    *testing.T
+	s    *testServer
 	conn *websocket.Conn
 	// ready は、受信を開始できたことの知らせが運んだ、プレゼンスの一覧である(ADR-040)。
 	ready []openapi.Presence
+	// self は、知らせが運んだ、本人のプロフィールである(ADR-049)。
+	self openapi.Profile
 }
 
 // wsEvent は、端末が受け取ったイベントである。
 type wsEvent struct {
 	Type      string
 	Message   openapi.Message
-	Profiles  []openapi.UserProfile // 参加者2人の、識別名と表示名(participantProfiles)
-	Presence  openapi.Presence      // プレゼンスの配信(presence)
-	Presences []openapi.Presence    // 知らせ(ready)の、プレゼンスの一覧
-	Raw       []byte                // イベントの全体
-	RawMsg    json.RawMessage       // message の項目
+	Peer      openapi.Profile      // メッセージの配信の、届けた相手から見た相手のプロフィール(peer)
+	Profile   openapi.ProfileEvent // プロフィールの配信(profile)
+	Presence  openapi.Presence     // プレゼンスの配信(presence)
+	Presences []openapi.Presence   // 知らせ(ready)の、プレゼンスの一覧
+	Self      openapi.Profile      // 知らせ(ready)の、本人のプロフィール
+	Raw       []byte               // イベントの全体
+	RawMsg    json.RawMessage      // message の項目
 }
 
 // realtimeURLOf は、b の、WebSocket の接続先を返す。ログイン状態の識別子を、クエリで添える。
@@ -994,7 +1057,7 @@ func (s *testServer) connectAs(b *browser) *wsClient {
 		s.t.Fatalf("接続できない: %v", err)
 	}
 	conn.SetReadLimit(1 << 20)
-	c := &wsClient{t: s.t, conn: conn}
+	c := &wsClient{t: s.t, s: s, conn: conn}
 	s.t.Cleanup(func() { _ = conn.CloseNow() })
 
 	first := c.nextIncludingKeepalive()
@@ -1002,6 +1065,7 @@ func (s *testServer) connectAs(b *browser) *wsClient {
 		s.t.Fatalf("最初のイベントが、ready ではない: %s", first.Raw)
 	}
 	c.ready = first.Presences
+	c.self = first.Self
 	return c
 }
 
@@ -1102,12 +1166,12 @@ func (c *wsClient) nextIncludingKeepalive() wsEvent {
 	ev := wsEvent{Type: head.Type, Raw: data}
 	if head.Type == "message" {
 		var body struct {
-			Type     string                `json:"type"`
-			Message  json.RawMessage       `json:"message"`
-			Profiles []openapi.UserProfile `json:"participantProfiles"`
+			Type    string          `json:"type"`
+			Message json.RawMessage `json:"message"`
+			Peer    openapi.Profile `json:"peer"`
 		}
 		decodeStrict(c.t, data, &body)
-		ev.Profiles = body.Profiles
+		ev.Peer = body.Peer
 		ev.RawMsg = body.Message
 		decodeStrict(c.t, body.Message, &ev.Message)
 	}
@@ -1119,6 +1183,11 @@ func (c *wsClient) nextIncludingKeepalive() wsEvent {
 			c.t.Fatalf("知らせが、プレゼンスの一覧を持たない: %s", data)
 		}
 		ev.Presences = body.Presences
+		ev.Self = body.Self
+	}
+	// PF-12: プロフィールの配信は、厳密に復号する。
+	if head.Type == "profile" {
+		decodeStrict(c.t, data, &ev.Profile)
 	}
 	if head.Type == "presence" {
 		var body openapi.PresenceEvent
@@ -1145,12 +1214,13 @@ func (c *wsClient) requireNext(want openapi.Message) wsEvent {
 	return ev
 }
 
-// requirePresence は、端末が次に受け取るイベント(定期の知らせを除く)が、handle の、online のプレゼンスの
-// 配信であることを確かめる。
+// requirePresence は、端末が次に受け取るイベント(定期の知らせを除く)が、端末の利用者と handle の間の会話の
+// 識別子を運ぶ、online のプレゼンスの配信であることを確かめる(ADR-048)。
 func (c *wsClient) requirePresence(handle string, online bool) {
 	c.t.Helper()
+	want := openapi.Presence{ConversationId: c.s.conversationID(c.self.Handle, handle), Online: online}
 	ev := c.nextIncludingPresence()
-	if ev.Type != "presence" || ev.Presence != (openapi.Presence{Handle: handle, Online: online}) {
+	if ev.Type != "presence" || ev.Presence != want {
 		c.t.Fatalf("プレゼンスの配信が違う: %s, want %s %v", ev.Raw, handle, online)
 	}
 }
@@ -1171,10 +1241,11 @@ func (c *wsClient) requireReady(want map[string]bool) {
 	c.t.Helper()
 	got := map[string]bool{}
 	for _, p := range c.ready {
-		if _, dup := got[p.Handle]; dup {
+		handle := c.s.peerHandleIn(p.ConversationId, c.self.Handle)
+		if _, dup := got[handle]; dup {
 			c.t.Fatalf("プレゼンスの一覧に、同じ利用者が、重ねて含まれる: %+v", c.ready)
 		}
-		got[p.Handle] = p.Online
+		got[handle] = p.Online
 	}
 	if !maps.Equal(got, want) {
 		c.t.Fatalf("プレゼンスの一覧が違う: %v, want %v", got, want)
@@ -1191,7 +1262,10 @@ func flag(p *bool) bool {
 	return p != nil && *p
 }
 
+// 送信者が、受け取った利用者自身か(own)は、受け取った利用者ごとに異なるため、比べない(PF-15)。own は、
+// 確かめるテストが、受け取った利用者ごとに比べる。
 func sameMessage(a, b openapi.Message) bool {
+	a.Own, b.Own = false, false
 	return canonicalJSON(a) == canonicalJSON(b)
 }
 
@@ -1268,6 +1342,38 @@ func (s *testServer) eventsOf(kind string) []map[string]any {
 }
 
 // userID は、連絡先に当たる利用者の、識別子を、保管先から、直接に調べる。
+// conversationID は、識別名が a と b(大文字と小文字を区別しない)の利用者の間の会話の識別子を、保管先から
+// 読む。会話がなければ、テストを失敗にする。
+func (s *testServer) conversationID(a, b string) string {
+	s.t.Helper()
+	var id string
+	err := s.pool.QueryRow(context.Background(), `
+		SELECT c.id::text FROM conversations c
+		JOIN users x ON x.id IN (c.user_low, c.user_high)
+		JOIN users y ON y.id IN (c.user_low, c.user_high)
+		WHERE lower(x.handle) = lower($1) AND lower(y.handle) = lower($2) AND x.id <> y.id`, a, b).Scan(&id)
+	if err != nil {
+		s.t.Fatalf("%s と %s の会話を読めない: %v", a, b, err)
+	}
+	return id
+}
+
+// peerHandleIn は、会話 conversation の参加者のうち、識別名が self でない利用者の識別名を、保管先から読む。
+// self が参加者でなければ、テストを失敗にする。
+func (s *testServer) peerHandleIn(conversation, self string) string {
+	s.t.Helper()
+	var handle string
+	err := s.pool.QueryRow(context.Background(), `
+		SELECT y.handle FROM conversations c
+		JOIN users x ON x.id IN (c.user_low, c.user_high)
+		JOIN users y ON y.id IN (c.user_low, c.user_high)
+		WHERE c.id::text = $1 AND x.handle = $2 AND y.id <> x.id`, conversation, self).Scan(&handle)
+	if err != nil {
+		s.t.Fatalf("会話 %s の、%s の相手を読めない: %v", conversation, self, err)
+	}
+	return handle
+}
+
 func (s *testServer) userID(contact string) string {
 	s.t.Helper()
 	var id string

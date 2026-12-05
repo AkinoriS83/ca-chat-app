@@ -11,40 +11,35 @@ import (
 var errSenderNotParticipant = errors.New("usecase: message sender is not a participant")
 
 // toMessageView は、domain のメッセージを、出力のデータ構造に詰め替える。
-// a と b は、会話の参加者2人である。
-func toMessageView(msg domain.Message, a, b domain.User) (MessageView, error) {
-	var sender domain.User
-	switch msg.SenderID {
-	case a.ID:
-		sender = a
-	case b.ID:
-		sender = b
-	default:
+// viewer は、出力を受ける利用者(操作した利用者)、peer は、会話の相手である。Own は、送信者が viewer であるかである
+// (ADR-048)。送信者が、2人のどちらでもない場合は、エラーを返す。
+func toMessageView(msg domain.Message, viewer, peer domain.User) (MessageView, error) {
+	if msg.SenderID != viewer.ID && msg.SenderID != peer.ID {
 		return MessageView{}, errSenderNotParticipant
 	}
-
-	participants := []string{a.Handle.String(), b.Handle.String()}
-	if participants[0] > participants[1] {
-		participants[0], participants[1] = participants[1], participants[0]
-	}
-
 	return MessageView{
-		Participants:      participants,
-		Seq:               msg.Seq,
-		SenderHandle:      sender.Handle.String(),
-		SenderDisplayName: sender.DisplayName.String(),
-		SendID:            msg.SendID.String(),
-		Body:              msg.Body.String(),
-		SentAt:            msg.SentAt,
+		ConversationID: string(msg.ConversationID),
+		Seq:            msg.Seq,
+		Own:            msg.SenderID == viewer.ID,
+		SendID:         msg.SendID.String(),
+		Body:           msg.Body.String(),
+		SentAt:         msg.SentAt,
 	}, nil
 }
 
-// toUserView は、domain の利用者を、出力のデータ構造に詰め替える。連絡先は、含めない。
+// toUserView は、domain の利用者を、出力のデータ構造に詰め替える。連絡先と、プロフィールの番号は、含めない。
 func toUserView(user domain.User) UserView {
 	return UserView{Handle: user.Handle.String(), DisplayName: user.DisplayName.String()}
 }
 
-// toPresenceView は、domain のプレゼンスを、出力のデータ構造に詰め替える。識別名だけを含める(PS-13)。
-func toPresenceView(p domain.Presence) PresenceView {
-	return PresenceView{Handle: p.User.Handle.String(), Online: p.Online}
+// toProfileView は、domain の利用者を、番号を持つ、出力のデータ構造に詰め替える(ADR-049)。
+// 本人と、成立した会話の相手にだけ使う。
+func toProfileView(user domain.User) ProfileView {
+	return ProfileView{Handle: user.Handle.String(), DisplayName: user.DisplayName.String(), Revision: user.ProfileRevision}
+}
+
+// toPresenceView は、domain のプレゼンスを、出力のデータ構造に詰め替える。会話の識別子と、オンラインかどうかだけを
+// 含める(PS-13、ADR-048)。
+func toPresenceView(conversation domain.ConversationID, p domain.Presence) PresenceView {
+	return PresenceView{ConversationID: string(conversation), Online: p.Online}
 }

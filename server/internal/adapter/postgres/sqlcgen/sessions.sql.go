@@ -71,7 +71,7 @@ func (q *Queries) DeleteUserSessionsExcept(ctx context.Context, arg DeleteUserSe
 }
 
 const findSession = `-- name: FindSession :one
-SELECT s.id, s.user_id, s.expires_at, u.handle, u.display_name
+SELECT s.id, s.user_id, s.expires_at, u.handle, u.display_name, u.profile_revision
 FROM sessions s
 JOIN users u ON u.id = s.user_id
 WHERE s.credential_digest = $1 AND s.expires_at > $2::timestamptz
@@ -83,11 +83,12 @@ type FindSessionParams struct {
 }
 
 type FindSessionRow struct {
-	ID          pgtype.UUID
-	UserID      pgtype.UUID
-	ExpiresAt   time.Time
-	Handle      string
-	DisplayName string
+	ID              pgtype.UUID
+	UserID          pgtype.UUID
+	ExpiresAt       time.Time
+	Handle          string
+	DisplayName     string
+	ProfileRevision int64
 }
 
 // 有効かどうかは、「now が、期限より前」で判定する(domain.Session.ValidAt と同じである)。
@@ -100,6 +101,7 @@ func (q *Queries) FindSession(ctx context.Context, arg FindSessionParams) (FindS
 		&i.ExpiresAt,
 		&i.Handle,
 		&i.DisplayName,
+		&i.ProfileRevision,
 	)
 	return i, err
 }

@@ -35,11 +35,12 @@ func credentialDigest(credential string) []byte {
 
 // toUser は、保管先の行から、domain の利用者を組み立てる。連絡先と秘密は、含めない。
 // 保管した値は、保管の時点で検証を通っているため、復元用の関数を使う(規則は、呼ばない)。
-func toUser(id pgtype.UUID, handle, displayName string) domain.User {
+func toUser(id pgtype.UUID, handle, displayName string, revision int64) domain.User {
 	return domain.User{
-		ID:          domain.UserID(id.String()),
-		Handle:      domain.RestoreHandle(handle),
-		DisplayName: domain.RestoreDisplayName(displayName),
+		ID:              domain.UserID(id.String()),
+		Handle:          domain.RestoreHandle(handle),
+		DisplayName:     domain.RestoreDisplayName(displayName),
+		ProfileRevision: revision,
 	}
 }
 
@@ -52,7 +53,7 @@ func (s *Store) FindByHandle(ctx context.Context, handle domain.Handle) (domain.
 	if err != nil {
 		return domain.User{}, false, newOpError("find user by handle", err)
 	}
-	return toUser(row.ID, row.Handle, row.DisplayName), true, nil
+	return toUser(row.ID, row.Handle, row.DisplayName, row.ProfileRevision), true, nil
 }
 
 // FindByID は、識別子が一致する利用者を探す。
@@ -70,7 +71,7 @@ func (s *Store) FindByID(ctx context.Context, id domain.UserID) (domain.User, bo
 	if err != nil {
 		return domain.User{}, false, newOpError(op, err)
 	}
-	return toUser(row.ID, row.Handle, row.DisplayName), true, nil
+	return toUser(row.ID, row.Handle, row.DisplayName, row.ProfileRevision), true, nil
 }
 
 // FindByContact は、連絡先が一致する利用者と、保管した秘密を探す。
@@ -82,7 +83,7 @@ func (s *Store) FindByContact(ctx context.Context, contact domain.Contact) (doma
 	if err != nil {
 		return domain.User{}, "", false, newOpError("find user by contact", err)
 	}
-	return toUser(row.ID, row.Handle, row.DisplayName), domain.SecretHash(row.SecretHash), true, nil
+	return toUser(row.ID, row.Handle, row.DisplayName, row.ProfileRevision), domain.SecretHash(row.SecretHash), true, nil
 }
 
 // SessionStore は、ログイン状態を、保管先に置く。port.SessionStore を実装する。
@@ -128,7 +129,7 @@ func (s *SessionStore) Find(ctx context.Context, credential string, now time.Tim
 	if err != nil {
 		return domain.Session{}, domain.User{}, false, newOpError("find session", err)
 	}
-	user := toUser(row.UserID, row.Handle, row.DisplayName)
+	user := toUser(row.UserID, row.Handle, row.DisplayName, row.ProfileRevision)
 	session := domain.Session{ID: domain.SessionID(row.ID.String()), UserID: user.ID, ExpiresAt: row.ExpiresAt.UTC()}
 	return session, user, true, nil
 }
@@ -224,7 +225,7 @@ func (w *signupWriter) ConsumeSignup(ctx context.Context, credential string, now
 // CreateUser は、利用者を作る。一意性は、保管先の制約で保つ(RL-07)。
 // 識別名の一意性への違反を、port.ErrHandleTaken に、連絡先の一意性への違反を、port.ErrContactTaken に置き換える。
 func (w *signupWriter) CreateUser(ctx context.Context, contact domain.Contact, handle domain.Handle, name domain.DisplayName, secret domain.SecretHash) (domain.User, error) {
-	id, err := w.queries.InsertUser(ctx, sqlcgen.InsertUserParams{
+	row, err := w.queries.InsertUser(ctx, sqlcgen.InsertUserParams{
 		Contact:     contact.String(),
 		Handle:      handle.String(),
 		DisplayName: name.String(),
@@ -238,5 +239,36 @@ func (w *signupWriter) CreateUser(ctx context.Context, contact domain.Contact, h
 	case err != nil:
 		return domain.User{}, newOpError("create user", err)
 	}
-	return toUser(id, handle.String(), name.String()), nil
+	return toUser(row.ID, handle.String(), name.String(), row.ProfileRevision), nil
+}
+
+// ReplaceProfile は、edit が持つ項目を、1つの文で置き換える(ADR-049)。内容が変わる場合にだけ、行を改め、
+// プロフィールの番号を1増やす。識別名の一意性への違反を、port.ErrHandleTaken に置き換える。
+// 変更がなかった場合は、主キーで読み直し、その利用者を返す。
+func (s *Store) ReplaceProfile(ctx context.Context, id domain.UserID, edit domain.ProfileEdit) (domain.User, bool, bool, error) {
+	const op = "replace profile"
+
+	userID, err := toUUID(string(id))
+	if err != nil {
+		return domain.User{}, false, false, newOpError(op, err)
+	}
+	params := sqlcgen.UpdateUserProfileParams{ID: userID}
+	if edit.HasHandle {
+		params.Handle = pgtype.Text{String: edit.Handle.String(), Valid: true}
+	}
+	if edit.HasDisplayName {
+		params.DisplayName = pgtype.Text{String: edit.DisplayName.String(), Valid: true}
+	}
+	row, err := sqlcgen.New(s.pool).UpdateUserProfile(ctx, params)
+	switch {
+	case isUniqueViolation(err, "users_handle_key"):
+		return domain.User{}, false, false, port.ErrHandleTaken
+	case errors.Is(err, pgx.ErrNoRows):
+		// 変更がないか、利用者が居ない。読み直して、区別する。
+		user, found, err := s.FindByID(ctx, id)
+		return user, false, found, err
+	case err != nil:
+		return domain.User{}, false, false, newOpError(op, err)
+	}
+	return toUser(row.ID, row.Handle, row.DisplayName, row.ProfileRevision), true, true, nil
 }

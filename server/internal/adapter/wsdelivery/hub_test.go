@@ -13,13 +13,17 @@ import (
 )
 
 func user(id, handle, displayName string) domain.User {
-	return domain.User{ID: domain.UserID(id), Handle: domain.RestoreHandle(handle), DisplayName: domain.RestoreDisplayName(displayName)}
+	return domain.User{ID: domain.UserID(id), Handle: domain.RestoreHandle(handle), DisplayName: domain.RestoreDisplayName(displayName), ProfileRevision: 1}
 }
 
 var (
 	alice = user("00000000-0000-4000-8000-000000000003", "alice", "Alice")
 	bob   = user("00000000-0000-4000-8000-000000000001", "bob", "Bob")
 	carol = user("00000000-0000-4000-8000-000000000002", "carol", "Carol")
+
+	// 会話の識別子。convAB は、testMessage の会話である。
+	convAB = domain.ConversationID("c0000000-0000-4000-8000-000000000001")
+	convAC = domain.ConversationID("c0000000-0000-4000-8000-000000000002")
 
 	testNow = time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
 )
@@ -68,7 +72,7 @@ func newTestHub() *Hub {
 
 func testMessage(sender domain.User, body string) domain.Message {
 	return domain.Message{
-		ConversationID: "c0000000-0000-4000-8000-000000000001",
+		ConversationID: convAB,
 		Seq:            7,
 		SenderID:       sender.ID,
 		SendID:         domain.RestoreSendID("11111111-1111-4111-8111-111111111111"),
@@ -96,44 +100,67 @@ func TestDeliver_SendsToEveryConnectionOfParticipantsOnly(t *testing.T) {
 	if len(carol1.sent) != 0 {
 		t.Fatal("参加者でない利用者の端末に届いた")
 	}
-	if string(alice1.sent[0]) != string(bob1.sent[0]) {
-		t.Fatal("端末によって、内容が違う")
+	if string(alice1.sent[0]) != string(alice2.sent[0]) {
+		t.Fatal("同じ利用者の端末によって、内容が違う")
+	}
+	// ADR-048: 内容は、参加者ごとに作る。
+	if string(alice1.sent[0]) == string(bob1.sent[0]) {
+		t.Fatal("参加者によって、内容が違わない")
 	}
 }
 
-func TestDeliver_EncodesMessageEvent(t *testing.T) {
+// PF-15、ADR-048、ADR-049: 内容は、届ける相手ごとに、送信者がその相手自身か(own)と、その相手から見た相手
+// (peer)の、番号を持つプロフィールを含める。参加者の識別名の一覧と、送信者のプロフィールは、含めない。
+func TestDeliver_EncodesMessageEventPerRecipient(t *testing.T) {
 	hub := newTestHub()
 	ctx := context.Background()
-	s := newRecordingSink()
-	hub.Register(ctx, sessionOf(bob), s)
+	aliceTab, bobTab := newRecordingSink(), newRecordingSink()
+	hub.Register(ctx, sessionOf(alice), aliceTab)
+	hub.Register(ctx, sessionOf(bob), bobTab)
+	revised := bob
+	revised.ProfileRevision = 3
 
-	// 参加者の順は、識別子の順(bob、alice)で渡す。participants と participantProfiles は、識別名の昇順になる。
-	hub.Deliver(ctx, testNow, []domain.User{bob, alice}, testMessage(alice, "line1\nline2 <b>"))
+	// 参加者の順は、識別子の順(bob、alice)で渡す。
+	hub.Deliver(ctx, testNow, []domain.User{revised, alice}, testMessage(alice, "line1\nline2 <b>"))
 
-	var got map[string]any
-	if err := json.Unmarshal(s.sent[0], &got); err != nil {
-		t.Fatal(err)
+	message := func(own bool) map[string]any {
+		return map[string]any{
+			"conversationId": string(convAB),
+			"own":            own,
+			"seq":            float64(7),
+			"sendId":         "11111111-1111-4111-8111-111111111111", // ADR-036
+			"body":           "line1\nline2 <b>",
+			"sentAt":         "2026-11-20T18:04:05.123456Z", // UTC にして表す
+		}
 	}
-	want := map[string]any{
-		"type": "message",
-		"message": map[string]any{
-			"participants": []any{"alice", "bob"},
-			"seq":          float64(7),
-			"sender":       map[string]any{"handle": "alice", "displayName": "Alice"},
-			"sendId":       "11111111-1111-4111-8111-111111111111", // ADR-036
-			"body":         "line1\nline2 <b>",
-			"sentAt":       "2026-11-20T18:04:05.123456Z", // UTC にして表す
-		},
-		// 参加者2人の、識別名と表示名(ADR-032)。
-		"participantProfiles": []any{
-			map[string]any{"handle": "alice", "displayName": "Alice"},
-			map[string]any{"handle": "bob", "displayName": "Bob"},
-		},
-	}
-	gotJSON, _ := json.Marshal(got)
-	wantJSON, _ := json.Marshal(want)
-	if string(gotJSON) != string(wantJSON) {
-		t.Fatalf("イベントが違う:\n got %s\nwant %s", gotJSON, wantJSON)
+	for _, tt := range []struct {
+		name string
+		sink *recordingSink
+		want map[string]any
+	}{
+		{"送信者", aliceTab, map[string]any{
+			"type":    "message",
+			"message": message(true),
+			"peer":    map[string]any{"handle": "bob", "displayName": "Bob", "revision": float64(3)},
+		}},
+		{"受信者", bobTab, map[string]any{
+			"type":    "message",
+			"message": message(false),
+			"peer":    map[string]any{"handle": "alice", "displayName": "Alice", "revision": float64(1)},
+		}},
+	} {
+		if len(tt.sink.sent) != 1 {
+			t.Fatalf("%s に、1通が届いていない: %d", tt.name, len(tt.sink.sent))
+		}
+		var got map[string]any
+		if err := json.Unmarshal(tt.sink.sent[0], &got); err != nil {
+			t.Fatal(err)
+		}
+		gotJSON, _ := json.Marshal(got)
+		wantJSON, _ := json.Marshal(tt.want)
+		if string(gotJSON) != string(wantJSON) {
+			t.Fatalf("%s に届いたイベントが違う:\n got %s\nwant %s", tt.name, gotJSON, wantJSON)
+		}
 	}
 }
 
@@ -226,7 +253,7 @@ func TestHub_ConcurrentUse(t *testing.T) {
 			defer wg.Done()
 			for j := 0; j < 50; j++ {
 				hub.Deliver(ctx, testNow, []domain.User{alice, bob}, testMessage(alice, "hello"))
-				hub.Announce(ctx, testNow, alice, []domain.User{bob})
+				hub.Announce(ctx, testNow, alice.ID, []domain.DirectPeer{{Conversation: convAB, User: bob}})
 				hub.Expire(ctx, testNow)
 			}
 		}()

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { ChatApp } from './chatApp'
-import type { EntryCredential, UserProfile } from './model'
+import type { EntryCredential, Profile } from './model'
 import {
   FakeAccountApi,
   FakeAuthApi,
@@ -14,6 +14,7 @@ import {
   FakeTimer,
   alice,
   bob,
+  foundPeer,
   sessionOf,
   settled,
 } from './testPorts'
@@ -47,7 +48,7 @@ function setup(credential: EntryCredential | null = null, preferred: readonly st
     await settled()
   }
 
-  async function signIn(user: UserProfile = alice): Promise<void> {
+  async function signIn(user: Profile = alice): Promise<void> {
     if (session().kind === 'checking') {
       await signedOut()
     }
@@ -125,9 +126,9 @@ describe('アカウントの画面(C-36)', () => {
   it('SC-23: 開くたびに、連絡先を取得し、閉じると、捨てる。開いている会話は、変えない', async () => {
     const t = setup()
     await t.signIn()
-    t.realtime.latest.listener.onReady([])
+    t.realtime.latest.ready([])
     t.app.findPeer('bob')
-    t.api.peerCalls[0]?.resolve({ kind: 'found', peer: bob })
+    t.api.peerCalls[0]?.resolve(foundPeer(bob))
     await settled()
     t.app.openFoundPeer()
     const conversation = t.app.getState().conversation
@@ -157,7 +158,7 @@ describe('アカウントの画面(C-36)', () => {
     expect(t.account.contactCalls).toHaveLength(2)
 
     t.app.findPeer('bob')
-    t.api.peerCalls[0]?.resolve({ kind: 'found', peer: bob })
+    t.api.peerCalls[0]?.resolve(foundPeer(bob))
     await settled()
     t.app.openFoundPeer()
     expect(t.state().view).toBe('closed')

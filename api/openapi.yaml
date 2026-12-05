@@ -38,11 +38,18 @@ info:
       クライアントは、これを受けた後に、履歴と、会話の一覧の先頭を取得します(ADR-010、ADR-032)。
     - `ReadyEvent` は、その時点の、プレゼンスの一覧(接続した利用者と、成立した会話を共有する、すべての利用者の
       プレゼンス)を運びます。クライアントは、保持するプレゼンスを、これで置き換えます(ADR-040)。
+      併せて、接続を登録した後に読んだ、本人のプロフィール(`self`)を運びます(ADR-049)。
     - サーバーは、会話を共有する利用者のプレゼンスが変わるたびと、会話が成立したとき(最初のメッセージの保管が
       確定した後。双方に、相手のもの)に、`PresenceEvent` を届けます。運ぶのは、列に加える時点の状態です。
+      利用者は、識別名ではなく、届ける相手と、その利用者の間の、会話の識別子で示します(ADR-048)。
       同じ状態が、重ねて届くことがあります。HTTP の応答は、プレゼンスを含みません(ADR-040)。
     - 以後、サーバーは、接続した利用者が参加する会話のメッセージが保管されるたびに、`MessageEvent` を届けます。
       送信に使われた端末にも届けます(ADR-011)。端末が開いている会話に依らず届き、会話の一覧の変化を兼ねます(ADR-032)。
+      メッセージは、会話を、会話の識別子で示し、送信者が、届ける相手自身であるか(`own`)を運びます。内容は、
+      届ける相手ごとに作ります(ADR-048)。
+    - サーバーは、プロフィールの保存で、識別名か表示名が変わった後に、本人の、登録されているすべての接続と、
+      成立した会話を共有する利用者の接続に、`ProfileEvent` を届けます(ADR-049)。相手の接続に届けるものだけが、
+      会話の識別子を持ちます。変更のない保存では、届けません。
     - サーバーは、`ReadyEvent` の後、10秒ごとに、`KeepaliveEvent` を届けます(ADR-034)。
       クライアントは、受信を開始した後、どのメッセージも届かない時間が、25秒を超えると、接続が途絶えたと判定して、
       接続を閉じます。2つの値(10秒と25秒)は、併せて変えます。判定する時間は、間隔の2倍より長く、30秒より短くします。
@@ -71,7 +78,10 @@ info:
     - 相手を特定する: 識別名の規則、自分自身、上限、居ない。
     - 会話の一覧を取得する: 位置の形式。
     - 会話の履歴を読む: 位置の形式、自分自身、上限、相手が居ない。
+    - 会話の履歴を読む(識別子による指定): 位置の形式、会話の識別子の形式、会話が見つからない。
     - メッセージを送る: 本文、送信の識別子の形式、自分自身、上限(相手の特定)、相手が居ない、別の会話との一致、上限(送信の頻度)。
+    - メッセージを送る(識別子による指定): 会話の識別子の形式、会話が見つからない、本文、送信の識別子の形式、別の会話との一致、上限(送信の頻度)。
+    - プロフィールを保存する: 識別名と表示名の規則、上限、識別名が使われている。
     - 秘密の再設定を申し込む: 連絡先の規則、上限。
     - 秘密の再設定を完了する: 上限、資格が無効、新しい秘密の規則。
     - 秘密を変更する: 上限(確かめ直し)、現在の秘密の照合、新しい秘密の規則。
@@ -79,6 +89,12 @@ info:
     - 連絡先の変更を完了する: 資格が無効。
 
     履歴と送信で、相手の指定が、識別名の規則を満たさない場合は、相手が居ない場合として扱います(`not_found`)。
+    識別子による指定で、参加者でない会話と、存在しない会話(成立していない会話を含む)は、同じ `not_found` で拒否します。
+    形式が正しくない会話の識別子は、`invalid_input` で拒否します(ADR-048)。
+
+    会話の識別子(`conversationId`)と、プロフィールの番号(`revision`)は、日時を表しません。会話の識別子は、
+    その会話の参加者に届く応答と配信にだけ含め、利用者ごとの値を含みません。プロフィールの番号は、本人と、
+    成立した会話の相手に届く応答と配信にだけ含めます(ADR-048、ADR-049)。
 
     取得を始める位置の指定(`before`、`after`、`cursor`)のうち、同じ名前の指定が複数ある要求と、
     `before` と `after` を、ともに添えた要求は、形式が正しくない指定として、`invalid_input` で拒否します。定めのないクエリ(件数の指定など)は、読みません。
@@ -149,11 +165,13 @@ paths:
         部分一致と、候補の提示は、行いません。利用者の一覧を取得する操作は、ありません。
       responses:
         "200":
-          description: 特定した相手。識別名は、相手が登録した通り
+          description: |
+            特定した相手。識別名は、相手が最後に保存した通り。要求した利用者と、成立した会話がある場合だけ、
+            会話の識別子と、プロフィールの番号を含める(ADR-048、ADR-049)
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/UserProfile"
+                $ref: "#/components/schemas/FoundUser"
         default:
           $ref: "#/components/responses/Error"
 
@@ -268,6 +286,31 @@ paths:
       responses:
         "204":
           description: 秘密を変更した
+        default:
+          $ref: "#/components/responses/Error"
+
+  /api/account/profile:
+    patch:
+      operationId: updateProfile
+      summary: プロフィールを保存する
+      description: |
+        ログイン状態が示す利用者の、識別名と表示名のうち、本文が持つ項目を、すべて置き換えるか、どれも置き換えません
+        (ADR-049)。本文が持たない項目は、変えません。対象の利用者を、要求で指定する手段は、ありません。
+        現在のプロフィールと同じ内容の保存は、何も変えずに、完了として応答します。
+        どちらの項目も持たない本文は、`invalid_input` で拒否します。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfileUpdate"
+      responses:
+        "200":
+          description: 保存の後の、本人のプロフィール
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
         default:
           $ref: "#/components/responses/Error"
 
@@ -426,6 +469,67 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
+  /api/conversations/{conversationId}/messages:
+    parameters:
+      - name: conversationId
+        in: path
+        required: true
+        description: |
+          会話の識別子(ADR-048)。値の検証は、サーバーの内側の層が行う。形式が正しくない値は、`invalid_input` で拒否する
+        schema:
+          type: string
+    get:
+      operationId: listConversationMessages
+      summary: 会話の履歴を読む(識別子による指定)
+      description: |
+        成立した会話の履歴を、`listDirectMessages` と同じ形で返します。`before` と `after` の扱いも、同じです。
+        要求した利用者が、参加者でない会話は、存在しない会話と同じく、`not_found` で拒否します。
+        相手の特定の上限に、数えません。
+      parameters:
+        - name: before
+          in: query
+          required: false
+          description: "`listDirectMessages` の `before` と同じ"
+          schema:
+            type: string
+        - name: after
+          in: query
+          required: false
+          description: "`listDirectMessages` の `after` と同じ"
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 会話のメッセージ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageList"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: sendConversationMessage
+      summary: メッセージを送る(識別子による指定)
+      description: |
+        成立した会話に、メッセージを送ります。送り直しの扱いは、`sendDirectMessage` と同じです。
+        要求した利用者が、参加者でない会話は、存在しない会話と同じく、`not_found` で拒否します。
+        相手の特定の上限に、数えません。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendMessageRequest"
+      responses:
+        "200":
+          description: 保管したメッセージ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SendMessageResponse"
+        default:
+          $ref: "#/components/responses/Error"
+
 components:
   securitySchemes:
     sessionCookie:
@@ -460,21 +564,75 @@ components:
           type: string
           description: 表示名
 
+    Profile:
+      type: object
+      description: |
+        プロフィールの番号を持つ利用者(ADR-049)。本人と、成立した会話の相手にだけ届く。
+        連絡先は、含めない
+      required: [handle, displayName, revision]
+      properties:
+        handle:
+          type: string
+          description: 識別名
+        displayName:
+          type: string
+          description: 表示名
+        revision:
+          type: integer
+          format: int64
+          description: |
+            プロフィールの番号。1から始まり、識別名か表示名が変わるたびに増える。日時を表さない。
+            端末は、番号が大きいプロフィールを採る
+
+    FoundUser:
+      type: object
+      description: |
+        相手を特定するの応答。`conversationId` と `revision` は、要求した利用者と、成立した会話がある場合だけ、
+        ともに含める(ADR-048、ADR-049)
+      required: [handle, displayName]
+      properties:
+        handle:
+          type: string
+          description: 識別名
+        displayName:
+          type: string
+          description: 表示名
+        conversationId:
+          type: string
+          description: 成立した会話の識別子
+        revision:
+          type: integer
+          format: int64
+          description: プロフィールの番号
+
+    ProfileUpdate:
+      type: object
+      description: |
+        保存する項目。その端末で書き換えた項目だけを持つ。持たない項目は、変えない。値の検証は、サーバーの内側の層が行う
+      properties:
+        handle:
+          type: string
+          description: 新しい識別名
+        displayName:
+          type: string
+          description: 新しい表示名
+
     Message:
       type: object
-      required: [participants, seq, sender, sendId, body, sentAt]
+      required: [conversationId, own, seq, sendId, body, sentAt]
       properties:
-        participants:
-          type: array
-          description: 会話の参加者2人の識別名。昇順
-          items:
-            type: string
+        conversationId:
+          type: string
+          description: 会話の識別子(ADR-048)
+        own:
+          type: boolean
+          description: |
+            送信者が、届ける相手自身(HTTP の応答では、要求した利用者)であるか。送信者の識別名と表示名は、運ばない
+            (端末は、保持するプロフィールから示す。ADR-049)
         seq:
           type: integer
           format: int64
           description: 会話ごとの連番。メッセージの順序
-        sender:
-          $ref: "#/components/schemas/UserProfile"
         sendId:
           type: string
           description: 送信の識別子(ADR-009、ADR-036)。送信者が誰であっても含める
@@ -490,9 +648,16 @@ components:
       type: object
       description: |
         `after` を添えた要求の応答は、`hasNewer` だけを、そのほかの要求の応答は、`hasOlder` だけを含む。
-        求めていない向きの有無は、含めない
+        求めていない向きの有無は、含めない。
+        成立した会話の応答だけが、`conversationId` と `peer` を、ともに含む。成立していない会話の応答
+        (識別名による指定)は、含めない(ADR-048、ADR-049)
       required: [messages]
       properties:
+        conversationId:
+          type: string
+          description: 会話の識別子
+        peer:
+          $ref: "#/components/schemas/Profile"
         messages:
           type: array
           description: 連番の順
@@ -507,11 +672,14 @@ components:
 
     ConversationSummary:
       type: object
-      description: 会話の一覧の1件。会話の識別子は、含めない(ADR-030)
-      required: [peer, lastMessageSeq, lastMessageAt]
+      description: 会話の一覧の1件(ADR-048)
+      required: [conversationId, peer, lastMessageSeq, lastMessageAt]
       properties:
+        conversationId:
+          type: string
+          description: 会話の識別子
         peer:
-          $ref: "#/components/schemas/UserProfile"
+          $ref: "#/components/schemas/Profile"
         lastMessageSeq:
           type: integer
           format: int64
@@ -710,7 +878,7 @@ components:
           type: string
           description: ログイン状態の識別子
         user:
-          $ref: "#/components/schemas/UserProfile"
+          $ref: "#/components/schemas/Profile"
 
     SessionStatus:
       type: object
@@ -725,11 +893,13 @@ components:
     ReadyEvent:
       type: object
       description: 受信を開始できたことの知らせ
-      required: [type, presences]
+      required: [type, self, presences]
       properties:
         type:
           type: string
           enum: [ready]
+        self:
+          $ref: "#/components/schemas/Profile"
         presences:
           type: array
           description: |
@@ -741,13 +911,13 @@ components:
     Presence:
       type: object
       description: |
-        利用者のプレゼンス。識別名と、オンラインかどうかだけを持つ(PS-13)。
-        前後を判定するための値と、日時を持たない
-      required: [handle, online]
+        利用者のプレゼンス。届ける相手と、その利用者の間の、会話の識別子と、オンラインかどうかだけを持つ
+        (PS-13、ADR-048)。識別名と、前後を判定するための値と、日時を持たない
+      required: [conversationId, online]
       properties:
-        handle:
+        conversationId:
           type: string
-          description: 識別名。登録した通りの、大文字と小文字
+          description: 届ける相手と、その利用者の間の、会話の識別子
         online:
           type: boolean
           description: オンラインであるか
@@ -765,21 +935,34 @@ components:
 
     MessageEvent:
       type: object
-      description: メッセージの配信
-      required: [type, message, participantProfiles]
+      description: |
+        メッセージの配信。`peer` は、届ける相手から見た、会話の相手のプロフィールである。
+        端末は、一覧にない会話の項目を、これから作る(ADR-032、ADR-049)
+      required: [type, message, peer]
       properties:
         type:
           type: string
           enum: [message]
         message:
           $ref: "#/components/schemas/Message"
-        participantProfiles:
-          type: array
-          description: |
-            会話の参加者2人の、識別名と表示名。順は、`message.participants` と同じ(識別名の昇順)。
-            端末は、一覧にない会話の項目を、これから作る(ADR-032)
-          items:
-            $ref: "#/components/schemas/UserProfile"
+        peer:
+          $ref: "#/components/schemas/Profile"
+
+    ProfileEvent:
+      type: object
+      description: |
+        プロフィールの変更の配信(ADR-049)。本人の接続に届けるものは、`conversationId` を持たず、本人のプロフィールを
+        運ぶ。成立した会話の相手の接続に届けるものは、届ける相手と、変えた利用者の間の、会話の識別子を持つ
+      required: [type, profile]
+      properties:
+        type:
+          type: string
+          enum: [profile]
+        profile:
+          $ref: "#/components/schemas/Profile"
+        conversationId:
+          type: string
+          description: 届ける相手と、変えた利用者の間の、会話の識別子
 
     KeepaliveEvent:
       type: object
@@ -797,6 +980,7 @@ components:
         - $ref: "#/components/schemas/MessageEvent"
         - $ref: "#/components/schemas/KeepaliveEvent"
         - $ref: "#/components/schemas/PresenceEvent"
+        - $ref: "#/components/schemas/ProfileEvent"
       discriminator:
         propertyName: type
         mapping:
@@ -804,3 +988,4 @@ components:
           message: "#/components/schemas/MessageEvent"
           keepalive: "#/components/schemas/KeepaliveEvent"
           presence: "#/components/schemas/PresenceEvent"
+          profile: "#/components/schemas/ProfileEvent"

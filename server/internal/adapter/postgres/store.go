@@ -148,7 +148,7 @@ func (s *Store) ListDirectConversations(ctx context.Context, user domain.UserID,
 		}
 		summaries = append(summaries, domain.ConversationSummary{
 			ID:             domain.ConversationID(row.ID.String()),
-			Peer:           toUser(row.PeerID, row.PeerHandle, row.PeerDisplayName),
+			Peer:           toUser(row.PeerID, row.PeerHandle, row.PeerDisplayName, row.PeerProfileRevision),
 			LastMessageSeq: row.LastMessageSeq.Int64,
 			LastMessageAt:  row.LastMessageAt.Time.UTC(),
 		})
@@ -156,8 +156,9 @@ func (s *Store) ListDirectConversations(ctx context.Context, user domain.UserID,
 	return summaries, nil
 }
 
-// ListDirectPeers は、user と、成立した1on1会話を共有する利用者の、すべてを返す。分割しない。順は、定めない。
-func (s *Store) ListDirectPeers(ctx context.Context, user domain.UserID) ([]domain.User, error) {
+// ListDirectPeers は、user と、成立した1on1会話を共有する利用者の、すべてを、その会話の識別子とともに返す。
+// 分割しない。順は、定めない。
+func (s *Store) ListDirectPeers(ctx context.Context, user domain.UserID) ([]domain.DirectPeer, error) {
 	const op = "list direct peers"
 
 	userID, err := toUUID(string(user))
@@ -168,11 +169,36 @@ func (s *Store) ListDirectPeers(ctx context.Context, user domain.UserID) ([]doma
 	if err != nil {
 		return nil, newOpError(op, err)
 	}
-	peers := make([]domain.User, len(rows))
+	peers := make([]domain.DirectPeer, len(rows))
 	for i, row := range rows {
-		peers[i] = toUser(row.ID, row.Handle, row.DisplayName)
+		peers[i] = domain.DirectPeer{
+			Conversation: domain.ConversationID(row.ConversationID.String()),
+			User:         toUser(row.ID, row.Handle, row.DisplayName, row.ProfileRevision),
+		}
 	}
 	return peers, nil
+}
+
+// FindConversation は、成立した会話を、識別子で読む(ADR-048)。成立していない行は、見つからないものとする。
+// 2人は、保管先の行の通りに組み立てる(規則は、呼ばない)。
+func (s *Store) FindConversation(ctx context.Context, id domain.ConversationID) (domain.Conversation, bool, error) {
+	const op = "find conversation by id"
+
+	convID, err := toUUID(string(id))
+	if err != nil {
+		return domain.Conversation{}, false, newOpError(op, err)
+	}
+	row, err := sqlcgen.New(s.pool).FindEstablishedConversation(ctx, convID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Conversation{}, false, nil
+	}
+	if err != nil {
+		return domain.Conversation{}, false, newOpError(op, err)
+	}
+	return domain.Conversation{
+		ID:   domain.ConversationID(row.ID.String()),
+		Pair: domain.RestoreDirectPair(domain.UserID(row.UserLow.String()), domain.UserID(row.UserHigh.String())),
+	}, true, nil
 }
 
 // errInvalidLimit は、読む件数が、問い合わせに渡せる値でないことを示す。

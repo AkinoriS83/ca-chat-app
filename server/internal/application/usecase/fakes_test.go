@@ -21,7 +21,7 @@ var (
 
 // testUser は、テスト用の利用者を組み立てる。テスト用のポートの実装が返す値であるため、復元用の関数を使う。
 func testUser(id, handle, displayName string) domain.User {
-	return domain.User{ID: domain.UserID(id), Handle: domain.RestoreHandle(handle), DisplayName: domain.RestoreDisplayName(displayName)}
+	return domain.User{ID: domain.UserID(id), Handle: domain.RestoreHandle(handle), DisplayName: domain.RestoreDisplayName(displayName), ProfileRevision: 1}
 }
 
 // as は、テストの中で、操作を行う利用者(Actor)を返す。alice、bob、carol は、world.loginAll が置く
@@ -63,6 +63,58 @@ type fakeUsers struct {
 	idLookups     int // FindByID が呼ばれた回数
 	// accountLookups は、FindAccount が呼ばれた回数である。
 	accountLookups int
+
+	// replaceErr は、ReplaceProfile が返すエラーである。
+	replaceErr error
+	// replaced は、ReplaceProfile に渡された項目である。
+	replaced []domain.ProfileEdit
+	// beforeReplace は、ReplaceProfile が置き換える直前に呼ばれる。比べた後に、ほかの端末が変えた場合を作る。
+	beforeReplace func()
+}
+
+// ReplaceProfile は、保持する利用者の、edit が持つ項目を置き換える。内容が変わる場合にだけ、番号を1増やす
+// (保管先の adapter と同じ振る舞い)。識別名は、他の利用者と、大文字と小文字を区別せずに比べる。
+func (f *fakeUsers) ReplaceProfile(_ context.Context, id domain.UserID, edit domain.ProfileEdit) (domain.User, bool, bool, error) {
+	f.replaced = append(f.replaced, edit)
+	if f.beforeReplace != nil {
+		f.beforeReplace()
+	}
+	if f.replaceErr != nil {
+		return domain.User{}, false, false, f.replaceErr
+	}
+	for i, u := range f.users {
+		if u.ID != id {
+			continue
+		}
+		next := u
+		if edit.HasHandle {
+			for _, other := range f.users {
+				if other.ID != id && other.Handle.Key() == edit.Handle.Key() {
+					return domain.User{}, false, false, port.ErrHandleTaken
+				}
+			}
+			next.Handle = edit.Handle
+		}
+		if edit.HasDisplayName {
+			next.DisplayName = edit.DisplayName
+		}
+		if next.Handle == u.Handle && next.DisplayName == u.DisplayName {
+			return u, false, true, nil
+		}
+		next.ProfileRevision++
+		f.users[i] = next
+		return next, true, true, nil
+	}
+	return domain.User{}, false, false, nil
+}
+
+// set は、保持する利用者を、置き換える(保管の前と後で、異なるプロフィールを返す場合を作る。DD-05)。
+func (f *fakeUsers) set(user domain.User) {
+	for i, u := range f.users {
+		if u.ID == user.ID {
+			f.users[i] = user
+		}
+	}
 }
 
 type fakeAccount struct {
@@ -155,6 +207,23 @@ type fakeStore struct {
 	accountErrs map[string]error
 	// beforeAccountTx は、置き換えのトランザクションを始める直前に呼ばれる。確かめた後に、状態が変わる場合を作る。
 	beforeAccountTx func()
+	// afterTx は、InTransaction の確定の直後に呼ばれる。保管の後に、状態が変わる場合を作る。
+	afterTx func()
+	// findConvErr は、FindConversation が返すエラーである。
+	findConvErr error
+}
+
+// FindConversation は、最後のメッセージを持つ(成立した)会話を、識別子で返す。
+func (f *fakeStore) FindConversation(_ context.Context, id domain.ConversationID) (domain.Conversation, bool, error) {
+	if f.findConvErr != nil {
+		return domain.Conversation{}, false, f.findConvErr
+	}
+	for _, c := range f.conversations {
+		if _, ok := f.lastMessages[c.ID]; ok && c.ID == id {
+			return c, true, nil
+		}
+	}
+	return domain.Conversation{}, false, nil
 }
 
 type historyRead struct {
@@ -276,8 +345,8 @@ func (f *fakeStore) ListDirectConversations(_ context.Context, user domain.UserI
 	return out, nil
 }
 
-// ListDirectPeers は、最後のメッセージを持つ(成立した)会話の相手を、会話の順に返す。
-func (f *fakeStore) ListDirectPeers(_ context.Context, user domain.UserID) ([]domain.User, error) {
+// ListDirectPeers は、最後のメッセージを持つ(成立した)会話の相手を、その会話の識別子とともに、会話の順に返す。
+func (f *fakeStore) ListDirectPeers(_ context.Context, user domain.UserID) ([]domain.DirectPeer, error) {
 	f.peerReads = append(f.peerReads, user)
 	if f.peersErr != nil {
 		return nil, f.peersErr
@@ -285,7 +354,7 @@ func (f *fakeStore) ListDirectPeers(_ context.Context, user domain.UserID) ([]do
 	if err := f.peersErrFor[user]; err != nil {
 		return nil, err
 	}
-	var peers []domain.User
+	var peers []domain.DirectPeer
 	for _, c := range f.conversations {
 		if _, ok := f.lastMessages[c.ID]; !ok {
 			continue
@@ -301,7 +370,7 @@ func (f *fakeStore) ListDirectPeers(_ context.Context, user domain.UserID) ([]do
 		}
 		for _, u := range f.accounts.users {
 			if u.ID == peerID {
-				peers = append(peers, u)
+				peers = append(peers, domain.DirectPeer{Conversation: c.ID, User: u})
 			}
 		}
 	}
@@ -327,7 +396,13 @@ func (f *fakeStore) InTransaction(ctx context.Context, fn func(ctx context.Conte
 	if err != nil {
 		return err
 	}
-	return f.commitErr
+	if f.commitErr != nil {
+		return f.commitErr
+	}
+	if f.afterTx != nil {
+		f.afterTx()
+	}
+	return nil
 }
 
 func (f *fakeStore) EstablishDirect(ctx context.Context, pair domain.DirectPair) (domain.Conversation, error) {
@@ -432,13 +507,14 @@ type fakePresence struct {
 
 type announcement struct {
 	now        time.Time
-	subject    domain.User
-	recipients []domain.User
+	subject    domain.UserID
+	recipients []domain.DirectPeer
 }
 
 type introduction struct {
-	now  time.Time
-	a, b domain.User
+	now          time.Time
+	conversation domain.ConversationID
+	a, b         domain.UserID
 }
 
 func newFakePresence(log *callLog) *fakePresence {
@@ -460,14 +536,31 @@ func (f *fakePresence) Lookup(_ context.Context, users []domain.User) []domain.P
 	return out
 }
 
-func (f *fakePresence) Announce(_ context.Context, now time.Time, subject domain.User, recipients []domain.User) {
+func (f *fakePresence) Announce(_ context.Context, now time.Time, subject domain.UserID, recipients []domain.DirectPeer) {
 	f.log.add("presence.Announce")
 	f.announced = append(f.announced, announcement{now: now, subject: subject, recipients: recipients})
 }
 
-func (f *fakePresence) Introduce(_ context.Context, now time.Time, a, b domain.User) {
+func (f *fakePresence) Introduce(_ context.Context, now time.Time, conversation domain.ConversationID, a, b domain.UserID) {
 	f.log.add("presence.Introduce")
-	f.introduced = append(f.introduced, introduction{now: now, a: a, b: b})
+	f.introduced = append(f.introduced, introduction{now: now, conversation: conversation, a: a, b: b})
+}
+
+// fakeProfiles は、port.ProfileDelivery の、テスト用の実装である。
+type fakeProfiles struct {
+	log       *callLog
+	delivered []profileDelivered
+}
+
+type profileDelivered struct {
+	now        time.Time
+	subject    domain.User
+	recipients []domain.DirectPeer
+}
+
+func (f *fakeProfiles) DeliverProfile(_ context.Context, now time.Time, subject domain.User, recipients []domain.DirectPeer) {
+	f.log.add("profiles.DeliverProfile")
+	f.delivered = append(f.delivered, profileDelivered{now: now, subject: subject, recipients: recipients})
 }
 
 // fakeSink は、port.ConnectionSink の、テスト用の実装である。
@@ -556,9 +649,10 @@ func (f *fakeStore) CreateUser(_ context.Context, contact domain.Contact, handle
 		}
 	}
 	user := domain.User{
-		ID:          domain.UserID("00000000-0000-4000-8000-00000000010" + string(rune('0'+len(f.accounts.users)))),
-		Handle:      handle,
-		DisplayName: name,
+		ID:              domain.UserID("00000000-0000-4000-8000-00000000010" + string(rune('0'+len(f.accounts.users)))),
+		Handle:          handle,
+		DisplayName:     name,
+		ProfileRevision: 1,
 	}
 	f.accounts.users = append(f.accounts.users, user)
 	f.accounts.accounts[contact.String()] = fakeAccount{user: user, secret: secret}
@@ -991,6 +1085,7 @@ type world struct {
 	delivery    *fakeDelivery
 	registry    *fakeRegistry
 	presence    *fakePresence
+	profiles    *fakeProfiles
 	users       *fakeUsers
 	store       *fakeStore
 	sessions    *fakeSessions
@@ -1034,6 +1129,7 @@ func newWorld() *world {
 		delivery:    &fakeDelivery{store: store},
 		registry:    &fakeRegistry{log: log, registered: map[port.ConnectionSink]domain.Session{}},
 		presence:    newFakePresence(log),
+		profiles:    &fakeProfiles{log: log},
 		users:       users,
 		store:       store,
 		sessions:    sessions,
@@ -1071,7 +1167,7 @@ func (w *world) sessionKeeper() *SessionKeeper {
 }
 
 func (w *world) announcer() *PresenceAnnouncer {
-	return NewPresenceAnnouncer(w.users, w.store, w.presence, w.clock)
+	return NewPresenceAnnouncer(w.store, w.presence, w.clock)
 }
 
 func (w *world) presenceWatcher() *PresenceWatcher {
@@ -1113,4 +1209,8 @@ func (w *world) peerFinder() *PeerFinder {
 
 func (w *world) connectionKeeper() *ConnectionKeeper {
 	return NewConnectionKeeper(w.gate, w.registry, w.store, w.presence, w.presence, w.clock, w.events)
+}
+
+func (w *world) profileEditor() *ProfileEditor {
+	return NewProfileEditor(w.gate, w.users, w.store, w.profiles, w.limiter, w.rules, w.clock, w.events)
 }

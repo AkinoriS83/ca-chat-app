@@ -50,7 +50,7 @@ func TestLogin_GrantsNewSession(t *testing.T) {
 		Credential: "credential-1",
 		SessionID:  "session-1",
 		ExpiresAt:  testNow.Add(domain.SessionLifetime),
-		User:       UserView{Handle: "alice", DisplayName: "Alice"},
+		User:       ProfileView{Handle: "alice", DisplayName: "Alice", Revision: 1},
 	}
 	if out != want {
 		t.Fatalf("出力が違う:\n got %+v\nwant %+v", out, want)
@@ -215,7 +215,7 @@ func TestCurrentSession(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := CurrentSessionOutput{Authenticated: true, SessionID: actor.SessionID, User: UserView{Handle: "alice", DisplayName: "Alice"}}
+		want := CurrentSessionOutput{Authenticated: true, SessionID: actor.SessionID, User: ProfileView{Handle: "alice", DisplayName: "Alice", Revision: 1}}
 		if out != want {
 			t.Fatalf("出力が違う: %+v", out)
 		}

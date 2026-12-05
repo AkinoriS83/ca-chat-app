@@ -54,9 +54,10 @@ type Signup struct {
 }
 
 type User struct {
-	ID          pgtype.UUID
-	Contact     string
-	Handle      string
-	DisplayName string
-	SecretHash  string
+	ID              pgtype.UUID
+	Contact         string
+	Handle          string
+	DisplayName     string
+	SecretHash      string
+	ProfileRevision int64
 }

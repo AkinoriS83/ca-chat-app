@@ -1,16 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
-import { completedSends, isBetween, mergeMessage, mergeMessages } from './messages'
-import type { Message, Outgoing, UserProfile } from './model'
+import { completedSends, mergeMessage, mergeMessages } from './messages'
+import type { Message, Outgoing } from './model'
 
-function p(...handles: string[]): UserProfile[] {
-  return handles.map((handle) => ({ handle, displayName: handle.toUpperCase() }))
-}
-
-function message(seq: number, body = `m${seq}`, sender = 'alice', sendId = `id-${seq}`): Message {
+/** own は、送信者が自分であるか(C-6)。 */
+function message(seq: number, body = `m${seq}`, own = true, sendId = `id-${seq}`): Message {
   return {
     seq,
-    sender: { handle: sender, displayName: sender.toUpperCase() },
+    conversationId: 'conv-1',
+    own,
     sendId,
     body,
     sentAt: '2026-11-21T03:04:05.123456Z',
@@ -71,43 +69,28 @@ describe('mergeMessages(C-3)', () => {
   })
 })
 
-describe('isBetween(C-4)', () => {
-  it('自分と相手の組に、一致する。順は、問わない', () => {
-    expect(isBetween(p('alice', 'bob'), 'alice', 'bob')).toBe(true)
-    expect(isBetween(p('alice', 'bob'), 'bob', 'alice')).toBe(true)
-  })
-
-  it('別の組には、一致しない', () => {
-    expect(isBetween(p('alice', 'carol'), 'alice', 'bob')).toBe(false)
-    expect(isBetween(p('bob', 'carol'), 'alice', 'bob')).toBe(false)
-    expect(isBetween(p('alice'), 'alice', 'bob')).toBe(false)
-    expect(isBetween(p('alice', 'bob', 'carol'), 'alice', 'bob')).toBe(false)
-    expect(isBetween(p('alice', 'alice'), 'alice', 'bob')).toBe(false)
-    expect(isBetween(p(), 'alice', 'bob')).toBe(false)
-  })
-})
-
 describe('completedSends(C-6、ADR-036、RC-10)', () => {
   const outgoing: Outgoing[] = [
     { sendId: 'a', body: 'same', status: 'sending' },
     { sendId: 'b', body: 'same', status: 'failed' },
   ]
 
-  it('送信者が自分で、送信の識別子が一致するものだけを返す。本文は、比べない', () => {
+  // PF-15: 送信者が自分であるかは、own で判定する(識別名を受けない)。
+  it('送信者が自分(own)で、送信の識別子が一致するものだけを返す。本文は、比べない', () => {
     const incoming = [
-      message(1, 'other body', 'alice', 'b'),
+      message(1, 'other body', true, 'b'),
       // 本文が同じで、識別子が異なる。
-      message(2, 'same', 'alice', 'c'),
+      message(2, 'same', true, 'c'),
       // 送信者が、相手である。
-      message(3, 'same', 'bob', 'a'),
+      message(3, 'same', false, 'a'),
       // 同じ識別子が、2つの経路で届いても、1つとする。
-      message(1, 'other body', 'alice', 'b'),
+      message(1, 'other body', true, 'b'),
     ]
 
-    expect(completedSends(outgoing, incoming, 'alice')).toEqual(['b'])
+    expect(completedSends(outgoing, incoming)).toEqual(['b'])
   })
 
   it('識別子は、文字列の一致で比べる(C-6)', () => {
-    expect(completedSends(outgoing, [message(1, 'x', 'alice', 'A')], 'alice')).toEqual([])
+    expect(completedSends(outgoing, [message(1, 'x', true, 'A')])).toEqual([])
   })
 })

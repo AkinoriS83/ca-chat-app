@@ -21,10 +21,16 @@ type UserDirectory interface {
 	// FindAccount は、識別子が一致する利用者の、利用者、連絡先、保管した秘密を返す(ADR-046)。
 	// 本人のユースケースだけが使う。
 	FindAccount(ctx context.Context, id domain.UserID) (account domain.Account, found bool, err error)
+	// ReplaceProfile は、edit が持つ項目を、1つの操作で置き換える(ADR-049)。内容が変わる場合にだけ、
+	// プロフィールの番号を1増やして、changed に真を返す。返す user は、操作の後のプロフィールである。
+	// 識別名が使われていれば(大文字と小文字を区別しない)、ErrHandleTaken を返す。
+	ReplaceProfile(ctx context.Context, id domain.UserID, edit domain.ProfileEdit) (user domain.User, changed bool, found bool, err error)
 }
 
 // ConversationReader は、保管先の読み取りである。トランザクションの外で使う。
 type ConversationReader interface {
+	// FindConversation は、成立した会話を、識別子で読む(ADR-048)。成立していない会話は、見つからないものとする。
+	FindConversation(ctx context.Context, id domain.ConversationID) (conv domain.Conversation, found bool, err error)
 	FindDirect(ctx context.Context, pair domain.DirectPair) (conv domain.Conversation, found bool, err error)
 	// ListMessages は、会話の、position より前のメッセージのうち、新しい方から、limit 件までを、連番の順に返す。
 	ListMessages(ctx context.Context, id domain.ConversationID, position domain.HistoryPosition, limit int) ([]domain.Message, error)
@@ -35,9 +41,9 @@ type ConversationReader interface {
 	// メッセージのない会話は、含めない(D-3)。
 	ListDirectConversations(ctx context.Context, user domain.UserID, position domain.ConversationListPosition, limit int) ([]domain.ConversationSummary, error)
 	FindMessageBySend(ctx context.Context, sender domain.UserID, sendID domain.SendID) (msg domain.Message, found bool, err error)
-	// ListDirectPeers は、user と、成立した1on1会話を共有する利用者の、すべてを返す。分割しない。順は、定めない
-	// (ADR-041)。メッセージのない会話の相手は、含めない(D-3)。
-	ListDirectPeers(ctx context.Context, user domain.UserID) ([]domain.User, error)
+	// ListDirectPeers は、user と、成立した1on1会話を共有する利用者の、すべてを、その会話の識別子とともに返す。
+	// 分割しない。順は、定めない(ADR-041、ADR-048)。メッセージのない会話の相手は、含めない(D-3)。
+	ListDirectPeers(ctx context.Context, user domain.UserID) ([]domain.DirectPeer, error)
 }
 
 // Transactor は、一体として行う操作を、1つの関数として受ける。
@@ -114,6 +120,7 @@ var ErrDuplicateSend = errors.New("port: duplicate send")
 
 // MessageDelivery は、配信である。
 // 保管が確定したメッセージを、participants がアプリを開いている端末のすべてに届ける。
+// 内容は、届ける参加者ごとに作る(送信者が、その参加者自身か。その参加者から見た相手のプロフィール。ADR-048、ADR-049)。
 // 送信待ちの列に加えるまでを、呼び出しの中で終える。端末への書き込みは、待たない。
 // 配信が届かなくても、保管と完了の応答は取り消さないため、エラーを返さない。
 // now の時点で、期限を過ぎたログイン状態による接続には、届けずに、閉じる(RL-18)。
@@ -162,12 +169,21 @@ type PresenceTracker interface {
 // エラーを返さない(MessageDelivery と同じ)。now の時点で、期限を過ぎたログイン状態による接続には、
 // 届けずに、閉じる。列に加えられなかった接続は、閉じる。
 type PresenceDelivery interface {
-	// Announce は、subject の状態を、recipients の、登録されている接続に届け、subject を、届け終えたものとする。
-	// recipients が空でも、届け終えたものとする。
-	Announce(ctx context.Context, now time.Time, subject domain.User, recipients []domain.User)
-	// Introduce は、会話の成立のときの配信である。a の接続に、b の状態を、b の接続に、a の状態を届ける。
-	// 届け終えたものとは、しない。
-	Introduce(ctx context.Context, now time.Time, a, b domain.User)
+	// Announce は、subject の状態を、recipients の、登録されている接続に、宛先ごとに、その宛先と subject の間の
+	// 会話の識別子を添えて届け、subject を、届け終えたものとする。recipients が空でも、届け終えたものとする。
+	Announce(ctx context.Context, now time.Time, subject domain.UserID, recipients []domain.DirectPeer)
+	// Introduce は、会話の成立のときの配信である。a の接続に、b の状態を、b の接続に、a の状態を、どちらも、
+	// 成立した会話の識別子を添えて届ける。届け終えたものとは、しない。
+	Introduce(ctx context.Context, now time.Time, conversation domain.ConversationID, a, b domain.UserID)
+}
+
+// ProfileDelivery は、プロフィールの変更の配信である。配信の adapter が実装する(ADR-049)。
+// 列に加えるまでを、呼び出しの中で終え、エラーを返さない(MessageDelivery と同じ)。now の時点で、
+// 期限を過ぎたログイン状態による接続には、届けずに、閉じる。
+type ProfileDelivery interface {
+	// DeliverProfile は、subject の接続には、本人のプロフィールとして、recipients の接続には、宛先と subject の間の
+	// 会話の識別子を添えて、subject のプロフィール(番号を含む)を届ける。
+	DeliverProfile(ctx context.Context, now time.Time, subject domain.User, recipients []domain.DirectPeer)
 }
 
 // SessionStore は、ログイン状態を保持する(ADR-016)。

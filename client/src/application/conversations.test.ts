@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
-import { mergeEntries, mergeEntry, peerOf } from './conversations'
+import { mergeEntries, mergeEntry, sameHandle } from './conversations'
 import type { ConversationEntry } from './model'
-import { alice, bob, carol, entry } from './testPorts'
+import { bob, carol, conversationWith, entry } from './testPorts'
 
 const dave = { handle: 'dave', displayName: 'Dave' }
 
+/** 項目の会話の、相手の識別名(テストの会話の識別子は、conv-alice-<相手> である)。 */
 function handles(entries: ConversationEntry[]): string[] {
-  return entries.map((e) => e.peer.handle)
+  return entries.map((e) => e.conversationId.replace('conv-alice-', ''))
 }
 
 describe('mergeEntry(C-25、ADR-032)', () => {
@@ -17,10 +18,16 @@ describe('mergeEntry(C-25、ADR-032)', () => {
     expect(handles(mergeEntries([], [...items].reverse()))).toEqual(['carol', 'dave', 'bob'])
   })
 
-  it('日時が同じ会話は、相手の識別名の昇順とする。届いた順に、依らない', () => {
+  // DD-09: 同じ日時の間は、会話の識別子の、文字列としての降順(サーバーの順)とする。相手の識別名に、依らない。
+  it('日時が同じ会話は、会話の識別子の降順とする。届いた順に、依らない', () => {
     const items = [entry(carol, 1, 10), entry(bob, 1, 10), entry(dave, 1, 10)]
-    expect(handles(mergeEntries([], items))).toEqual(['bob', 'carol', 'dave'])
-    expect(handles(mergeEntries([], [...items].reverse()))).toEqual(['bob', 'carol', 'dave'])
+    expect(handles(mergeEntries([], items))).toEqual(['dave', 'carol', 'bob'])
+    expect(handles(mergeEntries([], [...items].reverse()))).toEqual(['dave', 'carol', 'bob'])
+
+    // 識別子の順と、識別名の順が、逆である場合も、識別子の順による。
+    const zed: ConversationEntry = { ...entry(bob, 1, 10), conversationId: 'conv-0' }
+    const ann: ConversationEntry = { ...entry(bob, 1, 10), conversationId: 'conv-z' }
+    expect(mergeEntries([], [zed, ann]).map((e) => e.conversationId)).toEqual(['conv-z', 'conv-0'])
   })
 
   it('マイクロ秒だけが違う日時を、区別する', () => {
@@ -34,7 +41,7 @@ describe('mergeEntry(C-25、ADR-032)', () => {
 
     const updated = mergeEntry(entries, entry(carol, 2, 60))
     expect(handles(updated)).toEqual(['carol', 'bob'])
-    expect(updated.find((e) => e.peer.handle === 'carol')?.lastMessageSeq).toBe(2)
+    expect(updated.find((e) => e.conversationId === conversationWith(carol))?.lastMessageSeq).toBe(2)
     expect(updated).toHaveLength(2)
   })
 
@@ -42,27 +49,12 @@ describe('mergeEntry(C-25、ADR-032)', () => {
     const entries = mergeEntries([], [entry(bob, 1, 50), entry(carol, 1, 40)])
     expect(handles(mergeEntry(entries, entry(bob, 2, 30)))).toEqual(['carol', 'bob'])
   })
-
-  it('keepPeer が真であれば、既にある項目の、相手の表示を変えない', () => {
-    const entries = [entry(bob, 1, 10)]
-    const renamed = { handle: 'bob', displayName: 'Robert' }
-    expect(mergeEntry(entries, entry(renamed, 2, 20), true)[0]?.peer).toEqual(bob)
-    expect(mergeEntry(entries, entry(renamed, 2, 20))[0]?.peer).toEqual(renamed)
-    // 一覧にない会話は、渡された相手で作る。
-    expect(mergeEntry([], entry(renamed, 1, 10), true)[0]?.peer).toEqual(renamed)
-  })
 })
 
-describe('peerOf(C-25)', () => {
-  it('自分でない参加者を返す', () => {
-    expect(peerOf([alice, bob], 'alice')).toEqual(bob)
-    expect(peerOf([alice, bob], 'bob')).toEqual(alice)
-  })
-
-  it('2人でない場合と、自分が、ちょうど1人でない場合は、null を返す', () => {
-    expect(peerOf([alice], 'alice')).toBeNull()
-    expect(peerOf([alice, bob, carol], 'alice')).toBeNull()
-    expect(peerOf([bob, carol], 'alice')).toBeNull()
-    expect(peerOf([alice, alice], 'alice')).toBeNull()
+describe('sameHandle(C-41、DD-10)', () => {
+  it('文字列の一致で確かめる(大文字と小文字を区別する。詳細設計「レビューで確かめたい事項」1 の判断まで)', () => {
+    expect(sameHandle('bob', 'bob')).toBe(true)
+    expect(sameHandle('bob', 'Bob')).toBe(false)
+    expect(sameHandle('bob', 'bobby')).toBe(false)
   })
 })

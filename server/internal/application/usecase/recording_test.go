@@ -105,6 +105,29 @@ func failureCases() []failureCase {
 		_, err := w.connectionKeeper().Accept(ctx, AcceptConnectionInput{Actor: as("alice"), Source: source, Connection: &fakeSink{}})
 		return err
 	}
+	// establishAliceBob は、alice と bob の、成立した会話を置く(識別子による指定のため)。
+	const convAB = domain.ConversationID("c0000000-0000-4000-8000-000000000001")
+	establishAliceBob := func(w *world) {
+		w.store.conversations = append(w.store.conversations, domain.Conversation{ID: convAB, Pair: mustPair(alice.ID, bob.ID)})
+		w.store.lastMessages[convAB] = domain.Message{ConversationID: convAB, Seq: 1}
+	}
+	readConversation := func(_ *testing.T, w *world) error {
+		w.loginAll()
+		establishAliceBob(w)
+		_, err := w.historyReader().ReadConversation(ctx, ReadConversationHistoryInput{Actor: as("alice"), Source: source, Conversation: string(convAB)})
+		return err
+	}
+	sendConversation := func(_ *testing.T, w *world) error {
+		w.loginAll()
+		establishAliceBob(w)
+		_, err := w.messageSender().SendToConversation(ctx, SendConversationMessageInput{Actor: as("alice"), Source: source, Conversation: string(convAB), SendID: sendID1, Body: "hello"})
+		return err
+	}
+	saveProfile := func(_ *testing.T, w *world) error {
+		w.loginAll()
+		_, err := w.profileEditor().Save(ctx, SaveProfileInput{Actor: as("alice"), Source: source, DisplayName: "Alice A", HasDisplayName: true})
+		return err
+	}
 	checkPresence := func(_ *testing.T, w *world) error {
 		w.presence.undelivered = []domain.UserID{bob.ID}
 		return w.presenceWatcher().Check(ctx)
@@ -211,6 +234,32 @@ func failureCases() []failureCase {
 		{"履歴/会話", "read history", func(w *world) { w.store.findDirectErr = errBoom }, readHistory},
 		{"履歴/メッセージ", "read history", func(w *world) { w.store.listErr = errBoom }, readHistory},
 
+		{"履歴(識別子)/確認", "read conversation history", func(w *world) { w.sessions.findErr = errBoom }, readConversation},
+		{"履歴(識別子)/会話", "read conversation history", func(w *world) { w.store.findConvErr = errBoom }, readConversation},
+		{"履歴(識別子)/相手", "read conversation history", func(w *world) { w.users.idErr = errBoom }, readConversation},
+		{"履歴(識別子)/メッセージ", "read conversation history", func(w *world) { w.store.listErr = errBoom }, readConversation},
+
+		{"送信(識別子)/確認", "send conversation message", func(w *world) { w.sessions.findErr = errBoom }, sendConversation},
+		{"送信(識別子)/会話", "send conversation message", func(w *world) { w.store.findConvErr = errBoom }, sendConversation},
+		{"送信(識別子)/相手", "send conversation message", func(w *world) { w.users.idErr = errBoom }, sendConversation},
+		{"送信(識別子)/上限", "send conversation message", func(w *world) { w.limiter.err = errBoom }, sendConversation},
+		{"送信(識別子)/追記", "send conversation message", func(w *world) { w.store.appendErr = errBoom }, sendConversation},
+		{"送信(識別子)/確定", "send conversation message", func(w *world) { w.store.commitErr = errBoom }, sendConversation},
+
+		{"プロフィールの保存/確認", "save profile", func(w *world) { w.sessions.findErr = errBoom }, saveProfile},
+		{"プロフィールの保存/上限", "save profile", func(w *world) { w.limiter.err = errBoom }, saveProfile},
+		{"プロフィールの保存/置き換える", "save profile", func(w *world) { w.users.replaceErr = errBoom }, saveProfile},
+		{"プロフィールの保存/数えた1回を戻す", "save profile", func(w *world) {
+			w.limiter.forgiveErr = errBoom
+			// 比べた後に、ほかの端末が、同じ内容に変えていた(DD-20)。
+			w.users.beforeReplace = func() {
+				changed := alice
+				changed.DisplayName = domain.RestoreDisplayName("Alice A")
+				changed.ProfileRevision = 2
+				w.users.set(changed)
+			}
+		}, saveProfile},
+
 		{"一覧/確認", "list conversations", func(w *world) { w.sessions.findErr = errBoom }, listConversations},
 		{"一覧/会話", "list conversations", func(w *world) { w.store.listConvErr = errBoom }, listConversations},
 
@@ -225,7 +274,6 @@ func failureCases() []failureCase {
 		{"接続の受け付け/登録の後の確認", "accept connection", func(w *world) { w.sessions.failFindFrom = 2 }, accept},
 		{"接続の受け付け/会話を共有する利用者", "accept connection", func(w *world) { w.store.peersErr = errBoom }, accept},
 
-		{"猶予の確認/利用者", "check presence", func(w *world) { w.users.idErr = errBoom }, checkPresence},
 		{"猶予の確認/宛先", "check presence", func(w *world) { w.store.peersErr = errBoom }, checkPresence},
 
 		{"片付け/ログイン状態", "sweep", func(w *world) { w.sessions.deleteErr = errBoom }, sweep},

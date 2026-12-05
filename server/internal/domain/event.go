@@ -39,6 +39,8 @@ const (
 	EventContactChangeNoticeFailed
 	// EventContactChanged は、連絡先の変更を完了したことを示す。
 	EventContactChanged
+	// EventAuthorizationDenied は、参加者でない会話を指定した要求を、拒否したことを示す(PF-16、ADR-048)。
+	EventAuthorizationDenied
 )
 
 // String は、出来事の種類の名前を返す。
@@ -78,6 +80,8 @@ func (k EventKind) String() string {
 		return "contact_change_notice_failed"
 	case EventContactChanged:
 		return "contact_changed"
+	case EventAuthorizationDenied:
+		return "authorization_denied"
 	default:
 		return "unknown"
 	}

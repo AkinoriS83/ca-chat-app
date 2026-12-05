@@ -15,7 +15,7 @@ RETURNING sessions.id;
 
 -- name: FindSession :one
 -- 有効かどうかは、「now が、期限より前」で判定する(domain.Session.ValidAt と同じである)。
-SELECT s.id, s.user_id, s.expires_at, u.handle, u.display_name
+SELECT s.id, s.user_id, s.expires_at, u.handle, u.display_name, u.profile_revision
 FROM sessions s
 JOIN users u ON u.id = s.user_id
 WHERE s.credential_digest = sqlc.arg(credential_digest) AND s.expires_at > sqlc.arg(now)::timestamptz;

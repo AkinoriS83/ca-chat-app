@@ -5,8 +5,9 @@ import (
 	"time"
 )
 
-// RL-28、CH-17、SC-24: 既定値は、「登録とログイン」の仕様「上限」の表と、
-// 「会話の一覧と履歴」の仕様「送信の頻度の上限」の表と、「秘密と連絡先」の仕様「上限」の表の通りである。
+// RL-28、CH-17、SC-24、PF-18: 既定値は、「登録とログイン」の仕様「上限」の表と、
+// 「会話の一覧と履歴」の仕様「送信の頻度の上限」の表と、「秘密と連絡先」の仕様「上限」の表と、
+// 「プロフィールの編集」の仕様「上限」の表の通りである。
 func TestDefaultLimitRules(t *testing.T) {
 	want := LimitRules{
 		SignupRequestPerSource:    LimitRule{Count: 10, Window: time.Hour},
@@ -23,6 +24,8 @@ func TestDefaultLimitRules(t *testing.T) {
 		ReauthenticationFailurePerUser: LimitRule{Count: 10, Window: 15 * time.Minute},
 		ContactChangeRequestPerUser:    LimitRule{Count: 5, Window: time.Hour},
 		ContactChangeRequestPerContact: LimitRule{Count: 3, Window: time.Hour},
+
+		ProfileSavePerUser: LimitRule{Count: 10, Window: time.Hour},
 	}
 	if got := DefaultLimitRules(); got != want {
 		t.Fatalf("既定値が違う: %+v", got)
@@ -54,6 +57,7 @@ func TestLimitRules_BuildLimits(t *testing.T) {
 		{rules.ReauthenticationFailureByUser("user-1"), LimitReauthenticationFailurePerUser, "user-1", rules.ReauthenticationFailurePerUser, LimitLockout},
 		{rules.ContactChangeRequestByUser("user-1"), LimitContactChangeRequestPerUser, "user-1", rules.ContactChangeRequestPerUser, LimitWindow},
 		{rules.ContactChangeRequestByContact(contact), LimitContactChangeRequestPerContact, "alice@example.com", rules.ContactChangeRequestPerContact, LimitWindow},
+		{rules.ProfileSaveByUser("user-1"), LimitProfileSavePerUser, "user-1", rules.ProfileSavePerUser, LimitWindow},
 	}
 	for _, tt := range tests {
 		t.Run(tt.kind.String(), func(t *testing.T) {

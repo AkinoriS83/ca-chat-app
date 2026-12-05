@@ -208,6 +208,18 @@ export function contactChangeConfirmErrorKey(error: FormError): CatalogKey {
   }
 }
 
+/** プロフィールの保存が、完了しなかった理由(C-43、PF-19)。 */
+export function profileSaveErrorKey(error: FormError): CatalogKey {
+  switch (error.code) {
+    case 'invalid_fields':
+      return 'profile.error.invalidFields'
+    case 'handle_taken':
+      return 'profile.error.handleTaken'
+    default:
+      return accountCommonErrorKey(error)
+  }
+}
+
 function accountCommonErrorKey(error: FormError): CatalogKey {
   switch (error.code) {
     case 'current_secret_mismatch':

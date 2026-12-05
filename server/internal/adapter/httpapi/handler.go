@@ -43,6 +43,8 @@ type Usecases struct {
 	PeerFinder      *usecase.PeerFinder
 	MessageSender   *usecase.MessageSender
 	HistoryReader   *usecase.HistoryReader
+	// ProfileEditor は、プロフィールを保存する(account.go)。
+	ProfileEditor *usecase.ProfileEditor
 	// ConversationLister は、会話の一覧を取得する。
 	ConversationLister *usecase.ConversationLister
 
@@ -79,6 +81,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 // 生成したコードが登録する経路(要求が当たった経路の、パターン)。
 const (
 	listMessagesPattern      = http.MethodGet + " /api/direct-conversations/{peer}/messages"
+	listConvMessagesPattern  = http.MethodGet + " /api/conversations/{conversationId}/messages"
 	listConversationsPattern = http.MethodGet + " /api/direct-conversations"
 )
 
@@ -95,6 +98,10 @@ func (h *Handler) handleParamError(w http.ResponseWriter, r *http.Request, err e
 		case r.Pattern == listMessagesPattern && (paramErr.ParamName == "before" || paramErr.ParamName == "after"):
 			// 相手の指定は、渡さない。Malformed の拒否は、相手の指定を読む前に返る。
 			h.readHistory(w, r, usecase.ReadHistoryInput{Actor: actorOf(r), Source: sourceOf(r), Malformed: true})
+			return
+		case r.Pattern == listConvMessagesPattern && (paramErr.ParamName == "before" || paramErr.ParamName == "after"):
+			// 会話の識別子の指定は、渡さない。Malformed の拒否は、会話の識別子を読む前に返る。
+			h.readConversationHistory(w, r, usecase.ReadConversationHistoryInput{Actor: actorOf(r), Source: sourceOf(r), Malformed: true})
 			return
 		case r.Pattern == listConversationsPattern && paramErr.ParamName == "cursor":
 			h.listConversations(w, r, usecase.ListConversationsInput{Actor: actorOf(r), Source: sourceOf(r), Malformed: true})
@@ -201,7 +208,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	cookie := newSessionCookie(out.Credential)
 	cookie.Expires = out.ExpiresAt.UTC()
 	http.SetCookie(w, cookie)
-	writeJSON(w, http.StatusOK, openapi.Session{SessionId: out.SessionID, User: toUserProfile(out.User)})
+	writeJSON(w, http.StatusOK, openapi.Session{SessionId: out.SessionID, User: toProfile(out.User)})
 }
 
 // GetSession は、「現在のログイン状態を確かめる」を受ける。Cookie だけを見る。
@@ -213,7 +220,7 @@ func (h *Handler) GetSession(w http.ResponseWriter, r *http.Request) {
 	}
 	status := openapi.SessionStatus{Authenticated: out.Authenticated}
 	if out.Authenticated {
-		status.Session = &openapi.Session{SessionId: out.SessionID, User: toUserProfile(out.User)}
+		status.Session = &openapi.Session{SessionId: out.SessionID, User: toProfile(out.User)}
 	}
 	writeJSON(w, http.StatusOK, status)
 }
@@ -250,7 +257,13 @@ func (h *Handler) FindUser(w http.ResponseWriter, r *http.Request, handle string
 		writeUsecaseError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toUserProfile(out.Peer))
+	found := openapi.FoundUser{Handle: out.Peer.Handle, DisplayName: out.Peer.DisplayName}
+	// 成立した会話がある場合だけ、会話の識別子と、プロフィールの番号を、ともに含める(ADR-048、ADR-049)。
+	if out.Established {
+		id, revision := out.ConversationID, out.Revision
+		found.ConversationId, found.Revision = &id, &revision
+	}
+	writeJSON(w, http.StatusOK, found)
 }
 
 // ListDirectMessages は、「会話の履歴を読む」を受ける。
@@ -274,14 +287,44 @@ func (h *Handler) readHistory(w http.ResponseWriter, r *http.Request, in usecase
 		writeUsecaseError(w, err)
 		return
 	}
+	writeHistory(w, out, in.HasAfter)
+}
 
+// ListConversationMessages は、「会話の履歴を読む」の、識別子による指定を受ける(ADR-048)。
+// 会話の識別子と、位置の指定は、値を確かめずに、そのまま渡す(扱いは、ListDirectMessages と同じ)。
+func (h *Handler) ListConversationMessages(w http.ResponseWriter, r *http.Request, conversationID string, params openapi.ListConversationMessagesParams) {
+	in := usecase.ReadConversationHistoryInput{Actor: actorOf(r), Source: sourceOf(r), Conversation: conversationID}
+	if params.Before != nil {
+		in.Before, in.HasBefore = *params.Before, true
+	}
+	if params.After != nil {
+		in.After, in.HasAfter = *params.After, true
+	}
+	h.readConversationHistory(w, r, in)
+}
+
+func (h *Handler) readConversationHistory(w http.ResponseWriter, r *http.Request, in usecase.ReadConversationHistoryInput) {
+	out, err := h.uc.HistoryReader.ReadConversation(r.Context(), in)
+	if err != nil {
+		writeUsecaseError(w, err)
+		return
+	}
+	writeHistory(w, out, in.HasAfter)
+}
+
+// writeHistory は、履歴の応答を書く。成立した会話の応答だけが、会話の識別子と、相手のプロフィールを含む。
+func writeHistory(w http.ResponseWriter, out usecase.ReadHistoryOutput, hasAfter bool) {
 	messages := make([]openapi.Message, 0, len(out.Messages))
 	for _, m := range out.Messages {
 		messages = append(messages, toMessage(m))
 	}
 	// 応答は、求めた向きの有無だけを含む。求めていない向きは、判定していないためである。
 	list := openapi.MessageList{Messages: messages}
-	if in.HasAfter {
+	if out.Established {
+		id, peer := out.ConversationID, toProfile(out.Peer)
+		list.ConversationId, list.Peer = &id, &peer
+	}
+	if hasAfter {
 		list.HasNewer = &out.HasNewer
 	} else {
 		list.HasOlder = &out.HasOlder
@@ -340,6 +383,26 @@ func (h *Handler) SendDirectMessage(w http.ResponseWriter, r *http.Request, peer
 	writeJSON(w, http.StatusOK, openapi.SendMessageResponse{Message: toMessage(out.Message)})
 }
 
+// SendConversationMessage は、「メッセージを送る」の、識別子による指定を受ける(ADR-048)。
+// 形式に合わない要求の扱いは、SendDirectMessage と同じである。
+func (h *Handler) SendConversationMessage(w http.ResponseWriter, r *http.Request, conversationID string) {
+	fields, ok := decodeStringFields(w, r, maxRequestBodyBytes, "sendId", "body")
+
+	out, err := h.uc.MessageSender.SendToConversation(r.Context(), usecase.SendConversationMessageInput{
+		Actor:        actorOf(r),
+		Source:       sourceOf(r),
+		Conversation: conversationID,
+		SendID:       fields["sendId"],
+		Body:         fields["body"],
+		Malformed:    !ok,
+	})
+	if err != nil {
+		writeUsecaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, openapi.SendMessageResponse{Message: toMessage(out.Message)})
+}
+
 // decodeStringFields は、要求の本文(JSON のオブジェクト)から、文字列の項目を復号する。
 // 形式に合わない場合(JSON として壊れている、必須の項目がない、項目が文字列でない、
 // 大きさの上限を超える)は、ok に false を返す。未知の項目は、無視する。挙げる項目は、すべて、必須である。
@@ -386,6 +449,20 @@ func requiredStringFields(raw map[string]json.RawMessage, names ...string) (fiel
 		fields[name] = decoded
 	}
 	return fields, true
+}
+
+// optionalStringField は、省いてよい、文字列の項目を取り出す。項目がない場合は、present に false を返す。
+// 項目が、JSON の文字列でない場合(null を含む)は、ok に false を返す(形式に合わない)。
+func optionalStringField(raw map[string]json.RawMessage, name string) (value string, present bool, ok bool) {
+	data, present := raw[name]
+	if !present {
+		return "", false, true
+	}
+	decoded, ok := decodeJSONString(bytes.TrimSpace(data))
+	if !ok {
+		return "", true, false
+	}
+	return decoded, true, true
 }
 
 // lenientStringField は、省いてよい項目を取り出す。項目がない場合と、値が、JSON の文字列でない場合
@@ -473,28 +550,29 @@ func fieldOf(field usecase.InputField) openapi.InputField {
 	}
 }
 
-// toUserProfile は、ユースケースの出力を、通信の形式に詰め替える。識別名と表示名だけを持つ(RL-27)。
-func toUserProfile(u usecase.UserView) openapi.UserProfile {
-	return openapi.UserProfile{Handle: u.Handle, DisplayName: u.DisplayName}
+// toProfile は、ユースケースの出力を、番号を持つ、通信の形式に詰め替える(ADR-049)。
+func toProfile(p usecase.ProfileView) openapi.Profile {
+	return openapi.Profile{Handle: p.Handle, DisplayName: p.DisplayName, Revision: p.Revision}
 }
 
 // toMessage は、ユースケースの出力を、通信の形式に詰め替える。
 // 同じ変換が、配信の adapter(wsdelivery)にもある。2つの adapter は、互いに import できないためである。
 func toMessage(m usecase.MessageView) openapi.Message {
 	return openapi.Message{
-		Participants: m.Participants,
-		Seq:          m.Seq,
-		Sender:       openapi.UserProfile{Handle: m.SenderHandle, DisplayName: m.SenderDisplayName},
-		SendId:       m.SendID,
-		Body:         m.Body,
-		SentAt:       m.SentAt.UTC(),
+		ConversationId: m.ConversationID,
+		Own:            m.Own,
+		Seq:            m.Seq,
+		SendId:         m.SendID,
+		Body:           m.Body,
+		SentAt:         m.SentAt.UTC(),
 	}
 }
 
-// toConversationSummary は、ユースケースの出力を、通信の形式に詰め替える。会話の識別子は、含めない(ADR-030)。
+// toConversationSummary は、ユースケースの出力を、通信の形式に詰め替える(ADR-048)。
 func toConversationSummary(c usecase.ConversationView) openapi.ConversationSummary {
 	return openapi.ConversationSummary{
-		Peer:           toUserProfile(c.Peer),
+		ConversationId: c.ConversationID,
+		Peer:           toProfile(c.Peer),
 		LastMessageSeq: c.LastMessageSeq,
 		LastMessageAt:  c.LastMessageAt.UTC(),
 	}

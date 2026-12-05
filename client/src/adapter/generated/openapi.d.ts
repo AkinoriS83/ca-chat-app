@@ -168,6 +168,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/account/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * プロフィールを保存する
+         * @description ログイン状態が示す利用者の、識別名と表示名のうち、本文が持つ項目を、すべて置き換えるか、どれも置き換えません
+         *     (ADR-049)。本文が持たない項目は、変えません。対象の利用者を、要求で指定する手段は、ありません。
+         *     現在のプロフィールと同じ内容の保存は、何も変えずに、完了として応答します。
+         *     どちらの項目も持たない本文は、`invalid_input` で拒否します。
+         */
+        patch: operations["updateProfile"];
+        trace?: never;
+    };
     "/api/account/contact": {
         parameters: {
             query?: never;
@@ -292,6 +315,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/conversations/{conversationId}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会話の識別子(ADR-048)。値の検証は、サーバーの内側の層が行う。形式が正しくない値は、`invalid_input` で拒否する */
+                conversationId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 会話の履歴を読む(識別子による指定)
+         * @description 成立した会話の履歴を、`listDirectMessages` と同じ形で返します。`before` と `after` の扱いも、同じです。
+         *     要求した利用者が、参加者でない会話は、存在しない会話と同じく、`not_found` で拒否します。
+         *     相手の特定の上限に、数えません。
+         */
+        get: operations["listConversationMessages"];
+        put?: never;
+        /**
+         * メッセージを送る(識別子による指定)
+         * @description 成立した会話に、メッセージを送ります。送り直しの扱いは、`sendDirectMessage` と同じです。
+         *     要求した利用者が、参加者でない会話は、存在しない会話と同じく、`not_found` で拒否します。
+         *     相手の特定の上限に、数えません。
+         */
+        post: operations["sendConversationMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -303,15 +357,59 @@ export interface components {
             /** @description 表示名 */
             displayName: string;
         };
+        /**
+         * @description プロフィールの番号を持つ利用者(ADR-049)。本人と、成立した会話の相手にだけ届く。
+         *     連絡先は、含めない
+         */
+        Profile: {
+            /** @description 識別名 */
+            handle: string;
+            /** @description 表示名 */
+            displayName: string;
+            /**
+             * Format: int64
+             * @description プロフィールの番号。1から始まり、識別名か表示名が変わるたびに増える。日時を表さない。
+             *     端末は、番号が大きいプロフィールを採る
+             */
+            revision: number;
+        };
+        /**
+         * @description 相手を特定するの応答。`conversationId` と `revision` は、要求した利用者と、成立した会話がある場合だけ、
+         *     ともに含める(ADR-048、ADR-049)
+         */
+        FoundUser: {
+            /** @description 識別名 */
+            handle: string;
+            /** @description 表示名 */
+            displayName: string;
+            /** @description 成立した会話の識別子 */
+            conversationId?: string;
+            /**
+             * Format: int64
+             * @description プロフィールの番号
+             */
+            revision?: number;
+        };
+        /** @description 保存する項目。その端末で書き換えた項目だけを持つ。持たない項目は、変えない。値の検証は、サーバーの内側の層が行う */
+        ProfileUpdate: {
+            /** @description 新しい識別名 */
+            handle?: string;
+            /** @description 新しい表示名 */
+            displayName?: string;
+        };
         Message: {
-            /** @description 会話の参加者2人の識別名。昇順 */
-            participants: string[];
+            /** @description 会話の識別子(ADR-048) */
+            conversationId: string;
+            /**
+             * @description 送信者が、届ける相手自身(HTTP の応答では、要求した利用者)であるか。送信者の識別名と表示名は、運ばない
+             *     (端末は、保持するプロフィールから示す。ADR-049)
+             */
+            own: boolean;
             /**
              * Format: int64
              * @description 会話ごとの連番。メッセージの順序
              */
             seq: number;
-            sender: components["schemas"]["UserProfile"];
             /** @description 送信の識別子(ADR-009、ADR-036)。送信者が誰であっても含める */
             sendId: string;
             /** @description 本文 */
@@ -324,9 +422,14 @@ export interface components {
         };
         /**
          * @description `after` を添えた要求の応答は、`hasNewer` だけを、そのほかの要求の応答は、`hasOlder` だけを含む。
-         *     求めていない向きの有無は、含めない
+         *     求めていない向きの有無は、含めない。
+         *     成立した会話の応答だけが、`conversationId` と `peer` を、ともに含む。成立していない会話の応答
+         *     (識別名による指定)は、含めない(ADR-048、ADR-049)
          */
         MessageList: {
+            /** @description 会話の識別子 */
+            conversationId?: string;
+            peer?: components["schemas"]["Profile"];
             /** @description 連番の順 */
             messages: components["schemas"]["Message"][];
             /** @description 返したメッセージより古いメッセージが、あるかどうか */
@@ -334,9 +437,11 @@ export interface components {
             /** @description 返したメッセージより新しいメッセージが、あるかどうか */
             hasNewer?: boolean;
         };
-        /** @description 会話の一覧の1件。会話の識別子は、含めない(ADR-030) */
+        /** @description 会話の一覧の1件(ADR-048) */
         ConversationSummary: {
-            peer: components["schemas"]["UserProfile"];
+            /** @description 会話の識別子 */
+            conversationId: string;
+            peer: components["schemas"]["Profile"];
             /**
              * Format: int64
              * @description 最後のメッセージの連番。端末は、会話ごとに、連番が大きい方の情報を採る(ADR-032)
@@ -442,7 +547,7 @@ export interface components {
         Session: {
             /** @description ログイン状態の識別子 */
             sessionId: string;
-            user: components["schemas"]["UserProfile"];
+            user: components["schemas"]["Profile"];
         };
         SessionStatus: {
             /** @description ログインしているか */
@@ -456,6 +561,7 @@ export interface components {
              * @enum {string}
              */
             type: "ready";
+            self: components["schemas"]["Profile"];
             /**
              * @description プレゼンスの一覧。接続した利用者と、成立した会話を共有する、すべての利用者を含む。分割しない。
              *     利用者自身は、含めない。順は、定めない。該当する利用者が居なければ、空の配列である(ADR-040)
@@ -463,12 +569,12 @@ export interface components {
             presences: components["schemas"]["Presence"][];
         };
         /**
-         * @description 利用者のプレゼンス。識別名と、オンラインかどうかだけを持つ(PS-13)。
-         *     前後を判定するための値と、日時を持たない
+         * @description 利用者のプレゼンス。届ける相手と、その利用者の間の、会話の識別子と、オンラインかどうかだけを持つ
+         *     (PS-13、ADR-048)。識別名と、前後を判定するための値と、日時を持たない
          */
         Presence: {
-            /** @description 識別名。登録した通りの、大文字と小文字 */
-            handle: string;
+            /** @description 届ける相手と、その利用者の間の、会話の識別子 */
+            conversationId: string;
             /** @description オンラインであるか */
             online: boolean;
         };
@@ -481,7 +587,10 @@ export interface components {
             type: "presence";
             presence: components["schemas"]["Presence"];
         };
-        /** @description メッセージの配信 */
+        /**
+         * @description メッセージの配信。`peer` は、届ける相手から見た、会話の相手のプロフィールである。
+         *     端末は、一覧にない会話の項目を、これから作る(ADR-032、ADR-049)
+         */
         MessageEvent: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -489,11 +598,21 @@ export interface components {
              */
             type: "message";
             message: components["schemas"]["Message"];
+            peer: components["schemas"]["Profile"];
+        };
+        /**
+         * @description プロフィールの変更の配信(ADR-049)。本人の接続に届けるものは、`conversationId` を持たず、本人のプロフィールを
+         *     運ぶ。成立した会話の相手の接続に届けるものは、届ける相手と、変えた利用者の間の、会話の識別子を持つ
+         */
+        ProfileEvent: {
             /**
-             * @description 会話の参加者2人の、識別名と表示名。順は、`message.participants` と同じ(識別名の昇順)。
-             *     端末は、一覧にない会話の項目を、これから作る(ADR-032)
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
              */
-            participantProfiles: components["schemas"]["UserProfile"][];
+            type: "profile";
+            profile: components["schemas"]["Profile"];
+            /** @description 届ける相手と、変えた利用者の間の、会話の識別子 */
+            conversationId?: string;
         };
         /** @description 定期の知らせ。内容を持たない(ADR-034) */
         KeepaliveEvent: {
@@ -504,7 +623,7 @@ export interface components {
             type: "keepalive";
         };
         /** @description サーバーが、WebSocket で端末に届けるメッセージ */
-        ServerEvent: components["schemas"]["ReadyEvent"] | components["schemas"]["MessageEvent"] | components["schemas"]["KeepaliveEvent"] | components["schemas"]["PresenceEvent"];
+        ServerEvent: components["schemas"]["ReadyEvent"] | components["schemas"]["MessageEvent"] | components["schemas"]["KeepaliveEvent"] | components["schemas"]["PresenceEvent"] | components["schemas"]["ProfileEvent"];
     };
     responses: {
         /** @description 拒否、または、エラー */
@@ -582,13 +701,16 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 特定した相手。識別名は、相手が登録した通り */
+            /**
+             * @description 特定した相手。識別名は、相手が最後に保存した通り。要求した利用者と、成立した会話がある場合だけ、
+             *     会話の識別子と、プロフィールの番号を含める(ADR-048、ADR-049)
+             */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UserProfile"];
+                    "application/json": components["schemas"]["FoundUser"];
                 };
             };
             default: components["responses"]["Error"];
@@ -724,6 +846,31 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileUpdate"];
+            };
+        };
+        responses: {
+            /** @description 保存の後の、本人のプロフィール */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -865,6 +1012,63 @@ export interface operations {
             path: {
                 /** @description 相手の識別名 */
                 peer: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description 保管したメッセージ */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendMessageResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listConversationMessages: {
+        parameters: {
+            query?: {
+                /** @description `listDirectMessages` の `before` と同じ */
+                before?: string;
+                /** @description `listDirectMessages` の `after` と同じ */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description 会話の識別子(ADR-048)。値の検証は、サーバーの内側の層が行う。形式が正しくない値は、`invalid_input` で拒否する */
+                conversationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 会話のメッセージ */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    sendConversationMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 会話の識別子(ADR-048)。値の検証は、サーバーの内側の層が行う。形式が正しくない値は、`invalid_input` で拒否する */
+                conversationId: string;
             };
             cookie?: never;
         };

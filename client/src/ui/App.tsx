@@ -62,7 +62,7 @@ type ScreenProps = {
 
 /** 1つの画面を、ログイン状態によって切り替える(ログイン、登録の申し込みと完了、再設定の申し込みと完了、チャット)。 */
 function Screen({ app, state }: ScreenProps) {
-  const { session, peerSearch, conversation, conversations, disconnected, presences, account } = state
+  const { session, peerSearch, conversation, conversations, disconnected, peerProfiles, presences, account } = state
   const { t } = useCatalog()
 
   switch (session.kind) {
@@ -141,7 +141,10 @@ function Screen({ app, state }: ScreenProps) {
   }
 
   // ログイン中の画面は、左右の2列とする。左に、相手の特定と、会話の一覧を、右に、開いている会話を置く。
-  const opened = conversation?.peer.handle ?? null
+  // 相手の表示と、プレゼンスは、成立した会話では、会話の識別子で引き、成立していない会話では、参照から引く(DD-24)。
+  const ref = conversation?.ref ?? null
+  const openedId = ref?.kind === 'established' ? ref.conversationId : null
+  const openedPeer = ref === null ? null : ref.kind === 'pending' ? ref.peer : (peerProfiles.get(ref.conversationId) ?? null)
   return (
     <div className="app">
       <Header user={session.user} logout={session.logout} onLogout={app.logout} onOpenAccount={app.openAccount} />
@@ -156,11 +159,12 @@ function Screen({ app, state }: ScreenProps) {
       )}
       <div className="app-body">
         <div className="sidebar">
-          <PeerFinder search={peerSearch} opened={opened} onFind={app.findPeer} onOpen={app.openFoundPeer} />
+          <PeerFinder search={peerSearch} opened={ref} onFind={app.findPeer} onOpen={app.openFoundPeer} />
           <ConversationList
             list={conversations}
+            peerProfiles={peerProfiles}
             presences={presences}
-            opened={opened}
+            opened={openedId}
             onOpen={app.openConversation}
             onLoadMore={app.loadMoreConversations}
             onRetry={app.retryConversationList}
@@ -173,6 +177,8 @@ function Screen({ app, state }: ScreenProps) {
         {account.view === 'settings' ? (
           <AccountPanel
             account={account}
+            user={session.user}
+            onSaveProfile={app.saveProfile}
             onClose={app.closeAccount}
             onRetryContact={app.retryOwnContact}
             onChangeSecret={app.changeSecret}
@@ -188,8 +194,9 @@ function Screen({ app, state }: ScreenProps) {
           <main className="chat">
             <ConversationView
               self={session.user}
+              peer={openedPeer}
               conversation={conversation}
-              presence={presences.get(conversation.peer.handle) ?? null}
+              presence={openedId === null ? null : (presences.get(openedId) ?? null)}
               onResend={app.resend}
               onRetryHistory={app.retryHistory}
               onLoadOlder={app.loadOlderMessages}

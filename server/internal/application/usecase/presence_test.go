@@ -28,13 +28,32 @@ func newTestSendID(i int) string {
 	return "11111111-1111-4111-8111-" + strings.Repeat("0", 12-len(hex)) + hex
 }
 
-func handlesOf(users []domain.User) []string {
+// handlesOf は、宛先の識別名を、昇順に返す。宛先が運ぶ会話の識別子が、その2人の会話のものであることも確かめる。
+func (w *world) handlesOf(t *testing.T, subject domain.UserID, peers []domain.DirectPeer) []string {
+	t.Helper()
 	out := []string{}
-	for _, u := range users {
-		out = append(out, u.Handle.String())
+	for _, p := range peers {
+		if got := w.conversationOf(t, subject, p.User.ID); got != p.Conversation {
+			t.Fatalf("宛先の会話の識別子が違う: %q, want %q", p.Conversation, got)
+		}
+		out = append(out, p.User.Handle.String())
 	}
 	slices.Sort(out)
 	return out
+}
+
+// conversationOf は、2人の間の、成立した会話の識別子を返す。
+func (w *world) conversationOf(t *testing.T, a, b domain.UserID) domain.ConversationID {
+	t.Helper()
+	pair, err := domain.NewDirectPair(a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv, found, err := w.store.FindDirect(context.Background(), pair)
+	if err != nil || !found {
+		t.Fatalf("会話がない: %v", err)
+	}
+	return conv.ID
 }
 
 // PS-01、ADR-040、ADR-041: 接続によって、オンラインになった利用者は、確かめ直しの後に、会話を共有する利用者に届ける。
@@ -68,17 +87,21 @@ func TestAccept_AnnouncesAndReturnsPresences(t *testing.T) {
 		t.Fatalf("届けた回数が違う: %d", len(w.presence.announced))
 	}
 	a := w.presence.announced[0]
-	if a.subject != alice || !slices.Equal(handlesOf(a.recipients), []string{"bob", "carol"}) || !a.now.Equal(w.clock.now) {
+	if a.subject != alice.ID || !slices.Equal(w.handlesOf(t, alice.ID, a.recipients), []string{"bob", "carol"}) || !a.now.Equal(w.clock.now) {
 		t.Fatalf("届けた内容が違う: %+v", a)
 	}
-	slices.SortFunc(out.Presences, func(x, y PresenceView) int {
-		if x.Handle < y.Handle {
-			return -1
-		}
-		return 1
-	})
-	if !slices.Equal(out.Presences, []PresenceView{{Handle: "bob", Online: true}, {Handle: "carol", Online: false}}) {
+	// ADR-048: プレゼンスは、接続した利用者と、その利用者の間の、会話の識別子で示す。
+	withBob, withCarol := w.conversationOf(t, alice.ID, bob.ID), w.conversationOf(t, alice.ID, carol.ID)
+	want := []PresenceView{{ConversationID: string(withBob), Online: true}, {ConversationID: string(withCarol), Online: false}}
+	cmp := func(x, y PresenceView) int { return strings.Compare(x.ConversationID, y.ConversationID) }
+	slices.SortFunc(out.Presences, cmp)
+	slices.SortFunc(want, cmp)
+	if !slices.Equal(out.Presences, want) {
 		t.Fatalf("プレゼンスの一覧が違う: %+v", out.Presences)
+	}
+	// ADR-049: 本人のプロフィールは、確かめ直しが読んだ利用者である。
+	if out.Self != (ProfileView{Handle: "alice", DisplayName: "Alice", Revision: 1}) {
+		t.Fatalf("本人のプロフィールが違う: %+v", out.Self)
 	}
 }
 
@@ -149,7 +172,7 @@ func TestLogout_AnnouncesWentOffline(t *testing.T) {
 	if len(w.presence.announced) != 1 {
 		t.Fatalf("届けた回数が違う: %d", len(w.presence.announced))
 	}
-	if a := w.presence.announced[0]; a.subject != alice || !slices.Equal(handlesOf(a.recipients), []string{"bob"}) {
+	if a := w.presence.announced[0]; a.subject != alice.ID || !slices.Equal(w.handlesOf(t, alice.ID, a.recipients), []string{"bob"}) {
 		t.Fatalf("届けた内容が違う: %+v", a)
 	}
 	requireEvents(t, w.events, domain.EventLoggedOut)
@@ -169,10 +192,10 @@ func TestLogout_NoChangeNoAnnouncement(t *testing.T) {
 
 // PS-09: 変化を届ける手順が失敗しても、ログアウトは、完了する。エラーは、変化を届ける手順の名前で、
 // 完了できなかったこととして記録する。届けない(届け終えていない利用者に残る)。
+// 変化を届ける手順は、変わった利用者を読まない(DD-06)。宛先の読み取りだけが、失敗しうる。
 func TestLogout_AnnouncementFailureIsRecordedButCompletes(t *testing.T) {
 	for name, fail := range map[string]func(w *world){
-		"利用者": func(w *world) { w.users.idErr = errBoom },
-		"宛先":  func(w *world) { w.store.peersErr = errBoom },
+		"宛先": func(w *world) { w.store.peersErr = errBoom },
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld().loginAll()
@@ -204,7 +227,7 @@ func TestLogin_AnnouncesPreviousSessionWentOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(w.presence.announced) != 1 || w.presence.announced[0].subject != bob {
+	if len(w.presence.announced) != 1 || w.presence.announced[0].subject != bob.ID {
 		t.Fatalf("届けた内容が違う: %+v", w.presence.announced)
 	}
 	requireEvents(t, w.events, domain.EventLoginSucceeded)
@@ -240,11 +263,11 @@ func TestCheck_AnnouncesUndelivered(t *testing.T) {
 	if len(w.presence.announced) != 2 {
 		t.Fatalf("届けた回数が違う: %+v", w.presence.announced)
 	}
-	if a := w.presence.announced[0]; a.subject != bob || !slices.Equal(handlesOf(a.recipients), []string{"alice"}) {
+	if a := w.presence.announced[0]; a.subject != bob.ID || !slices.Equal(w.handlesOf(t, bob.ID, a.recipients), []string{"alice"}) {
 		t.Fatalf("bob の変化の届け方が違う: %+v", a)
 	}
 	// 会話を共有する利用者が居ない利用者も、届け終えたものとする(宛先は、空)。
-	if a := w.presence.announced[1]; a.subject != carol || len(a.recipients) != 0 {
+	if a := w.presence.announced[1]; a.subject != carol.ID || len(a.recipients) != 0 {
 		t.Fatalf("carol の変化の届け方が違う: %+v", a)
 	}
 	requireEvents(t, w.events)
@@ -271,14 +294,15 @@ func TestCheck_ContinuesAfterFailure(t *testing.T) {
 	err := w.presenceWatcher().Check(context.Background())
 
 	requireFailure(t, err)
-	if len(w.presence.announced) != 1 || w.presence.announced[0].subject != carol {
+	if len(w.presence.announced) != 1 || w.presence.announced[0].subject != carol.ID {
 		t.Fatalf("残りの利用者に、届けていない: %+v", w.presence.announced)
 	}
 	requireEvents(t, w.events, domain.EventOperationFailed)
 }
 
-// 居ない利用者は、宛先を空として、届け終えたものとする(フェーズ1では、起こらない)。
-func TestCheck_UnknownUserIsSettled(t *testing.T) {
+// DD-06: 変化を届ける手順は、変わった利用者を読まず、宛先だけを読む。宛先が居ない利用者は、宛先を空として、
+// 届け終えたものとする。
+func TestCheck_DoesNotReadSubject(t *testing.T) {
 	w := newWorld()
 	unknown := domain.UserID("00000000-0000-4000-8000-0000000000ff")
 	w.presence.undelivered = []domain.UserID{unknown}
@@ -286,11 +310,11 @@ func TestCheck_UnknownUserIsSettled(t *testing.T) {
 	if err := w.presenceWatcher().Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(w.presence.announced) != 1 || w.presence.announced[0].subject.ID != unknown || len(w.presence.announced[0].recipients) != 0 {
+	if len(w.presence.announced) != 1 || w.presence.announced[0].subject != unknown || len(w.presence.announced[0].recipients) != 0 {
 		t.Fatalf("届け終えたものとしていない: %+v", w.presence.announced)
 	}
-	if len(w.store.peerReads) != 0 {
-		t.Fatal("宛先を読んだ")
+	if w.users.idLookups != 0 || len(w.store.peerReads) != 1 {
+		t.Fatalf("読み取りが違う: 利用者 %d 回、宛先 %v", w.users.idLookups, w.store.peerReads)
 	}
 }
 
@@ -307,7 +331,7 @@ func TestSend_IntroducesOnFirstMessage(t *testing.T) {
 	if len(w.presence.introduced) != 1 {
 		t.Fatalf("成立のときの配信の回数が違う: %d", len(w.presence.introduced))
 	}
-	if i := w.presence.introduced[0]; i.a != carol || i.b != alice || !i.now.Equal(w.clock.now) {
+	if i := w.presence.introduced[0]; i.a != carol.ID || i.b != alice.ID || i.conversation != w.conversationOf(t, carol.ID, alice.ID) || !i.now.Equal(w.clock.now) {
 		t.Fatalf("成立のときの配信が違う: %+v", i)
 	}
 	if i := slices.Index(w.log.calls, "presence.Introduce"); i < 0 || len(w.delivery.deliveries) != 1 {

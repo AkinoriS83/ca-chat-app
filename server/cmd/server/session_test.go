@@ -10,6 +10,7 @@ import (
 
 	"github.com/AkinoriS83/ca-chat-app/server/internal/application/port"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
+	"github.com/AkinoriS83/ca-chat-app/server/internal/openapi"
 )
 
 const sessionLifetime = 30 * 24 * time.Hour
@@ -46,15 +47,12 @@ func TestLogin_GrantsSession(t *testing.T) {
 		}
 		// 応答の本文は、識別子と利用者だけを持つ。資格は、Cookie にだけ載る。
 		var session struct {
-			SessionID string `json:"sessionId"`
-			User      struct {
-				Handle      string `json:"handle"`
-				DisplayName string `json:"displayName"`
-			} `json:"user"`
+			SessionID string          `json:"sessionId"`
+			User      openapi.Profile `json:"user"`
 		}
 		decodeStrict(t, resp.Body, &session)
 		cookie := sessionCookieOf(resp)
-		if cookie == nil || session.SessionID == "" || session.User.Handle != "alice" || session.User.DisplayName != "Alice" {
+		if cookie == nil || session.SessionID == "" || session.User != aliceProfile {
 			t.Fatalf("ログインの応答が違う: %s", resp.Body)
 		}
 		if strings.Contains(string(resp.Body), cookie.Value) {
@@ -73,7 +71,7 @@ func TestLogin_GrantsSession(t *testing.T) {
 
 		b := &browser{Cookie: cookie.Value, SessionID: session.SessionID}
 		msg := s.sendFrom(b, "bob", "hello from alice")
-		if msg.Status != http.StatusOK || !strings.Contains(string(msg.Body), `"sender":{"displayName":"Alice","handle":"alice"}`) {
+		if msg.Status != http.StatusOK || !strings.Contains(string(msg.Body), `"own":true`) {
 			t.Fatalf("alice として、操作できない: %d %s", msg.Status, msg.Body)
 		}
 	}
@@ -220,6 +218,7 @@ func TestInvalidSession_IsRejectedByEveryOperation(t *testing.T) {
 			if resp := s.sendFrom(valid, "bob", "secret"); resp.Status != http.StatusOK {
 				t.Fatal("準備の送信が、完了しなかった")
 			}
+			ab := s.conversationID("alice", "bob")
 			b := kind.make(s, valid)
 			before := len(s.eventsOf("authentication_rejected"))
 
@@ -261,6 +260,17 @@ func TestInvalidSession_IsRejectedByEveryOperation(t *testing.T) {
 				"連絡先の変更の申し込み(形式)":    s.do(http.MethodPost, "/api/contact-changes", b.header(), []byte(`[]`)),
 				"連絡先の変更の完了":          s.completeContactChange(b, "credential"),
 				"連絡先の変更の完了(形式に合わない)": s.do(http.MethodPost, "/api/contact-changes/completion", b.header(), []byte(`{}`)),
+				// PF-16、PF-25: 会話の識別子による指定の操作と、プロフィールの保存も、ログイン状態の確認が、形式より先である。
+				"識別子による履歴":                s.conversationHistoryFrom(b, ab, ""),
+				"識別子による履歴(存在しない会話)":       s.conversationHistoryFrom(b, unknownConversation, ""),
+				"識別子による履歴(識別子が正しくない)":     s.conversationHistoryFrom(b, "x", ""),
+				"識別子による履歴(同じ名前の位置が複数)":    s.conversationHistoryFrom(b, ab, "?before=1&before=2"),
+				"識別子による送信":                s.sendToConversationFrom(b, ab, "hello"),
+				"識別子による送信(形式に合わない)":       s.do(http.MethodPost, conversationMessagesPath(ab), b.header(), []byte(`{"sendId":`)),
+				"識別子による送信(識別子が正しくない)":     s.sendToConversationFrom(b, "X", "hello"),
+				"プロフィールの保存":               s.saveProfile(b, map[string]string{"displayName": "Mallory"}),
+				"プロフィールの保存(形式に合わない)":      s.saveProfileRaw(b, `{"handle":1}`),
+				"プロフィールの保存(識別名が規則を満たさない)": s.saveProfile(b, map[string]string{"handle": "!"}),
 			}
 			for name, resp := range responses {
 				if resp.Status != http.StatusUnauthorized || string(resp.Body) != `{"code":"unauthenticated"}` {

@@ -1,6 +1,7 @@
 import type {
   ChatApi,
   ConversationListResult,
+  ConversationTarget,
   FindPeerResult,
   HistoryResult,
   NewerResult,
@@ -11,19 +12,27 @@ import type { components } from './generated/openapi'
 import {
   isRecord,
   isWireConversationSummary,
+  isWireFoundUser,
   isWireMessage,
-  isWireUserProfile,
+  isWireResolvedConversation,
   sessionIdHeader,
   toConversationEntry,
+  toFoundPeer,
   toMessage,
   toRejection,
-  toUserProfile,
+  toResolvedConversation,
 } from './wire'
 
 type SendMessageRequest = components['schemas']['SendMessageRequest']
 
-function messagesUrl(peer: string): string {
-  return `/api/direct-conversations/${encodeURIComponent(peer)}/messages`
+/**
+ * 会話の指定から、メッセージの操作のパスを選ぶ(ADR-048、DD-15)。成立した会話は、会話の識別子で、成立していない
+ * 会話は、相手の識別名で指定する。どちらの値も、検証せず、encodeURIComponent で埋める(パスの区切りを含めない)。
+ */
+function messagesUrl(target: ConversationTarget): string {
+  return target.kind === 'conversation'
+    ? `/api/conversations/${encodeURIComponent(target.conversationId)}/messages`
+    : `/api/direct-conversations/${encodeURIComponent(target.handle)}/messages`
 }
 
 /**
@@ -46,7 +55,7 @@ export class HttpChatApi implements ChatApi {
       })
       if (response.status === 200) {
         const body: unknown = await response.json()
-        return isWireUserProfile(body) ? { kind: 'found', peer: toUserProfile(body) } : { kind: 'failed' }
+        return isWireFoundUser(body) ? { kind: 'found', ...toFoundPeer(body) } : { kind: 'failed' }
       }
       const rejection = await toRejection(response)
       return rejection ? { kind: 'rejected', code: rejection.code } : { kind: 'failed' }
@@ -84,11 +93,14 @@ export class HttpChatApi implements ChatApi {
     }
   }
 
-  /** 履歴を、1回分取得する(ADR-029)。before は、この連番より前から読む指定である。 */
-  async listMessages(sessionId: string, peer: string, before: number | null): Promise<HistoryResult> {
+  /**
+   * 履歴を、1回分取得する(ADR-029)。before は、この連番より前から読む指定である。
+   * 応答の会話の識別子と相手は、ともに持つか、ともに持たない。一方だけの応答は、形式に合わない応答として扱う。
+   */
+  async listMessages(sessionId: string, target: ConversationTarget, before: number | null): Promise<HistoryResult> {
     const query = before === null ? '' : `?before=${String(before)}`
     try {
-      const response = await fetch(`${messagesUrl(peer)}${query}`, {
+      const response = await fetch(`${messagesUrl(target)}${query}`, {
         headers: { [sessionIdHeader]: sessionId },
       })
       if (response.status === 200) {
@@ -97,11 +109,17 @@ export class HttpChatApi implements ChatApi {
           !isRecord(body) ||
           !Array.isArray(body.messages) ||
           !body.messages.every(isWireMessage) ||
-          typeof body.hasOlder !== 'boolean'
+          typeof body.hasOlder !== 'boolean' ||
+          !isWireResolvedConversation(body)
         ) {
           return { kind: 'failed' }
         }
-        return { kind: 'loaded', messages: body.messages.map(toMessage), hasOlder: body.hasOlder }
+        return {
+          kind: 'loaded',
+          messages: body.messages.map(toMessage),
+          hasOlder: body.hasOlder,
+          conversation: toResolvedConversation(body),
+        }
       }
       const rejection = await toRejection(response)
       return rejection ? { kind: 'rejected', code: rejection.code } : { kind: 'failed' }
@@ -114,9 +132,9 @@ export class HttpChatApi implements ChatApi {
    * 履歴の、after より後のメッセージを、古い方から1回分取得する(切断からの復帰。RC-08)。
    * 応答の hasNewer が、真偽でなければ、形式に合わない応答として扱う。
    */
-  async listMessagesAfter(sessionId: string, peer: string, after: number): Promise<NewerResult> {
+  async listMessagesAfter(sessionId: string, target: ConversationTarget, after: number): Promise<NewerResult> {
     try {
-      const response = await fetch(`${messagesUrl(peer)}?after=${String(after)}`, {
+      const response = await fetch(`${messagesUrl(target)}?after=${String(after)}`, {
         headers: { [sessionIdHeader]: sessionId },
       })
       if (response.status === 200) {
@@ -125,11 +143,17 @@ export class HttpChatApi implements ChatApi {
           !isRecord(body) ||
           !Array.isArray(body.messages) ||
           !body.messages.every(isWireMessage) ||
-          typeof body.hasNewer !== 'boolean'
+          typeof body.hasNewer !== 'boolean' ||
+          !isWireResolvedConversation(body)
         ) {
           return { kind: 'failed' }
         }
-        return { kind: 'loaded', messages: body.messages.map(toMessage), hasNewer: body.hasNewer }
+        return {
+          kind: 'loaded',
+          messages: body.messages.map(toMessage),
+          hasNewer: body.hasNewer,
+          conversation: toResolvedConversation(body),
+        }
       }
       const rejection = await toRejection(response)
       return rejection ? { kind: 'rejected', code: rejection.code } : { kind: 'failed' }
@@ -142,7 +166,7 @@ export class HttpChatApi implements ChatApi {
   async sendMessage(request: SendRequest): Promise<SendResult> {
     const payload: SendMessageRequest = { sendId: request.sendId, body: request.body }
     try {
-      const response = await fetch(messagesUrl(request.peer), {
+      const response = await fetch(messagesUrl(request.target), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

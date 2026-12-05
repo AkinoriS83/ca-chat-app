@@ -32,6 +32,48 @@ describe('HttpAccountApi と、再設定の操作', () => {
     expect(await account.ownContact('session-1')).toEqual({ kind: 'rejected', code: 'unauthenticated', fields: [] })
   })
 
+  // C-43、DD-02: 書き換えた項目だけを、本文に入れる。値は、検証せず、整えずに送る。
+  it('PF-01: プロフィールの保存は、書き換えた項目だけを、PATCH の本文で送り、保存の後のプロフィールを返す', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { handle: 'Alice_2', displayName: 'Alice', revision: 2 }))
+
+    expect(await account.saveProfile('session-1', { handle: ' Alice_2 ' })).toEqual({
+      kind: 'saved',
+      profile: { handle: 'Alice_2', displayName: 'Alice', revision: 2 },
+    })
+    expect(fetchMock).toHaveBeenCalledWith('/api/account/profile', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'X-Session-Id': 'session-1' },
+      body: JSON.stringify({ handle: ' Alice_2 ' }),
+    })
+
+    await account.saveProfile('session-1', { displayName: '<b>A</b>' })
+    await account.saveProfile('session-1', { handle: 'a', displayName: '' })
+    const bodies = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)) as unknown)
+    expect(bodies.slice(1)).toEqual([{ displayName: '<b>A</b>' }, { handle: 'a', displayName: '' }])
+  })
+
+  it('PF-02、PF-03: 保存の拒否は、理由と、正しくない項目を返す。形式に合わない応答は、完了できなかったこととする', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(400, { code: 'invalid_fields', fields: ['handle', 'displayName'] }))
+    expect(await account.saveProfile('session-1', { handle: '!' })).toEqual({
+      kind: 'rejected',
+      code: 'invalid_fields',
+      fields: ['handle', 'displayName'],
+    })
+    fetchMock.mockResolvedValue(jsonResponse(409, { code: 'handle_taken' }))
+    expect(await account.saveProfile('session-1', { handle: 'bob' })).toEqual({ kind: 'rejected', code: 'handle_taken', fields: [] })
+
+    for (const response of [
+      jsonResponse(200, { handle: 'a', displayName: 'A' }),
+      jsonResponse(200, { handle: 'a', displayName: 'A', revision: 0 }),
+      jsonResponse(500, { code: 'internal' }),
+    ]) {
+      fetchMock.mockResolvedValue(response)
+      expect(await account.saveProfile('session-1', { handle: 'a' })).toEqual({ kind: 'failed' })
+    }
+    fetchMock.mockRejectedValue(new TypeError('network'))
+    expect(await account.saveProfile('session-1', { handle: 'a' })).toEqual({ kind: 'failed' })
+  })
+
   it('秘密の変更、連絡先の変更の申し込みと完了は、識別子を要求ヘッダーで、秘密と資格を本文で送る', async () => {
     fetchMock.mockImplementation(() => Promise.resolve(noContent()))
     expect(await account.changeSecret('session-1', 'current', 'new')).toEqual({ kind: 'completed' })

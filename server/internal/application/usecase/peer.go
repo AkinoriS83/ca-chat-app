@@ -92,7 +92,7 @@ func NewPeerFinder(gate *SessionGate, users port.UserDirectory, reader port.Conv
 	}
 }
 
-// Find は、識別名が一致する利用者の、識別名(登録した通り)と表示名を返す。会話は、開かない。
+// Find は、識別名が一致する利用者の、識別名(最後に保存した通り)と表示名を返す。会話は、開かない。
 // 一致する利用者が居ない場合は、NotFound で拒否する。候補は、示さない(R-2、AC-7)。
 func (f *PeerFinder) Find(ctx context.Context, in FindPeerInput) (out FindPeerOutput, err error) {
 	a := begin(f.events, "find peer", in.Source)
@@ -106,5 +106,12 @@ func (f *PeerFinder) Find(ctx context.Context, in FindPeerInput) (out FindPeerOu
 	if err != nil {
 		return FindPeerOutput{}, err
 	}
-	return FindPeerOutput{Peer: toUserView(peer.user)}, nil
+	out = FindPeerOutput{Peer: toUserView(peer.user)}
+	// 成立した会話がある相手にだけ、会話の識別子と、プロフィールの番号を含める(ADR-048、ADR-049)。
+	if peer.established {
+		out.Established = true
+		out.ConversationID = string(peer.conversation.ID)
+		out.Revision = peer.user.ProfileRevision
+	}
+	return out, nil
 }
