@@ -8,6 +8,35 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
 )
 
+// SC-08、ADR-044: 照合の後に、秘密が置き換わっていた場合、ログイン状態は、作られず、照合の失敗と同じ拒否になる。
+// 手順の順(照合、計数の戻し、それまでのログイン状態の無効化、作成)は、変えない(ADR-014)。
+func TestLogin_SecretReplacedAfterVerification(t *testing.T) {
+	w := newWorld()
+	w.loginAll()
+	w.sessions.beforeCreate = func() {
+		account := w.users.accounts[aliceContact]
+		account.secret = fakeHashOf("replaced secret")
+		w.users.accounts[aliceContact] = account
+	}
+
+	_, err := w.authenticator().Login(context.Background(), LoginInput{Credential: as("alice").Credential, Contact: aliceContact, Secret: aliceSecret, Source: source})
+
+	requireRejection(t, err, LoginFailed)
+	if _, found := w.sessions.byCredential["credential-1"]; found {
+		t.Fatal("ログイン状態が、作られた")
+	}
+	if _, found := w.sessions.byCredential[as("alice").Credential]; found {
+		t.Fatal("それまでのログイン状態が、無効になっていない(順が変わった)")
+	}
+	if len(w.limiter.reset) != 1 {
+		t.Fatal("計数を戻していない(順が変わった)")
+	}
+	requireEvents(t, w.events, domain.EventLoginFailed)
+	if e := w.events.events[0]; e.UserID != alice.ID {
+		t.Fatalf("記録の項目が違う: %+v", e)
+	}
+}
+
 // RL-12、RL-14: 照合に成功したログインは、新しいログイン状態を与える。
 func TestLogin_GrantsNewSession(t *testing.T) {
 	w := newWorld()
@@ -338,11 +367,12 @@ func TestSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if want := []string{"connections.CloseExpired", "sessions.DeleteExpired", "signups.DeleteExpired"}; !reflect.DeepEqual(w.log.calls, want) {
+	if want := []string{"connections.CloseExpired", "sessions.DeleteExpired", "signups.DeleteExpired", "resets.DeleteExpired", "changes.DeleteExpired"}; !reflect.DeepEqual(w.log.calls, want) {
 		t.Fatalf("呼んだ順が違う: %v", w.log.calls)
 	}
 	now := w.clock.now
-	if !w.connections.closedExpiredAt[0].Equal(now) || !w.sessions.deletedAt[0].Equal(now) || !w.signups.deletedAt[0].Equal(now) {
+	if !w.connections.closedExpiredAt[0].Equal(now) || !w.sessions.deletedAt[0].Equal(now) || !w.signups.deletedAt[0].Equal(now) ||
+		!w.resets.deletedAt[0].Equal(now) || !w.changes.deletedAt[0].Equal(now) {
 		t.Fatal("渡した時刻が違う")
 	}
 	requireEvents(t, w.events)

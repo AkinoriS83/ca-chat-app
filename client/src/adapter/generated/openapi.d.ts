@@ -103,6 +103,138 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/secret-resets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 秘密の再設定を申し込む
+         * @description 連絡先が、登録されている利用者のものであれば、再設定を続けるための案内を送ります。
+         *     完了の応答は、内容も、かかる時間も、連絡先が登録されているかどうか、案内を送ったかどうか、
+         *     案内を引き渡せたかどうかに依りません。案内は、応答の後に送ります(ADR-043)。
+         *     案内の言語は、`displayLanguage` で選びます。応答と、上限の数え方は、`displayLanguage` に依りません。
+         */
+        post: operations["requestSecretReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/secret-resets/completion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 秘密の再設定を完了する
+         * @description 案内に含まれる、再設定の資格を確かめて、秘密を置き換えます。その利用者の、すべてのログイン状態を無効にします。
+         *     再設定の資格は、要求の本文で送ります。ログイン状態は、与えません。Cookie は、変えません。
+         */
+        post: operations["completeSecretReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 秘密を変更する
+         * @description 現在の秘密を照合してから(確かめ直し)、秘密を置き換えます。ログイン状態が示す利用者だけを対象とします。
+         *     操作したログイン状態を除く、その利用者の、すべてのログイン状態を無効にします。Cookie は、変えません。
+         */
+        put: operations["changeSecret"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/contact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 本人の連絡先を取得する
+         * @description ログイン状態が示す利用者の、現在の連絡先を返します(ADR-046)。確認を待っている、新しい連絡先は、含めません。
+         *     連絡先を含む応答は、この操作のものだけです。
+         */
+        get: operations["getOwnContact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/contact-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 連絡先の変更を申し込む
+         * @description 現在の秘密を照合してから(確かめ直し)、新しい連絡先へ、確認のための案内を送ります。
+         *     ログイン状態が示す利用者だけを対象とします。以前の申し込みは、使えなくなります。
+         *     完了の応答は、内容も、かかる時間も、新しい連絡先が登録済みかどうか、案内を送ったかどうか、
+         *     案内を引き渡せたかどうかに依りません。案内は、応答の後に送ります(ADR-043)。
+         *     案内の言語は、`displayLanguage` で選びます。
+         */
+        post: operations["requestContactChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/contact-changes/completion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 連絡先の変更を完了する
+         * @description 案内に含まれる、変更の資格を確かめて、連絡先を置き換えます。申し込んだ利用者としてログインしている場合に
+         *     だけ、行えます。変更の資格は、要求の本文で送ります。別の利用者の申し込みによる資格と、完了の時点で、
+         *     新しい連絡先が登録済みである場合は、資格が無効である場合と同じく、拒否します。
+         */
+        post: operations["completeContactChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/direct-conversations": {
         parameters: {
             query?: never;
@@ -164,7 +296,7 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @description 利用者。識別名と表示名だけを持つ。連絡先は、どの応答にも含めない */
+        /** @description 利用者。識別名と表示名だけを持つ。連絡先は、本人の連絡先を取得する操作の応答のほかには、含めない(ADR-046) */
         UserProfile: {
             /** @description 識別名 */
             handle: string;
@@ -235,7 +367,7 @@ export interface components {
          * @description 拒否とエラーの種類
          * @enum {string}
          */
-        ErrorCode: "forbidden_origin" | "invalid_input" | "unauthenticated" | "invalid_body" | "invalid_peer" | "not_found" | "invalid_fields" | "rate_limited" | "invalid_signup_credential" | "handle_taken" | "login_failed" | "internal";
+        ErrorCode: "forbidden_origin" | "invalid_input" | "unauthenticated" | "invalid_body" | "invalid_peer" | "not_found" | "invalid_fields" | "rate_limited" | "invalid_signup_credential" | "handle_taken" | "login_failed" | "invalid_secret_reset_credential" | "invalid_contact_change_credential" | "current_secret_mismatch" | "contact_unchanged" | "internal";
         /**
          * @description 入力の項目
          * @enum {string}
@@ -264,6 +396,41 @@ export interface components {
             displayName: string;
             /** @description 認証に用いる秘密。値の検証は、サーバーの内側の層が行う */
             secret: string;
+        };
+        SecretResetRequest: {
+            /** @description 連絡先。値の検証は、サーバーの内側の層が行う */
+            contact: string;
+            /** @description 端末の表示言語。扱いは、`SignupRequest` の `displayLanguage` と同じである(ADR-027)。 */
+            displayLanguage?: string;
+        };
+        CompleteSecretResetRequest: {
+            /** @description 案内に含まれる、再設定の資格 */
+            secretResetCredential: string;
+            /** @description 新しい秘密。値の検証は、サーバーの内側の層が行う */
+            secret: string;
+        };
+        ChangeSecretRequest: {
+            /** @description 現在の秘密。照合だけを行い、規則では検証しない */
+            currentSecret: string;
+            /** @description 新しい秘密。値の検証は、サーバーの内側の層が行う */
+            secret: string;
+        };
+        /** @description 本人の、現在の連絡先。本人にだけ返す(ADR-046) */
+        OwnContact: {
+            /** @description 連絡先 */
+            contact: string;
+        };
+        ContactChangeRequest: {
+            /** @description 現在の秘密。照合だけを行い、規則では検証しない */
+            currentSecret: string;
+            /** @description 新しい連絡先。値の検証は、サーバーの内側の層が行う */
+            contact: string;
+            /** @description 端末の表示言語。扱いは、`SignupRequest` の `displayLanguage` と同じである(ADR-027)。 */
+            displayLanguage?: string;
+        };
+        CompleteContactChangeRequest: {
+            /** @description 案内に含まれる、変更の資格 */
+            contactChangeCredential: string;
         };
         LoginRequest: {
             /** @description 連絡先 */
@@ -483,6 +650,142 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description ログアウトした */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    requestSecretReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretResetRequest"];
+            };
+        };
+        responses: {
+            /** @description 申し込みを受け付けた */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    completeSecretReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteSecretResetRequest"];
+            };
+        };
+        responses: {
+            /** @description 再設定を完了した */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    changeSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeSecretRequest"];
+            };
+        };
+        responses: {
+            /** @description 秘密を変更した */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOwnContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 現在の連絡先 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnContact"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    requestContactChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description 申し込みを受け付けた */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    completeContactChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteContactChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description 連絡先を変更した */
             204: {
                 headers: {
                     [name: string]: unknown;

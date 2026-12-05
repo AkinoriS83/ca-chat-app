@@ -34,6 +34,7 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/argon2id"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/commonsecrets"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/eventlog"
+	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/noticequeue"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/postgres"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/postgres/pgtest"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/ratelimit"
@@ -96,12 +97,22 @@ func (c *testClock) advance(d time.Duration) {
 
 // sentNotice は、送った案内である。
 type sentNotice struct {
+	Kind       noticeKind
 	Registered bool // 登録済みであることを伝える案内
 	To         string
 	Language   domain.DisplayLanguage // 案内の言語
 	Credential string                 // 確認のための資格。登録済みであることを伝える案内では、空
 	ExpiresAt  time.Time
 }
+
+// noticeKind は、案内の種類である。登録の案内(登録済みであることを伝える案内を含む)は、ゼロ値である。
+type noticeKind int
+
+const (
+	signupNotice noticeKind = iota
+	secretResetNotice
+	contactChangeNotice
+)
 
 // recordingNotices は、送った案内を、受けた言語とともに覚える、port.NoticeSender の実装である。
 // fail に、エラーを置くと、送れなかった場合になる(RL-10)。
@@ -128,6 +139,24 @@ func (n *recordingNotices) SendAlreadyRegisteredNotice(_ context.Context, to dom
 		return n.fail
 	}
 	n.sent = append(n.sent, sentNotice{Registered: true, To: to.String(), Language: language})
+	return nil
+}
+
+func (n *recordingNotices) SendSecretResetNotice(_ context.Context, to domain.Contact, language domain.DisplayLanguage, credential string, expiresAt time.Time) error {
+	return n.record(sentNotice{Kind: secretResetNotice, To: to.String(), Language: language, Credential: credential, ExpiresAt: expiresAt})
+}
+
+func (n *recordingNotices) SendContactChangeNotice(_ context.Context, to domain.Contact, language domain.DisplayLanguage, credential string, expiresAt time.Time) error {
+	return n.record(sentNotice{Kind: contactChangeNotice, To: to.String(), Language: language, Credential: credential, ExpiresAt: expiresAt})
+}
+
+func (n *recordingNotices) record(notice sentNotice) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.fail != nil {
+		return n.fail
+	}
+	n.sent = append(n.sent, notice)
 	return nil
 }
 
@@ -163,6 +192,7 @@ type testServer struct {
 	http        *http.Client
 	clock       *testClock
 	notices     *recordingNotices
+	dispatcher  *usecase.NoticeDispatcher
 	housekeeper *usecase.Housekeeper
 	watcher     *usecase.PresenceWatcher
 	registry    *observedRegistry
@@ -230,6 +260,13 @@ func unlimited() domain.LimitRules {
 		LoginFailurePerSource:     rule,
 		PeerLookupPerUser:         rule,
 		MessageSendPerUser:        rule,
+
+		SecretResetRequestPerSource:    rule,
+		SecretResetRequestPerContact:   rule,
+		SecretResetCompletionPerSource: rule,
+		ReauthenticationFailurePerUser: rule,
+		ContactChangeRequestPerUser:    rule,
+		ContactChangeRequestPerContact: rule,
 	}
 }
 
@@ -278,23 +315,26 @@ func startServerOn(t *testing.T, pool *pgxpool.Pool, clock *testClock, options s
 	registry := &observedRegistry{ConnectionRegistry: hub}
 
 	app, err := assemble(ports{
-		Users:         users,
-		Reader:        reader,
-		Tx:            tx,
-		Sessions:      sessions,
-		Signups:       store.Signups(),
-		Delivery:      hub,
-		Registry:      registry,
-		Connections:   hub,
-		Tracker:       hub,
-		Presence:      hub,
-		Credentials:   system.CredentialSource{},
-		Hasher:        testHasher,
-		CommonSecrets: commonsecrets.NewList(),
-		Notices:       notices,
-		Limiter:       ratelimit.NewLimiter(),
-		Clock:         clock,
-		Events:        eventlog.NewRecorder(logger),
+		Users:          users,
+		Reader:         reader,
+		Tx:             tx,
+		Sessions:       sessions,
+		Signups:        store.Signups(),
+		SecretResets:   store.SecretResets(),
+		ContactChanges: store.ContactChanges(),
+		Delivery:       hub,
+		Registry:       registry,
+		Connections:    hub,
+		Tracker:        hub,
+		Presence:       hub,
+		Credentials:    system.CredentialSource{},
+		Hasher:         testHasher,
+		CommonSecrets:  commonsecrets.NewList(),
+		Notices:        notices,
+		PendingNotices: noticequeue.NewQueue(),
+		Limiter:        ratelimit.NewLimiter(),
+		Clock:          clock,
+		Events:         eventlog.NewRecorder(logger),
 	}, options.limits, testAppOrigin, options.timings, logger)
 	if err != nil {
 		t.Fatal(err)
@@ -310,7 +350,7 @@ func startServerOn(t *testing.T, pool *pgxpool.Pool, clock *testClock, options s
 
 	s := &testServer{
 		t: t, url: ts.URL, pool: pool, logs: logs, http: client,
-		clock: clock, notices: notices, housekeeper: app.Housekeeper, watcher: app.PresenceWatcher, registry: registry, options: options,
+		clock: clock, notices: notices, dispatcher: app.NoticeDispatcher, housekeeper: app.Housekeeper, watcher: app.PresenceWatcher, registry: registry, options: options,
 		browsers: map[string]*browser{},
 	}
 	// あらかじめ置く利用者の行は、最初から置く。相手として指定されるためである。

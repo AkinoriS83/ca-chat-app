@@ -6,5 +6,14 @@
   "registeredNotice.subject": "登録の申し込みについて",
   "registeredNotice.requested": "この連絡先で、登録の申し込みがありました。",
   "registeredNotice.registered": "この連絡先は、既に登録されています。",
+  "secretResetNotice.subject": "秘密(パスワード)の再設定",
+  "secretResetNotice.accepted": "秘密(パスワード)の再設定の申し込みを受け付けました。",
+  "secretResetNotice.open": "次のアドレスを開いて、新しい秘密を決めてください。",
+  "secretResetNotice.expiry": "このアドレスは、申し込みから1時間、有効です({expiresAt} まで)。",
+  "secretResetNotice.noAction": "心当たりがない場合は、何もする必要はありません。秘密は、変わりません。",
+  "contactChangeNotice.subject": "連絡先(メールアドレス)の変更の確認",
+  "contactChangeNotice.accepted": "アカウントの連絡先を、この連絡先に変更する申し込みを受け付けました。",
+  "contactChangeNotice.open": "次のアドレスを開いて、変更を完了してください(ログインが必要です)。",
+  "contactChangeNotice.expiry": "このアドレスは、申し込みから24時間、有効です({expiresAt} まで)。",
   "notice.noAction": "心当たりがない場合は、何もする必要はありません。"
 }

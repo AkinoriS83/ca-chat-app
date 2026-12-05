@@ -28,7 +28,7 @@ describe('LocationEntryLink(RL-33)', () => {
     history.replaceState({ kept: true }, '', '/?x=1#signup=AbC-_123')
     const entries = history.length
 
-    expect(entryLink().takeSignupCredential()).toBe('AbC-_123')
+    expect(entryLink().takeEntryCredential()).toEqual({ kind: 'signup', credential: 'AbC-_123' })
 
     expect(location.hash).toBe('')
     expect(location.pathname + location.search).toBe('/?x=1')
@@ -36,22 +36,44 @@ describe('LocationEntryLink(RL-33)', () => {
     expect(history.length).toBe(entries)
     expect(history.state).toEqual({ kept: true })
     // もう一度読み取っても、資格は、ない。
-    expect(entryLink().takeSignupCredential()).toBeNull()
+    expect(entryLink().takeEntryCredential()).toBeNull()
   })
 
   it('資格がないアドレスでは、null を返し、アドレスを変えない', () => {
-    for (const url of ['/', '/#', '/#other=1', '/?signup=abc', '/#xsignup=abc']) {
+    for (const url of ['/', '/#', '/#other=1', '/?signup=abc', '/#xsignup=abc', '/#secret-resets=abc', '/#contact=abc']) {
       history.replaceState(null, '', url)
 
-      expect(entryLink().takeSignupCredential()).toBeNull()
+      expect(entryLink().takeEntryCredential()).toBeNull()
       expect(location.pathname + location.search + location.hash).toBe(url === '/#' ? '/' : url)
     }
+  })
+
+  // ADR-045: 3種類の印を見分け、種類とともに返す。
+  it('再設定と、連絡先の変更の資格を、種類とともに読み取る', () => {
+    history.replaceState(null, '', '/#secret-reset=Reset-1')
+    expect(entryLink().takeEntryCredential()).toEqual({ kind: 'secretReset', credential: 'Reset-1' })
+    expect(location.hash).toBe('')
+    history.replaceState(null, '', '/#contact-change=Change_2')
+    expect(entryLink().takeEntryCredential()).toEqual({ kind: 'contactChange', credential: 'Change_2' })
+    expect(location.hash).toBe('')
+  })
+
+  it('再設定と、連絡先の変更の案内のアドレスへ移っても、ページを読み込み直す', async () => {
+    const reload = vi.fn()
+    entryLink(reload)
+    for (const hash of ['#secret-reset=abc', '#contact-change=abc']) {
+      const changed = hashChanged()
+      location.hash = hash
+      await changed
+    }
+    expect(reload).toHaveBeenCalledTimes(2)
+    history.replaceState(null, '', '/')
   })
 
   it('資格が空の場合は、null を返し、アドレスからは、除く', () => {
     history.replaceState(null, '', '/#signup=')
 
-    expect(entryLink().takeSignupCredential()).toBeNull()
+    expect(entryLink().takeEntryCredential()).toBeNull()
     expect(location.hash).toBe('')
   })
 
@@ -88,7 +110,7 @@ describe('LocationEntryLink(RL-33)', () => {
     const link = entryLink(reload)
     history.replaceState(null, '', '/#signup=AbC-_123')
 
-    expect(link.takeSignupCredential()).toBe('AbC-_123')
+    expect(link.takeEntryCredential()).toEqual({ kind: 'signup', credential: 'AbC-_123' })
     await new Promise((resolve) => setTimeout(resolve, 20))
 
     expect(location.hash).toBe('')

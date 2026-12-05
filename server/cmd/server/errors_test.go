@@ -230,6 +230,8 @@ type failBeforeCommit struct {
 	err   error
 	// signupErr は、登録の完了のトランザクションを、確定の直前に失敗させる。
 	signupErr error
+	// accountErr は、秘密と連絡先の置き換えのトランザクションを、確定の直前に失敗させる(SC-08)。
+	accountErr error
 }
 
 func (f *failBeforeCommit) InTransaction(ctx context.Context, fn func(ctx context.Context, w port.ConversationWriter) error) error {
@@ -247,6 +249,15 @@ func (f *failBeforeCommit) InSignupTransaction(ctx context.Context, fn func(ctx 
 			return err
 		}
 		return f.signupErr
+	})
+}
+
+func (f *failBeforeCommit) InAccountTransaction(ctx context.Context, fn func(ctx context.Context, w port.AccountWriter) error) error {
+	return f.inner.InAccountTransaction(ctx, func(ctx context.Context, w port.AccountWriter) error {
+		if err := fn(ctx, w); err != nil {
+			return err
+		}
+		return f.accountErr
 	})
 }
 

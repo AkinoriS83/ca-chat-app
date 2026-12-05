@@ -10,6 +10,7 @@ type Props = {
   notice: SignedOutNotice | null
   onLogin: (contact: string, secret: string) => void
   onShowSignupRequest: () => void
+  onShowSecretResetRequest: () => void
 }
 
 /**
@@ -18,7 +19,7 @@ type Props = {
  * 入力欄の内容は、この部品が持ち、送信のときに、application に渡す。拒否の後も、内容を保つ。
  * 送信の前に、入力を検証しない。失敗の理由は、区別せずに示す(RL-13)。
  */
-export function LoginForm({ pending, error, notice, onLogin, onShowSignupRequest }: Props) {
+export function LoginForm({ pending, error, notice, onLogin, onShowSignupRequest, onShowSecretResetRequest }: Props) {
   const [contact, setContact] = useState('')
   const [secret, setSecret] = useState('')
   const { t } = useCatalog()
@@ -73,6 +74,10 @@ export function LoginForm({ pending, error, notice, onLogin, onShowSignupRequest
         {/* 結果を待つ間は、画面を切り替えない(C-19)。 */}
         <button type="button" className="link-button" disabled={pending} onClick={onShowSignupRequest}>
           {t('login.toSignupRequest')}
+        </button>
+        {/* 秘密を忘れた人は、ログインの画面に居るため、入口を、ここに置く。 */}
+        <button type="button" className="link-button" disabled={pending} onClick={onShowSecretResetRequest}>
+          {t('login.toSecretResetRequest')}
         </button>
       </p>
     </main>

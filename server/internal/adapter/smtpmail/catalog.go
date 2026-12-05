@@ -29,6 +29,16 @@ const (
 	keyRegisteredRequested = "registeredNotice.requested"
 	keyRegisteredDone      = "registeredNotice.registered"
 	keyNoAction            = "notice.noAction"
+
+	keySecretResetSubject    = "secretResetNotice.subject"
+	keySecretResetAccepted   = "secretResetNotice.accepted"
+	keySecretResetOpen       = "secretResetNotice.open"
+	keySecretResetExpiry     = "secretResetNotice.expiry"
+	keySecretResetNoAction   = "secretResetNotice.noAction"
+	keyContactChangeSubject  = "contactChangeNotice.subject"
+	keyContactChangeAccepted = "contactChangeNotice.accepted"
+	keyContactChangeOpen     = "contactChangeNotice.open"
+	keyContactChangeExpiry   = "contactChangeNotice.expiry"
 )
 
 var requiredKeys = []string{
@@ -40,6 +50,15 @@ var requiredKeys = []string{
 	keyRegisteredRequested,
 	keyRegisteredDone,
 	keyNoAction,
+	keySecretResetSubject,
+	keySecretResetAccepted,
+	keySecretResetOpen,
+	keySecretResetExpiry,
+	keySecretResetNoAction,
+	keyContactChangeSubject,
+	keyContactChangeAccepted,
+	keyContactChangeOpen,
+	keyContactChangeExpiry,
 }
 
 // catalog は、1つの言語の、文言の一式である。作った後は、変えない。

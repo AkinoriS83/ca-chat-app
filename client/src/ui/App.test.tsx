@@ -833,3 +833,45 @@ describe('切断からの復帰(RC-01、RC-05、RC-11、RC-15)', () => {
     expect(composer().value).toBe('bob への書きかけ')
   })
 })
+
+describe('秘密と連絡先の画面(C-35、C-36、C-39)', () => {
+  it('C-35: ログインの画面から、再設定の申し込みの画面へ移り、申し込める。案内を送ったことが示される', async () => {
+    const context = renderApp()
+    await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedOut' }))
+    fireEvent.click(screen.getByRole('button', { name: '秘密(パスワード)を忘れた場合' }))
+    expect(screen.getByRole('heading').textContent).toBe('秘密(パスワード)の再設定')
+    fireEvent.change(screen.getByLabelText('連絡先(メールアドレス)'), { target: { value: 'alice@example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: '申し込む' }))
+    await happen(() => context.auth.resetCalls[0]?.resolve({ kind: 'completed' }))
+    expect(screen.getByRole('status').textContent).toBe('案内を送りました。届いた案内に従って、再設定を続けてください。')
+    expect(document.querySelector('form')?.noValidate).toBe(true)
+  })
+
+  it('C-36、SC-23: 見出しの「アカウント」で、右の列に、現在の連絡先と、2つのフォームを示す。閉じると、会話の列に戻る', async () => {
+    const context = renderApp()
+    await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: sessionOf(alice) }))
+    await happen(() => context.realtime.latest.listener.onReady([]))
+    fireEvent.click(screen.getByRole('button', { name: 'アカウント' }))
+    expect(screen.getByText('連絡先を取得しています…')).toBeTruthy()
+    await happen(() => context.account.contactCalls[0]?.resolve({ kind: 'loaded', contact: 'alice@example.com' }))
+    expect(screen.getByTestId('own-contact').textContent).toBe('alice@example.com')
+    const passwords = [...document.querySelectorAll<HTMLInputElement>('input[type="password"]')].map((i) => i.autocomplete)
+    expect(passwords).toEqual(['current-password', 'new-password', 'current-password'])
+    // 左の列は、示したままである。
+    expect(screen.getByRole('navigation', { name: '会話の一覧' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '閉じる' }))
+    expect(screen.queryByTestId('own-contact')).toBeNull()
+    expect(screen.getByText('会話を選ぶか、相手の識別名を入力して、探してください。')).toBeTruthy()
+  })
+
+  it('C-39、SC-23: 案内から開くと、確認を続ける画面を示す。新しい連絡先は、示さない。完了で、変更したことを示す', async () => {
+    const context = renderApp({ kind: 'contactChange', credential: 'change-credential' })
+    await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: sessionOf(alice) }))
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('連絡先(メールアドレス)の変更の確認')
+    expect(document.body.textContent).not.toContain('@example.com')
+    fireEvent.click(screen.getByRole('button', { name: '変更を完了する' }))
+    await happen(() => context.account.confirmCalls[0]?.resolve({ kind: 'completed' }))
+    expect(screen.getByText('連絡先を変更しました。')).toBeTruthy()
+  })
+})

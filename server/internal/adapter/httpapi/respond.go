@@ -40,8 +40,13 @@ func statusOf(code openapi.ErrorCode) int {
 	switch code {
 	case openapi.ForbiddenOrigin:
 		return http.StatusForbidden
-	case openapi.InvalidInput, openapi.InvalidBody, openapi.InvalidPeer, openapi.InvalidFields, openapi.InvalidSignupCredential:
+	case openapi.InvalidInput, openapi.InvalidBody, openapi.InvalidPeer, openapi.InvalidFields, openapi.InvalidSignupCredential,
+		openapi.InvalidSecretResetCredential, openapi.InvalidContactChangeCredential, openapi.ContactUnchanged:
 		return http.StatusBadRequest
+	case openapi.CurrentSecretMismatch:
+		// 401 は、ログイン状態が有効でないことと、ログインの照合の失敗に使う。確かめ直しの失敗では、ログイン状態は、
+		// 有効なままである。クライアントは、code で判定する。
+		return http.StatusForbidden
 	case openapi.Unauthenticated, openapi.LoginFailed:
 		return http.StatusUnauthorized
 	case openapi.HandleTaken:

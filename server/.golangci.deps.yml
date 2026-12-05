@@ -187,6 +187,15 @@ linters:
             - github.com/AkinoriS83/ca-chat-app/server/internal/application/port$
             - github.com/AkinoriS83/ca-chat-app/server/internal/domain$
 
+        adapter-noticequeue:
+          list-mode: strict
+          files:
+            - "**/internal/adapter/noticequeue/*.go"
+          allow:
+            - $gostd
+            - github.com/AkinoriS83/ca-chat-app/server/internal/application/port$
+            - github.com/AkinoriS83/ca-chat-app/server/internal/domain$
+
         adapter-system:
           list-mode: strict
           files:
@@ -243,6 +252,7 @@ linters:
             - "!**/internal/adapter/commonsecrets/*.go"
             - "!**/internal/adapter/smtpmail/*.go"
             - "!**/internal/adapter/ratelimit/*.go"
+            - "!**/internal/adapter/noticequeue/*.go"
             - "!**/internal/adapter/system/*.go"
             - "!**/internal/adapter/eventlog/*.go"
             - "!**/internal/adapter/schedule/*.go"

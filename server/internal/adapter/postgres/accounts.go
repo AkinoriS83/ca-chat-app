@@ -95,23 +95,28 @@ func (s *Store) Sessions() *SessionStore {
 	return &SessionStore{queries: sqlcgen.New(s.pool)}
 }
 
-// Create は、資格に当たるログイン状態を作る。保管するのは、資格の要約である。
-func (s *SessionStore) Create(ctx context.Context, credential string, user domain.UserID, expiresAt time.Time) (domain.Session, error) {
+// Create は、保管した秘密が、verified のままであれば、資格に当たるログイン状態を作る。保管するのは、資格の要約である。
+// 確かめることと、作ることは、1つの文で行い、利用者の行の共有の排他で、秘密の置き換えと直列にする(ADR-044)。
+func (s *SessionStore) Create(ctx context.Context, credential string, user domain.UserID, verified domain.SecretHash, expiresAt time.Time) (domain.Session, bool, error) {
 	const op = "create session"
 
 	userID, err := toUUID(string(user))
 	if err != nil {
-		return domain.Session{}, newOpError(op, err)
+		return domain.Session{}, false, newOpError(op, err)
 	}
-	id, err := s.queries.InsertSession(ctx, sqlcgen.InsertSessionParams{
-		CredentialDigest: credentialDigest(credential),
-		UserID:           userID,
-		ExpiresAt:        expiresAt,
+	id, err := s.queries.InsertSessionIfSecretUnchanged(ctx, sqlcgen.InsertSessionIfSecretUnchangedParams{
+		CredentialDigest:   credentialDigest(credential),
+		UserID:             userID,
+		VerifiedSecretHash: string(verified),
+		ExpiresAt:          expiresAt,
 	})
-	if err != nil {
-		return domain.Session{}, newOpError(op, err)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Session{}, false, nil
 	}
-	return domain.Session{ID: domain.SessionID(id.String()), UserID: user, ExpiresAt: expiresAt.UTC()}, nil
+	if err != nil {
+		return domain.Session{}, false, newOpError(op, err)
+	}
+	return domain.Session{ID: domain.SessionID(id.String()), UserID: user, ExpiresAt: expiresAt.UTC()}, true, nil
 }
 
 // Find は、資格に当たる、now の時点で有効なログイン状態と、その利用者を探す。

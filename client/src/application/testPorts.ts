@@ -1,8 +1,9 @@
 // テスト用の、ポートの実装。application と ui のテストが使う。
-import type { ConversationEntry, DisplayLanguage, Message, UserProfile } from './model'
+import type { ConversationEntry, DisplayLanguage, EntryCredential, Message, UserProfile } from './model'
 import type {
   AuthApi,
   CommandResult,
+  CompleteSecretResetRequest,
   CompleteSignupRequest,
   LoginResult,
   SessionCheck,
@@ -17,6 +18,7 @@ import type {
   SendRequest,
   SendResult,
 } from './port/chatApi'
+import type { AccountApi, OwnContactResult } from './port/accountApi'
 import type { DisplayLanguageStore } from './port/displayLanguageStore'
 import type { EntryLink } from './port/entryLink'
 import type { LanguagePreferences } from './port/languagePreferences'
@@ -48,6 +50,8 @@ export class FakeAuthApi implements AuthApi {
   readonly logoutCalls: Pending<{ sessionId: string }, CommandResult>[] = []
   readonly signupCalls: Pending<{ contact: string; displayLanguage: DisplayLanguage }, CommandResult>[] = []
   readonly completeCalls: Pending<CompleteSignupRequest, CommandResult>[] = []
+  readonly resetCalls: Pending<{ contact: string; displayLanguage: DisplayLanguage }, CommandResult>[] = []
+  readonly resetCompleteCalls: Pending<CompleteSecretResetRequest, CommandResult>[] = []
 
   currentSession(): Promise<SessionCheck> {
     return pend(this.sessionCalls, null)
@@ -67,6 +71,40 @@ export class FakeAuthApi implements AuthApi {
 
   completeSignup(request: CompleteSignupRequest): Promise<CommandResult> {
     return pend(this.completeCalls, request)
+  }
+
+  requestSecretReset(contact: string, displayLanguage: DisplayLanguage): Promise<CommandResult> {
+    return pend(this.resetCalls, { contact, displayLanguage })
+  }
+
+  completeSecretReset(request: CompleteSecretResetRequest): Promise<CommandResult> {
+    return pend(this.resetCompleteCalls, request)
+  }
+}
+
+export class FakeAccountApi implements AccountApi {
+  readonly contactCalls: Pending<{ sessionId: string }, OwnContactResult>[] = []
+  readonly secretCalls: Pending<{ sessionId: string; currentSecret: string; secret: string }, CommandResult>[] = []
+  readonly changeCalls: Pending<
+    { sessionId: string; currentSecret: string; contact: string; displayLanguage: DisplayLanguage },
+    CommandResult
+  >[] = []
+  readonly confirmCalls: Pending<{ sessionId: string; credential: string }, CommandResult>[] = []
+
+  ownContact(sessionId: string): Promise<OwnContactResult> {
+    return pend(this.contactCalls, { sessionId })
+  }
+
+  changeSecret(sessionId: string, currentSecret: string, secret: string): Promise<CommandResult> {
+    return pend(this.secretCalls, { sessionId, currentSecret, secret })
+  }
+
+  requestContactChange(sessionId: string, currentSecret: string, contact: string, displayLanguage: DisplayLanguage): Promise<CommandResult> {
+    return pend(this.changeCalls, { sessionId, currentSecret, contact, displayLanguage })
+  }
+
+  completeContactChange(sessionId: string, credential: string): Promise<CommandResult> {
+    return pend(this.confirmCalls, { sessionId, credential })
   }
 }
 
@@ -128,16 +166,18 @@ export class FakeRealtimeChannel implements RealtimeChannel {
   }
 }
 
-/** 案内の資格を、テストから与える。読み取ると、除く。 */
+/**
+ * 案内の資格を、テストから与える。読み取ると、除く。文字列は、登録の資格として扱う(既存のテストのため)。
+ */
 export class FakeEntryLink implements EntryLink {
-  credential: string | null
+  credential: EntryCredential | null
   taken = 0
 
-  constructor(credential: string | null = null) {
-    this.credential = credential
+  constructor(credential: string | EntryCredential | null = null) {
+    this.credential = typeof credential === 'string' ? { kind: 'signup', credential } : credential
   }
 
-  takeSignupCredential(): string | null {
+  takeEntryCredential(): EntryCredential | null {
     this.taken++
     const credential = this.credential
     this.credential = null

@@ -17,23 +17,31 @@ import (
 
 // Defines values for ErrorCode.
 const (
-	ForbiddenOrigin         ErrorCode = "forbidden_origin"
-	HandleTaken             ErrorCode = "handle_taken"
-	Internal                ErrorCode = "internal"
-	InvalidBody             ErrorCode = "invalid_body"
-	InvalidFields           ErrorCode = "invalid_fields"
-	InvalidInput            ErrorCode = "invalid_input"
-	InvalidPeer             ErrorCode = "invalid_peer"
-	InvalidSignupCredential ErrorCode = "invalid_signup_credential"
-	LoginFailed             ErrorCode = "login_failed"
-	NotFound                ErrorCode = "not_found"
-	RateLimited             ErrorCode = "rate_limited"
-	Unauthenticated         ErrorCode = "unauthenticated"
+	ContactUnchanged               ErrorCode = "contact_unchanged"
+	CurrentSecretMismatch          ErrorCode = "current_secret_mismatch"
+	ForbiddenOrigin                ErrorCode = "forbidden_origin"
+	HandleTaken                    ErrorCode = "handle_taken"
+	Internal                       ErrorCode = "internal"
+	InvalidBody                    ErrorCode = "invalid_body"
+	InvalidContactChangeCredential ErrorCode = "invalid_contact_change_credential"
+	InvalidFields                  ErrorCode = "invalid_fields"
+	InvalidInput                   ErrorCode = "invalid_input"
+	InvalidPeer                    ErrorCode = "invalid_peer"
+	InvalidSecretResetCredential   ErrorCode = "invalid_secret_reset_credential"
+	InvalidSignupCredential        ErrorCode = "invalid_signup_credential"
+	LoginFailed                    ErrorCode = "login_failed"
+	NotFound                       ErrorCode = "not_found"
+	RateLimited                    ErrorCode = "rate_limited"
+	Unauthenticated                ErrorCode = "unauthenticated"
 )
 
 // Valid indicates whether the value is a known member of the ErrorCode enum.
 func (e ErrorCode) Valid() bool {
 	switch e {
+	case ContactUnchanged:
+		return true
+	case CurrentSecretMismatch:
+		return true
 	case ForbiddenOrigin:
 		return true
 	case HandleTaken:
@@ -42,11 +50,15 @@ func (e ErrorCode) Valid() bool {
 		return true
 	case InvalidBody:
 		return true
+	case InvalidContactChangeCredential:
+		return true
 	case InvalidFields:
 		return true
 	case InvalidInput:
 		return true
 	case InvalidPeer:
+		return true
+	case InvalidSecretResetCredential:
 		return true
 	case InvalidSignupCredential:
 		return true
@@ -147,6 +159,30 @@ func (e ReadyEventType) Valid() bool {
 	}
 }
 
+// ChangeSecretRequest defines model for ChangeSecretRequest.
+type ChangeSecretRequest struct {
+	// CurrentSecret 現在の秘密。照合だけを行い、規則では検証しない
+	CurrentSecret string `json:"currentSecret"`
+
+	// Secret 新しい秘密。値の検証は、サーバーの内側の層が行う
+	Secret string `json:"secret"`
+}
+
+// CompleteContactChangeRequest defines model for CompleteContactChangeRequest.
+type CompleteContactChangeRequest struct {
+	// ContactChangeCredential 案内に含まれる、変更の資格
+	ContactChangeCredential string `json:"contactChangeCredential"`
+}
+
+// CompleteSecretResetRequest defines model for CompleteSecretResetRequest.
+type CompleteSecretResetRequest struct {
+	// Secret 新しい秘密。値の検証は、サーバーの内側の層が行う
+	Secret string `json:"secret"`
+
+	// SecretResetCredential 案内に含まれる、再設定の資格
+	SecretResetCredential string `json:"secretResetCredential"`
+}
+
 // CompleteSignupRequest defines model for CompleteSignupRequest.
 type CompleteSignupRequest struct {
 	// DisplayName 表示名。値の検証は、サーバーの内側の層が行う
@@ -160,6 +196,18 @@ type CompleteSignupRequest struct {
 
 	// SignupCredential 案内に含まれる、確認のための資格
 	SignupCredential string `json:"signupCredential"`
+}
+
+// ContactChangeRequest defines model for ContactChangeRequest.
+type ContactChangeRequest struct {
+	// Contact 新しい連絡先。値の検証は、サーバーの内側の層が行う
+	Contact string `json:"contact"`
+
+	// CurrentSecret 現在の秘密。照合だけを行い、規則では検証しない
+	CurrentSecret string `json:"currentSecret"`
+
+	// DisplayLanguage 端末の表示言語。扱いは、`SignupRequest` の `displayLanguage` と同じである(ADR-027)。
+	DisplayLanguage *string `json:"displayLanguage,omitempty"`
 }
 
 // ConversationList defines model for ConversationList.
@@ -179,7 +227,7 @@ type ConversationSummary struct {
 	// LastMessageSeq 最後のメッセージの連番。端末は、会話ごとに、連番が大きい方の情報を採る(ADR-032)
 	LastMessageSeq int64 `json:"lastMessageSeq"`
 
-	// Peer 利用者。識別名と表示名だけを持つ。連絡先は、どの応答にも含めない
+	// Peer 利用者。識別名と表示名だけを持つ。連絡先は、本人の連絡先を取得する操作の応答のほかには、含めない(ADR-046)
 	Peer UserProfile `json:"peer"`
 }
 
@@ -226,7 +274,7 @@ type Message struct {
 	// SendId 送信の識別子(ADR-009、ADR-036)。送信者が誰であっても含める
 	SendId string `json:"sendId"`
 
-	// Sender 利用者。識別名と表示名だけを持つ。連絡先は、どの応答にも含めない
+	// Sender 利用者。識別名と表示名だけを持つ。連絡先は、本人の連絡先を取得する操作の応答のほかには、含めない(ADR-046)
 	Sender UserProfile `json:"sender"`
 
 	// SentAt 送信の日時(保管した日時。UTC)
@@ -262,6 +310,12 @@ type MessageList struct {
 	Messages []Message `json:"messages"`
 }
 
+// OwnContact 本人の、現在の連絡先。本人にだけ返す(ADR-046)
+type OwnContact struct {
+	// Contact 連絡先
+	Contact string `json:"contact"`
+}
+
 // Presence 利用者のプレゼンス。識別名と、オンラインかどうかだけを持つ(PS-13)。
 // 前後を判定するための値と、日時を持たない
 type Presence struct {
@@ -294,6 +348,15 @@ type ReadyEvent struct {
 // ReadyEventType defines model for ReadyEvent.Type.
 type ReadyEventType string
 
+// SecretResetRequest defines model for SecretResetRequest.
+type SecretResetRequest struct {
+	// Contact 連絡先。値の検証は、サーバーの内側の層が行う
+	Contact string `json:"contact"`
+
+	// DisplayLanguage 端末の表示言語。扱いは、`SignupRequest` の `displayLanguage` と同じである(ADR-027)。
+	DisplayLanguage *string `json:"displayLanguage,omitempty"`
+}
+
 // SendMessageRequest defines model for SendMessageRequest.
 type SendMessageRequest struct {
 	// Body 本文。値の検証は、サーバーの内側の層が行う
@@ -318,7 +381,7 @@ type Session struct {
 	// SessionId ログイン状態の識別子
 	SessionId string `json:"sessionId"`
 
-	// User 利用者。識別名と表示名だけを持つ。連絡先は、どの応答にも含めない
+	// User 利用者。識別名と表示名だけを持つ。連絡先は、本人の連絡先を取得する操作の応答のほかには、含めない(ADR-046)
 	User UserProfile `json:"user"`
 }
 
@@ -341,7 +404,7 @@ type SignupRequest struct {
 	DisplayLanguage *string `json:"displayLanguage,omitempty"`
 }
 
-// UserProfile 利用者。識別名と表示名だけを持つ。連絡先は、どの応答にも含めない
+// UserProfile 利用者。識別名と表示名だけを持つ。連絡先は、本人の連絡先を取得する操作の応答のほかには、含めない(ADR-046)
 type UserProfile struct {
 	// DisplayName 表示名
 	DisplayName string `json:"displayName"`
@@ -372,8 +435,23 @@ type ListDirectMessagesParams struct {
 	After *string `form:"after,omitempty" json:"after,omitempty"`
 }
 
+// ChangeSecretJSONRequestBody defines body for ChangeSecret for application/json ContentType.
+type ChangeSecretJSONRequestBody = ChangeSecretRequest
+
+// RequestContactChangeJSONRequestBody defines body for RequestContactChange for application/json ContentType.
+type RequestContactChangeJSONRequestBody = ContactChangeRequest
+
+// CompleteContactChangeJSONRequestBody defines body for CompleteContactChange for application/json ContentType.
+type CompleteContactChangeJSONRequestBody = CompleteContactChangeRequest
+
 // SendDirectMessageJSONRequestBody defines body for SendDirectMessage for application/json ContentType.
 type SendDirectMessageJSONRequestBody = SendMessageRequest
+
+// RequestSecretResetJSONRequestBody defines body for RequestSecretReset for application/json ContentType.
+type RequestSecretResetJSONRequestBody = SecretResetRequest
+
+// CompleteSecretResetJSONRequestBody defines body for CompleteSecretReset for application/json ContentType.
+type CompleteSecretResetJSONRequestBody = CompleteSecretResetRequest
 
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
 type LoginJSONRequestBody = LoginRequest
@@ -559,6 +637,18 @@ func (t *ServerEvent) UnmarshalJSON(b []byte) error {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// GetOwnContact 本人の連絡先を取得する
+	// (GET /api/account/contact)
+	GetOwnContact(w http.ResponseWriter, r *http.Request)
+	// ChangeSecret 秘密を変更する
+	// (PUT /api/account/secret)
+	ChangeSecret(w http.ResponseWriter, r *http.Request)
+	// RequestContactChange 連絡先の変更を申し込む
+	// (POST /api/contact-changes)
+	RequestContactChange(w http.ResponseWriter, r *http.Request)
+	// CompleteContactChange 連絡先の変更を完了する
+	// (POST /api/contact-changes/completion)
+	CompleteContactChange(w http.ResponseWriter, r *http.Request)
 	// ListDirectConversations 会話の一覧を取得する
 	// (GET /api/direct-conversations)
 	ListDirectConversations(w http.ResponseWriter, r *http.Request, params ListDirectConversationsParams)
@@ -568,6 +658,12 @@ type ServerInterface interface {
 	// SendDirectMessage メッセージを送る
 	// (POST /api/direct-conversations/{peer}/messages)
 	SendDirectMessage(w http.ResponseWriter, r *http.Request, peer string)
+	// RequestSecretReset 秘密の再設定を申し込む
+	// (POST /api/secret-resets)
+	RequestSecretReset(w http.ResponseWriter, r *http.Request)
+	// CompleteSecretReset 秘密の再設定を完了する
+	// (POST /api/secret-resets/completion)
+	CompleteSecretReset(w http.ResponseWriter, r *http.Request)
 	// Logout ログアウトする
 	// (DELETE /api/session)
 	Logout(w http.ResponseWriter, r *http.Request)
@@ -596,6 +692,62 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetOwnContact operation middleware
+func (siw *ServerInterfaceWrapper) GetOwnContact(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOwnContact(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ChangeSecret operation middleware
+func (siw *ServerInterfaceWrapper) ChangeSecret(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ChangeSecret(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RequestContactChange operation middleware
+func (siw *ServerInterfaceWrapper) RequestContactChange(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RequestContactChange(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CompleteContactChange operation middleware
+func (siw *ServerInterfaceWrapper) CompleteContactChange(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CompleteContactChange(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListDirectConversations operation middleware
 func (siw *ServerInterfaceWrapper) ListDirectConversations(w http.ResponseWriter, r *http.Request) {
@@ -702,6 +854,34 @@ func (siw *ServerInterfaceWrapper) SendDirectMessage(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SendDirectMessage(w, r, peer)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RequestSecretReset operation middleware
+func (siw *ServerInterfaceWrapper) RequestSecretReset(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RequestSecretReset(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CompleteSecretReset operation middleware
+func (siw *ServerInterfaceWrapper) CompleteSecretReset(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CompleteSecretReset(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -933,6 +1113,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/session", wrapper.Logout)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/session", wrapper.GetSession)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/session", wrapper.Login)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/secret-resets", wrapper.RequestSecretReset)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/secret-resets/completion", wrapper.CompleteSecretReset)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/account/secret", wrapper.ChangeSecret)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/account/contact", wrapper.GetOwnContact)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/contact-changes", wrapper.RequestContactChange)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/contact-changes/completion", wrapper.CompleteContactChange)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/direct-conversations", wrapper.ListDirectConversations)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/direct-conversations/{peer}/messages", wrapper.ListDirectMessages)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/direct-conversations/{peer}/messages", wrapper.SendDirectMessage)

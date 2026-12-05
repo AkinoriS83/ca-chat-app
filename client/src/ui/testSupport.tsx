@@ -3,8 +3,9 @@
 import { act, render } from '@testing-library/react'
 
 import { ChatApp } from '../application/chatApp'
-import type { DisplayLanguage } from '../application/model'
+import type { DisplayLanguage, EntryCredential } from '../application/model'
 import {
+  FakeAccountApi,
   FakeAuthApi,
   FakeChatApi,
   FakeDisplayLanguageStore,
@@ -26,17 +27,22 @@ export type RenderLanguage = {
   store?: FakeDisplayLanguageStore
 }
 
-/** テスト用のポートで、ChatApp を作り、画面を描画する。 */
-export function renderApp(signupCredential: string | null = null, language: RenderLanguage = {}) {
+/**
+ * テスト用のポートで、ChatApp を作り、画面を描画する。entryCredential は、開いたアドレスの、案内の資格である
+ * (文字列は、登録の資格)。
+ */
+export function renderApp(entryCredential: string | EntryCredential | null = null, language: RenderLanguage = {}) {
   const auth = new FakeAuthApi()
+  const account = new FakeAccountApi()
   const api = new FakeChatApi()
   const realtime = new FakeRealtimeChannel()
   const timer = new FakeTimer()
-  const entry = new FakeEntryLink(signupCredential)
+  const entry = new FakeEntryLink(entryCredential)
   const languagePreferences = new FakeLanguagePreferences(language.preferred ?? ['ja'])
   const languageStore = language.store ?? new FakeDisplayLanguageStore()
   const app = new ChatApp({
     auth,
+    account,
     api,
     realtime,
     timer,
@@ -46,7 +52,7 @@ export function renderApp(signupCredential: string | null = null, language: Rend
     languageStore,
   })
   const view = render(<App app={app} />)
-  return { app, auth, api, realtime, timer, entry, languagePreferences, languageStore, ...view }
+  return { app, auth, account, api, realtime, timer, entry, languagePreferences, languageStore, ...view }
 }
 
 export type AppContext = ReturnType<typeof renderApp>

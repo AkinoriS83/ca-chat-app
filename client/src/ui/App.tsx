@@ -2,13 +2,17 @@ import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react'
 
 import type { ChatApp } from '../application/chatApp'
 import type { ChatState } from '../application/model'
+import { AccountPanel } from './AccountPanel'
 import { Composer } from './Composer'
+import { ContactChangeConfirm } from './ContactChangeConfirm'
 import { ConversationList } from './ConversationList'
 import { ConversationView } from './ConversationView'
 import { Header } from './Header'
 import { LanguageSwitcher } from './LanguageSwitcher'
 import { LoginForm } from './LoginForm'
 import { PeerFinder } from './PeerFinder'
+import { SecretResetCompleteForm } from './SecretResetCompleteForm'
+import { SecretResetRequestForm } from './SecretResetRequestForm'
 import { SignupCompleteForm } from './SignupCompleteForm'
 import { SignupRequestForm } from './SignupRequestForm'
 import { DisplayLanguageContext, useCatalog } from './useCatalog'
@@ -56,9 +60,9 @@ type ScreenProps = {
   state: ChatState
 }
 
-/** 1つの画面を、ログイン状態によって切り替える(ログイン、登録の申し込み、登録の完了、チャット)。 */
+/** 1つの画面を、ログイン状態によって切り替える(ログイン、登録の申し込みと完了、再設定の申し込みと完了、チャット)。 */
 function Screen({ app, state }: ScreenProps) {
-  const { session, peerSearch, conversation, conversations, disconnected, presences } = state
+  const { session, peerSearch, conversation, conversations, disconnected, presences, account } = state
   const { t } = useCatalog()
 
   switch (session.kind) {
@@ -90,6 +94,7 @@ function Screen({ app, state }: ScreenProps) {
               notice={session.notice}
               onLogin={app.login}
               onShowSignupRequest={app.showSignupRequest}
+              onShowSecretResetRequest={app.showSecretResetRequest}
             />
           )
         case 'signupRequest':
@@ -112,6 +117,26 @@ function Screen({ app, state }: ScreenProps) {
               onShowLogin={app.showLogin}
             />
           )
+        case 'secretResetRequest':
+          return (
+            <SecretResetRequestForm
+              pending={session.pending}
+              error={session.error}
+              notice={session.notice}
+              onRequest={app.requestSecretReset}
+              onShowLogin={app.showLogin}
+            />
+          )
+        case 'secretResetComplete':
+          return (
+            <SecretResetCompleteForm
+              pending={session.pending}
+              error={session.error}
+              onComplete={app.completeSecretReset}
+              onShowSecretResetRequest={app.showSecretResetRequest}
+              onShowLogin={app.showLogin}
+            />
+          )
       }
   }
 
@@ -119,7 +144,7 @@ function Screen({ app, state }: ScreenProps) {
   const opened = conversation?.peer.handle ?? null
   return (
     <div className="app">
-      <Header user={session.user} logout={session.logout} onLogout={app.logout} />
+      <Header user={session.user} logout={session.logout} onLogout={app.logout} onOpenAccount={app.openAccount} />
       {/*
         切断の表示(C-28、RC-01)。会話を開いているかどうかに依らず見える、見出しの直下に、画面の幅の1行として置く。
         切断のたびに現れて消えるため、読み上げを遮らない status とする。
@@ -141,7 +166,25 @@ function Screen({ app, state }: ScreenProps) {
             onRetry={app.retryConversationList}
           />
         </div>
-        {conversation ? (
+        {/*
+          アカウントの表示が開いている間は、右の列に、会話の代わりに示す。開いている会話の状態は、application が
+          保つ(C-36)。
+        */}
+        {account.view === 'settings' ? (
+          <AccountPanel
+            account={account}
+            onClose={app.closeAccount}
+            onRetryContact={app.retryOwnContact}
+            onChangeSecret={app.changeSecret}
+            onRequestContactChange={app.requestContactChange}
+          />
+        ) : account.view === 'contactChangeConfirm' ? (
+          <ContactChangeConfirm
+            action={account.contactChangeConfirm}
+            onComplete={app.completeContactChange}
+            onCancel={app.cancelContactChange}
+          />
+        ) : conversation ? (
           <main className="chat">
             <ConversationView
               self={session.user}

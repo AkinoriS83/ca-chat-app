@@ -31,6 +31,13 @@ const DefaultTimeout = 10 * time.Second
 // # より後は、サーバーへ送られない(RL-33)。クライアントが、同じ形で読み取る。
 const SignupFragment = "#signup="
 
+// SecretResetFragment と ContactChangeFragment は、再設定と、連絡先の変更の確認を続けるためのアドレスの、
+// # より後の、資格の前に置く部分である(ADR-045)。クライアントが、同じ形で読み取り、案内の種類を見分ける。
+const (
+	SecretResetFragment   = "#secret-reset="
+	ContactChangeFragment = "#contact-change="
+)
+
 // edition は、1つの言語の、文言の一式と、日時の書式である。
 type edition struct {
 	texts          catalog
@@ -128,6 +135,38 @@ func (s *Sender) SendAlreadyRegisteredNotice(ctx context.Context, to domain.Cont
 		e.texts[keyNoAction],
 	)
 	return s.send(ctx, to, e.texts[keyRegisteredSubject], body)
+}
+
+// SendSecretResetNotice は、秘密の再設定を続けるための案内を送る。秘密、識別名、表示名、入力された内容(宛先の
+// ほか)は、含めない(SC-26)。
+func (s *Sender) SendSecretResetNotice(ctx context.Context, to domain.Contact, language domain.DisplayLanguage, credential string, expiresAt time.Time) error {
+	e, ok := s.editions[language]
+	if !ok {
+		return &SendError{Op: "compose"}
+	}
+	body := paragraphs(
+		e.texts[keySecretResetAccepted],
+		e.texts[keySecretResetOpen]+"\r\n"+s.appOrigin+"/"+SecretResetFragment+credential,
+		fill(e.texts[keySecretResetExpiry], map[string]string{"expiresAt": formatDateTime(e.dateTimeLayout, expiresAt)}),
+		e.texts[keySecretResetNoAction],
+	)
+	return s.send(ctx, to, e.texts[keySecretResetSubject], body)
+}
+
+// SendContactChangeNotice は、新しい連絡先の確認を続けるための案内を送る。以前の連絡先と、利用者の情報は、
+// 含めない(SC-26)。
+func (s *Sender) SendContactChangeNotice(ctx context.Context, to domain.Contact, language domain.DisplayLanguage, credential string, expiresAt time.Time) error {
+	e, ok := s.editions[language]
+	if !ok {
+		return &SendError{Op: "compose"}
+	}
+	body := paragraphs(
+		e.texts[keyContactChangeAccepted],
+		e.texts[keyContactChangeOpen]+"\r\n"+s.appOrigin+"/"+ContactChangeFragment+credential,
+		fill(e.texts[keyContactChangeExpiry], map[string]string{"expiresAt": formatDateTime(e.dateTimeLayout, expiresAt)}),
+		e.texts[keyNoAction],
+	)
+	return s.send(ctx, to, e.texts[keyContactChangeSubject], body)
 }
 
 // paragraphs は、段落を、空行でつなぎ、末尾に、改行を置いて、本文にする。

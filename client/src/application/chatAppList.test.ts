@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { ChatApp } from './chatApp'
 import type { ConversationEntry, Message, UserProfile } from './model'
 import {
+  FakeAccountApi,
   FakeAuthApi,
   FakeChatApi,
   FakeDisplayLanguageStore,
@@ -33,6 +34,7 @@ function setup() {
   const timer = new FakeTimer()
   const app = new ChatApp({
     auth,
+    account: new FakeAccountApi(),
     api,
     realtime,
     timer,

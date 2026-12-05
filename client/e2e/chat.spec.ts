@@ -8,6 +8,9 @@ import { expect, test, type Browser, type BrowserContext, type Page } from '@pla
 // 主要な経路(手順1〜4、7、9)を、互いに状態を共有しない、複数のブラウザのコンテキストで確かめる。
 // 動作検証には、代えない。
 //
+// 「秘密と連絡先」の仕様「動作検証」の手順のうち、再設定と、連絡先の変更の経路を、1つのテストで確かめる(受け入れ基準は、網羅しない。ADR-006)。
+// 案内の印(#secret-reset=、#contact-change=)と、表示言語を表す値の、サーバーとクライアントの食い違いを検出する。
+//
 // 既存の3つのテストは、日本語の表示言語で行う(ブラウザの言語の設定を、ja-JP とする)。
 // 既定の言語(英語)でない表示言語で、登録を申し込み、届いた案内の言語を確かめることが、表示言語を表す値の、
 // サーバーとクライアントの食い違いを検出する、ただ1つの手段である(ADR-024、ADR-027)。
@@ -37,7 +40,7 @@ test.beforeEach(() => {
     [
       'compose', 'exec', '-T', 'postgres', 'psql', '-q', '-v', 'ON_ERROR_STOP=1',
       '-U', requireEnv('PGUSER'), '-d', 'chat_e2e',
-      '-c', 'TRUNCATE messages, conversations, sessions, signups, users',
+      '-c', 'TRUNCATE messages, conversations, sessions, signups, secret_resets, contact_changes, users',
     ],
     { cwd: repositoryRoot, stdio: 'pipe' },
   )
@@ -506,4 +509,92 @@ test('プレゼンス: 会話が成立すると、双方に相手のプレゼン
   await browser1.reload()
   await expect(browser1.getByTestId('current-user')).toHaveText('Alice')
   await expect(aliceList.getByTestId('presence')).toHaveText('オンライン')
+})
+
+/**
+ * 連絡先に届いた案内のうち、アドレスに、印 marker を持つ、最も新しいものを読む(再設定と、登録の案内が、同じ宛先に
+ * 届くことがある)。count は、印を持つ案内が、届いているはずの数である。
+ */
+async function latestNoticeWith(contact: string, marker: string, count: number): Promise<Notice> {
+  let found: Notice | undefined
+  const pattern = new RegExp(`https?://\\S+${marker}\\S+`)
+  await expect
+    .poll(
+      async () => {
+        const list = await fetch(`${mailpitApi}/search?query=${encodeURIComponent(`to:${contact}`)}`)
+        const { messages } = (await list.json()) as { messages: { ID: string }[] }
+        const notices: Notice[] = []
+        // Mailpit は、新しい順に返す。
+        for (const item of messages) {
+          const mail = await fetch(`${mailpitApi}/message/${item.ID}`)
+          const { Subject, Text } = (await mail.json()) as { Subject: string; Text: string }
+          const link = pattern.exec(Text)?.[0]
+          if (link) {
+            notices.push({ subject: Subject, text: Text, link })
+          }
+        }
+        found = notices[0]
+        return notices.length
+      },
+      { message: `${contact} に、${marker} の案内が ${count} 通届く` },
+    )
+    .toBe(count)
+  if (!found) {
+    throw new Error(`案内に、${marker} のアドレスが、ありません`)
+  }
+  return found
+}
+
+test('秘密と連絡先: 再設定すると、他のブラウザが、ログインを求める画面に切り替わる。連絡先を、案内による確認を経て変える', async ({ browser }) => {
+  const alice = account('Alice_sc', 'Alice')
+  const { page: browser1 } = await registerAndLogin(browser, alice)
+  const context2 = await newBrowser(browser)
+  const browser2 = await context2.newPage()
+  await browser2.goto('/')
+  await login(browser2, alice)
+
+  // 再設定(SC-01、SC-07): browser1 で、ログアウトし、再設定を申し込み、届いた案内から、新しい秘密を決める。
+  await browser1.getByRole('button', { name: 'ログアウト' }).click()
+  await browser1.getByRole('button', { name: '秘密(パスワード)を忘れた場合' }).click()
+  await browser1.getByLabel(contactLabel).fill(alice.contact)
+  await browser1.getByRole('button', { name: '申し込む' }).click()
+  await expect(browser1.getByRole('status')).toHaveText('案内を送りました。届いた案内に従って、再設定を続けてください。')
+  const reset = await latestNoticeWith(alice.contact, '#secret-reset=', 1)
+  expect(reset.subject).toBe('秘密(パスワード)の再設定')
+
+  await browser1.goto(reset.link)
+  await expect(browser1.getByRole('heading', { name: '新しい秘密(パスワード)の設定' })).toBeVisible()
+  expect(new URL(browser1.url()).hash).toBe('')
+  const newSecret = `${alice.secret} reset`
+  await browser1.getByLabel('新しい秘密(パスワード)').fill(newSecret)
+  await browser1.getByRole('button', { name: '再設定する' }).click()
+  await expect(browser1.getByRole('status')).toHaveText('再設定を完了しました。新しい秘密で、ログインしてください。')
+
+  // browser2 は、操作なしに、ログインを求める画面に切り替わる。
+  await expectLoginScreen(browser2)
+
+  // 新しい秘密でログインし、連絡先の変更を申し込む(SC-15)。
+  await login(browser1, { ...alice, secret: newSecret })
+  await browser1.getByRole('button', { name: 'アカウント' }).click()
+  await expect(browser1.getByTestId('own-contact')).toHaveText(alice.contact)
+  const changeSection = browser1.locator('section', { has: browser1.getByRole('heading', { name: '連絡先(メールアドレス)の変更' }) })
+  const newContact = `new-${alice.contact}`
+  await changeSection.getByLabel('現在の秘密(パスワード)').fill(newSecret)
+  await changeSection.getByLabel('新しい連絡先(メールアドレス)').fill(newContact)
+  await changeSection.getByRole('button', { name: '申し込む' }).click()
+  await expect(changeSection.getByRole('status')).toHaveText('案内を送りました。新しい連絡先に届いた案内に従って、変更を完了してください。')
+  const change = await latestNoticeWith(newContact, '#contact-change=', 1)
+  expect(change.subject).toBe('連絡先(メールアドレス)の変更の確認')
+
+  // 案内から開き、確認を完了すると、新しい連絡先が示される(SC-16、SC-23)。
+  await browser1.goto(change.link)
+  await expect(browser1.getByRole('heading', { name: '連絡先(メールアドレス)の変更の確認' })).toBeVisible()
+  await browser1.getByRole('button', { name: '変更を完了する' }).click()
+  await expect(browser1.getByText('連絡先を変更しました。')).toBeVisible()
+  await expect(browser1.getByTestId('own-contact')).toHaveText(newContact)
+
+  // 新しい連絡先で、ログインできる。
+  await browser1.getByRole('button', { name: 'ログアウト' }).click()
+  await expectLoginScreen(browser1)
+  await login(browser1, { ...alice, contact: newContact, secret: newSecret })
 })

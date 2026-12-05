@@ -4,6 +4,7 @@ import { ChatApp, RECONNECT_DELAYS_MS } from './chatApp'
 import type { Presence, UserProfile } from './model'
 import type { PeerPresence } from './port/realtimeChannel'
 import {
+  FakeAccountApi,
   FakeAuthApi,
   FakeChatApi,
   FakeDisplayLanguageStore,
@@ -32,6 +33,7 @@ function setup() {
   const timer = new FakeTimer()
   const app = new ChatApp({
     auth,
+    account: new FakeAccountApi(),
     api,
     realtime,
     timer,

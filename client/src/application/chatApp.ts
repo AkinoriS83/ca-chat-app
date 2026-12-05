@@ -2,6 +2,8 @@ import { mergeEntries, mergeEntry, peerOf } from './conversations'
 import { decideDisplayLanguage } from './displayLanguage'
 import { completedSends, isBetween, mergeMessage, mergeMessages } from './messages'
 import type {
+  AccountAction,
+  AccountState,
   ChatState,
   Conversation,
   ConversationEntry,
@@ -17,6 +19,7 @@ import type {
   SignedOutNotice,
   UserProfile,
 } from './model'
+import type { AccountApi } from './port/accountApi'
 import type { AuthApi, CommandResult, Rejected, SessionInfo } from './port/authApi'
 import type { ChatApi, SendResult } from './port/chatApi'
 import type { DisplayLanguageStore } from './port/displayLanguageStore'
@@ -43,6 +46,7 @@ export const RECONNECT_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000, 8_00
 
 export type ChatAppPorts = {
   auth: AuthApi
+  account: AccountApi
   api: ChatApi
   realtime: RealtimeChannel
   timer: Timer
@@ -75,6 +79,23 @@ const noPeerSearch: PeerSearch = { pending: false, found: null, error: null }
 
 /** 保持していないプレゼンス(C-1、C-34)。 */
 const noPresences: ReadonlyMap<string, Presence> = new Map()
+
+/** アカウントの画面の、操作の最初の値(C-36)。 */
+const idleAction: AccountAction = { pending: false, error: null, done: false }
+
+/** アカウントの画面の、最初の値(閉じている。C-1、C-36)。 */
+const initialAccount: AccountState = {
+  view: 'closed',
+  contact: { status: 'loading', value: null },
+  secretChange: idleAction,
+  contactChangeRequest: idleAction,
+  contactChangeConfirm: idleAction,
+}
+
+/** 結果を待っていない操作の状態を、最初の値に戻す(C-36)。 */
+function resetIdle(action: AccountAction): AccountAction {
+  return action.pending ? action : idleAction
+}
 
 /** 会話の一覧の、最初の値(C-23)。 */
 const initialConversations: ConversationListState = { status: 'loading', entries: [], more: 'unknown' }
@@ -110,10 +131,11 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  * C-2〜C-12 の「利用者」は、ログイン中の利用者を指す。
  *
  * - C-1(RL-19、RL-20、RL-41、CH-26、RC-06、RC-17): ログイン状態の終わりでは、接続を閉じ、会話、相手の特定の結果、
- *   入力中の本文、会話の一覧と、続きを始める位置、会話ごとに保つ内容(C-33)、プレゼンス(C-34)、ログイン状態の識別子を捨て、
- *   ログインを求める画面に切り替える。待っている再接続の試みと、時間の計測を、すべてやめ、復帰の回を捨てる
+ *   入力中の本文、会話の一覧と、続きを始める位置、会話ごとに保つ内容(C-33)、プレゼンス(C-34)、ログイン状態の識別子、
+ *   アカウントの状態(連絡先を含む。C-36)を捨て、ログインを求める画面に切り替える。変更の資格(C-39)は、捨てない
+ *   (完了するか、「やめる」まで保持する)。待っている再接続の試みと、時間の計測を、すべてやめ、復帰の回を捨てる
  *   (C-28〜C-30)。それより前の、接続、一覧の取得、履歴の取得、送信、相手の特定、確かめる操作に対して、
- *   後から届いた結果は、すべて捨てる。表示言語は、捨てない(C-20)。
+ *   後から届いた結果(アカウントの操作を含む)は、すべて捨てる。表示言語は、捨てない(C-20)。
  * - C-2(ADR-010、WS-22、RC-D4): 会話を開くと、会話の状態を作り直す(会話ごとに保つ内容は、C-33 による)。接続が ready を
  *   受けた後であれば、すぐに履歴を取得する。接続を確立している途中であれば、ready を待ってから取得する。待つ間に、
  *   接続の確立に失敗した場合(10秒が過ぎた場合を含む)と、接続が切れた場合は、その時点で取得する。接続が切れている
@@ -155,13 +177,16 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  *   openFoundPeer を呼んだ場合と、一覧から選び直して、openConversation を呼んだ場合)と、retryHistory では、
  *   会話の状態を保つ。history が failed であれば、loading に戻して、C-2 の通りに取得し直す。
  *   そのほかの場合は、何もしない。
- * - C-13(RL-21、RL-23、RL-D9): start は、案内の資格を読み取る。あれば、ログイン状態に依らず、
- *   登録を続ける画面を示す。なければ、ログイン状態を確かめ、ログイン中であれば、利用者と識別子を保持して、
- *   接続を確立する。ログインしていなければ、ログインの画面を示す。確かめられなければ、そのことを示し、
- *   やり直せるようにする(ログインしていないとは、示さない)。
+ * - C-13(RL-21、RL-23、RL-D9、SC-16、SC-D7): start は、案内の資格を、種類とともに読み取る。登録と、再設定の
+ *   資格であれば、ログイン状態に依らず、続ける画面を示す。変更の資格であれば、状態の外に保持して、ログイン状態を
+ *   確かめる。資格がなければ、ログイン状態を確かめる。ログイン中であれば、利用者と識別子を保持して、接続を
+ *   確立する(変更の資格を保持していれば、確認を続ける画面を示す。C-39)。ログインしていなければ、ログインの画面を
+ *   示す(変更の資格を保持していれば、ログインが要ることを示す)。確かめられなければ、そのことを示し、やり直せる
+ *   ようにする(ログインしていないとは、示さない)。
  * - C-14(RL-19、RL-20): どの操作でも、認証の拒否の応答を受けたときと、接続が、ログイン状態が無効に
  *   なったことを示して閉じられたときに、C-1 を行い、ログインし直しが要ることを示す。
- * - C-15(RL-12、RL-13): login は、完了で、利用者と識別子を保持し、接続を確立する。拒否(照合の失敗、上限)と、
+ * - C-15(RL-12、RL-13): login は、完了で、利用者と識別子を保持し、接続を確立する。変更の資格を保持していれば、
+ *   確認を続ける画面を示す(C-39)。拒否(照合の失敗、上限)と、
  *   完了できなかった場合は、理由を示し、ログインの画面に留まる。
  * - C-16(RL-17、RL-22): logout は、完了で、C-1 を行う。認証の拒否は、C-14 による。完了できなかった場合は、
  *   できなかったことを示し、ログイン中のままとする。
@@ -171,8 +196,9 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  * - C-18(RL-24〜RL-26、RL-31): findPeer は、結果(識別名と表示名)か、拒否の理由を示す。openFoundPeer は、
  *   特定した相手との会話を、C-2 の通りに開く。履歴の取得が拒否された場合は、理由を示す。
  *   openFoundPeer と openConversation は、会話を開く手順を、共有する。
- * - C-19: login、requestSignup、completeSignup の結果を待つ間は、showLogin と showSignupRequest は、
- *   何もしない(画面を切り替えない)。切り替えると、サーバーで完了した操作の結果(ログイン、登録の完了)を、
+ * - C-19: login、requestSignup、completeSignup、requestSecretReset、completeSecretReset の結果を待つ間は、
+ *   showLogin、showSignupRequest、showSecretResetRequest は、何もしない(画面を切り替えない)。再設定を続ける
+ *   画面を離れると、再設定の資格を捨てる(登録の資格と同じ)。切り替えると、サーバーで完了した操作の結果(ログイン、登録の完了)を、
  *   示せなくなるためである。表示言語を選ぶ操作には、当たらない(画面を切り替えないため)。
  * - C-20(ML-01、ML-03、ML-05、ML-06、ML-08): 端末の表示言語は、作る時点で、ブラウザに保っていた値と、
  *   言語の設定から決める(displayLanguage.ts)。保っていた値が、対応する言語でなければ、選んでいないものとして
@@ -181,7 +207,8 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  * - C-21(ML-02、ML-04、ML-07、ML-19): selectDisplayLanguage は、状態の表示言語だけを変え、選んだ言語を、
  *   ブラウザに保つ(同じ言語でも、保つ)。ログイン状態、会話、相手の特定の結果、入力中の本文、案内の資格、
  *   結果を待っている操作には、触れない。保てなかった場合も、状態は、変える。
- * - C-22(ML-15): requestSignup は、その時点の表示言語を添える。ほかの操作には、添えない。
+ * - C-22(ML-15、SC-26): requestSignup、requestSecretReset、requestContactChange は、その時点の表示言語を添える。
+ *   ほかの操作には、添えない。
  *
  * C-23〜C-27 の取得でも、認証の拒否は、C-14 による。
  *
@@ -261,6 +288,25 @@ function entryOf(peer: UserProfile, msg: Message): ConversationEntry {
  *   (C-28)。同じ内容であれば、状態を変えない。一覧の取得、復帰の置き換え(C-32)、会話を開く操作では、変えない。
  *   知らせを受ける前と、切断中に成立した会話の相手は、保持していない相手であり、どちらとも示さない(PS-10)。
  *   保存の仕組みには、置かない。
+ *
+ * C-35〜C-39 は、「秘密と連絡先」の仕様と、ADR-045、ADR-046 による。どの操作でも、認証の拒否は、
+ * C-14 による。
+ *
+ * - C-35(SC-01、SC-06): 再設定の申し込みと完了は、登録の申し込みと完了(C-17)と、同じ形で行う。申し込みは、
+ *   その時点の表示言語を添え、完了で、案内を送ったことを示す。完了の操作は、完了で、再設定の資格を捨て、ログインの
+ *   画面に、再設定を完了したことを示す。拒否では、理由を示し、同じ画面に留まる。
+ * - C-36(SC-23、SC-D11、ADR-046): openAccount は、変更の資格を保持していれば、確認を続ける画面を、そうでなければ、
+ *   アカウントの画面を示し、連絡先を取得する。closeAccount と、会話を開く操作(C-2)は、表示を閉じ、連絡先を、
+ *   状態から捨てる。3つの操作の状態(AccountAction)は、表示を閉じても保ち、結果は、表示に依らず、反映する。
+ *   開く操作は、結果を待っていない操作の状態を、最初の値に戻す。開いている会話は、変えない。連絡先を取得
+ *   できなかった場合は、そのことを示し、retryOwnContact で、取得し直せる。
+ * - C-37(SC-10、SC-12、SC-13): changeSecret は、結果を待つ間、重ねて行わない。完了で、完了したことを示す。
+ *   ログイン状態と、接続は、変えない。
+ * - C-38(SC-15、SC-22): requestContactChange は、その時点の表示言語を添える。完了で、案内を送ったことを示す。
+ *   示している連絡先は、変えない。
+ * - C-39(SC-16、SC-D7): 変更の資格は、状態の外に保持する。completeContactChange は、完了で、資格を捨て、
+ *   アカウントの画面に、連絡先を変更したことを示して、連絡先を取得し直す。資格が無効である拒否では、理由を示し、
+ *   同じ画面に留まる(資格は、保持したまま)。cancelContactChange は、資格を捨て、表示を閉じる。
  */
 export class ChatApp {
   private readonly ports: ChatAppPorts
@@ -271,6 +317,15 @@ export class ChatApp {
   private sessionId: string | null = null
   /** 案内の資格(確認のための資格)。ui には、渡さない。 */
   private signupCredential: string | null = null
+  /** 再設定の資格(C-35)。ui には、渡さない。再設定を続ける画面を離れると、捨てる。 */
+  private secretResetCredential: string | null = null
+  /**
+   * 変更の資格(C-39)。ui には、渡さない。完了と、「やめる」で捨てる。ログイン状態の終わりと始まりでは、捨てない
+   * (別の利用者としてログインして拒否された後、ログインし直して、完了できる。SC-16)。保存の仕組みには、置かない。
+   */
+  private contactChangeCredential: string | null = null
+  /** 本人の連絡先の取得を始める、または、捨てるたびに増える。前の取得の結果を、捨てるために使う(C-36)。 */
+  private contactEpoch = 0
 
   /**
    * ログイン状態が始まる、または、終わるたびに増える。それより前の結果を、捨てるために使う(C-1)。
@@ -365,6 +420,7 @@ export class ChatApp {
       peerSearch: noPeerSearch,
       conversation: null,
       presences: noPresences,
+      account: initialAccount,
     }
   }
 
@@ -402,13 +458,24 @@ export class ChatApp {
     if (kind !== 'checking' && kind !== 'unknown') {
       return
     }
-    const credential = this.ports.entry.takeSignupCredential()
-    if (credential !== null) {
+    const entry = this.ports.entry.takeEntryCredential()
+    if (entry?.kind === 'signup') {
       // 案内から登録を続ける訪問者には、ログイン状態に依らず、登録を続ける画面を示す(RL-D9)。
-      this.signupCredential = credential
+      this.signupCredential = entry.credential
       this.session++
       this.setSession(signedOut('signupComplete'))
       return
+    }
+    if (entry?.kind === 'secretReset') {
+      // 再設定も、ログイン状態に依らず、続ける画面を示す(C-35)。
+      this.secretResetCredential = entry.credential
+      this.session++
+      this.setSession(signedOut('secretResetComplete'))
+      return
+    }
+    if (entry?.kind === 'contactChange') {
+      // 変更の資格は、保持して、ログイン状態を確かめる(C-13、C-39)。
+      this.contactChangeCredential = entry.credential
     }
 
     const session = ++this.session
@@ -427,7 +494,10 @@ export class ChatApp {
           this.beginSession(result.session)
           return
         case 'signedOut':
-          this.setSession(signedOut('login'))
+          this.setSession({
+            ...signedOut('login'),
+            notice: this.contactChangeCredential !== null ? 'contactChangeLoginRequired' : null,
+          })
           return
         case 'failed':
           failed()
@@ -444,6 +514,11 @@ export class ChatApp {
   /** 登録の申し込みの画面を示す。結果を待つ間は、何もしない(C-19)。 */
   readonly showSignupRequest = (): void => {
     this.showScreen('signupRequest')
+  }
+
+  /** 再設定の申し込みの画面を示す(入口は、ログインの画面に置く)。結果を待つ間は、何もしない(C-19)。 */
+  readonly showSecretResetRequest = (): void => {
+    this.showScreen('secretResetRequest')
   }
 
   /**
@@ -533,6 +608,194 @@ export class ChatApp {
       this.signupCredential = null
       this.setSession({ ...signedOut('login'), notice: 'signupCompleted' })
     })
+  }
+
+  /** C-35: 完了で、案内を送ったことを示す。その時点の表示言語を添える(C-22)。 */
+  readonly requestSecretReset = (contact: string): void => {
+    const session = this.beginForm('secretResetRequest')
+    if (session === null) {
+      return
+    }
+    this.settleForm(session, this.ports.auth.requestSecretReset(contact, this.state.displayLanguage), () => {
+      this.setSession({ ...signedOut('secretResetRequest'), notice: 'secretResetRequested' })
+    })
+  }
+
+  /** C-35: 完了で、再設定の資格を捨て、ログインの画面に、再設定を完了したことを示す。 */
+  readonly completeSecretReset = (secret: string): void => {
+    const credential = this.secretResetCredential
+    if (credential === null) {
+      return
+    }
+    const session = this.beginForm('secretResetComplete')
+    if (session === null) {
+      return
+    }
+    this.settleForm(session, this.ports.auth.completeSecretReset({ credential, secret }), () => {
+      this.secretResetCredential = null
+      this.setSession({ ...signedOut('login'), notice: 'secretResetCompleted' })
+    })
+  }
+
+  // ---- アカウント(C-36〜C-39) ----
+
+  /**
+   * C-36: 変更の資格を保持していれば、確認を続ける画面を、そうでなければ、アカウントの画面を示し、連絡先を取得する。
+   * 結果を待っていない操作の状態を、最初の値に戻す。
+   */
+  readonly openAccount = (): void => {
+    if (this.state.session.kind !== 'signedIn') {
+      return
+    }
+    const account = this.state.account
+    const reset: AccountState = {
+      ...account,
+      secretChange: resetIdle(account.secretChange),
+      contactChangeRequest: resetIdle(account.contactChangeRequest),
+      contactChangeConfirm: resetIdle(account.contactChangeConfirm),
+    }
+    if (this.contactChangeCredential !== null) {
+      this.contactEpoch++
+      this.setAccount({ ...reset, view: 'contactChangeConfirm', contact: initialAccount.contact })
+      return
+    }
+    this.setAccount({ ...reset, view: 'settings' })
+    this.fetchOwnContact()
+  }
+
+  /** C-36: 表示を閉じ、連絡先を、状態から捨てる。操作の状態は、保つ。 */
+  readonly closeAccount = (): void => {
+    if (this.state.account.view === 'closed') {
+      return
+    }
+    this.contactEpoch++
+    this.setAccount({ ...this.state.account, view: 'closed', contact: initialAccount.contact })
+  }
+
+  /** C-36: 連絡先を取得できなかった場合に、取得し直す。そのほかの場合は、何もしない。 */
+  readonly retryOwnContact = (): void => {
+    const account = this.state.account
+    if (account.view === 'settings' && account.contact.status === 'failed') {
+      this.fetchOwnContact()
+    }
+  }
+
+  /** C-37: 結果を待つ間は、重ねて行わない。完了で、完了したことを示す。ログイン状態と、接続は、変えない。 */
+  readonly changeSecret = (currentSecret: string, secret: string): void => {
+    const sessionId = this.sessionId
+    if (sessionId === null) {
+      return
+    }
+    this.runAccountAction('secretChange', () => this.ports.account.changeSecret(sessionId, currentSecret, secret))
+  }
+
+  /** C-38: その時点の表示言語を添える(C-22)。完了で、案内を送ったことを示す。示している連絡先は、変えない。 */
+  readonly requestContactChange = (currentSecret: string, contact: string): void => {
+    const sessionId = this.sessionId
+    if (sessionId === null) {
+      return
+    }
+    this.runAccountAction(
+      'contactChangeRequest',
+      () => this.ports.account.requestContactChange(sessionId, currentSecret, contact, this.state.displayLanguage),
+    )
+  }
+
+  /**
+   * C-39: 完了で、変更の資格を捨て、アカウントの画面に、連絡先を変更したことを示して、連絡先を取得し直す。
+   * 拒否では、理由を示し、同じ画面に留まる(資格は、保持したまま)。
+   */
+  readonly completeContactChange = (): void => {
+    const sessionId = this.sessionId
+    const credential = this.contactChangeCredential
+    if (sessionId === null || credential === null) {
+      return
+    }
+    this.runAccountAction('contactChangeConfirm', () => this.ports.account.completeContactChange(sessionId, credential), () => {
+      this.contactChangeCredential = null
+      this.setAccount({ ...this.state.account, view: 'settings' })
+      this.fetchOwnContact()
+    })
+  }
+
+  /** C-39: 変更の資格を捨て、表示を閉じる。 */
+  readonly cancelContactChange = (): void => {
+    if (this.state.account.contactChangeConfirm.pending) {
+      return
+    }
+    this.contactChangeCredential = null
+    this.contactEpoch++
+    this.setAccount({ ...this.state.account, view: 'closed', contact: initialAccount.contact, contactChangeConfirm: idleAction })
+  }
+
+  /** C-36: 本人の連絡先を取得する。取得の結果は、アカウントの画面を示している間だけ、反映する。 */
+  private fetchOwnContact(): void {
+    const sessionId = this.sessionId
+    if (sessionId === null) {
+      return
+    }
+    const epoch = ++this.contactEpoch
+    const session = this.session
+    const isCurrent = (): boolean => session === this.session && epoch === this.contactEpoch
+    this.setAccount({ ...this.state.account, contact: { status: 'loading', value: null } })
+    const failed = (): void => {
+      if (isCurrent()) {
+        this.setAccount({ ...this.state.account, contact: { status: 'failed', value: null } })
+      }
+    }
+    this.ports.account.ownContact(sessionId).then((result) => {
+      if (!isCurrent()) {
+        return
+      }
+      if (result.kind === 'loaded') {
+        this.setAccount({ ...this.state.account, contact: { status: 'loaded', value: result.contact } })
+        return
+      }
+      if (result.kind === 'rejected' && result.code === 'unauthenticated') {
+        this.endSession('sessionEnded')
+        return
+      }
+      failed()
+    }, failed)
+  }
+
+  /**
+   * C-36〜C-39: アカウントの画面の操作を、1つ行う。結果を待つ間は、重ねて行わない。結果は、表示に依らず、反映する。
+   * 認証の拒否は、C-14 による。
+   */
+  private runAccountAction(
+    key: 'secretChange' | 'contactChangeRequest' | 'contactChangeConfirm',
+    request: () => Promise<CommandResult>,
+    onCompleted?: () => void,
+  ): void {
+    if (this.state.account[key].pending) {
+      return
+    }
+    const session = this.session
+    const settle = (action: AccountAction): void => {
+      if (session === this.session) {
+        this.setAccount({ ...this.state.account, [key]: action })
+      }
+    }
+    this.setAccount({ ...this.state.account, [key]: { pending: true, error: null, done: false } })
+    request().then(
+      (r) => {
+        if (session !== this.session) {
+          return
+        }
+        if (r.kind === 'completed') {
+          settle({ pending: false, error: null, done: true })
+          onCompleted?.()
+          return
+        }
+        if (r.kind === 'rejected' && r.code === 'unauthenticated') {
+          this.endSession('sessionEnded')
+          return
+        }
+        settle({ pending: false, error: toFormError(r), done: false })
+      },
+      () => settle({ pending: false, error: failure, done: false }),
+    )
   }
 
   // ---- 相手の特定と、会話 ----
@@ -658,6 +921,8 @@ export class ChatApp {
     if (this.state.session.kind !== 'signedIn') {
       return
     }
+    // C-36: 会話を開く操作は、アカウントの表示を閉じる。
+    this.closeAccount()
 
     const current = this.state.conversation
     if (current && current.peer.handle === peer.handle) {
@@ -760,6 +1025,7 @@ export class ChatApp {
     this.closeSession()
     this.sessionId = info.sessionId
     this.signupCredential = null
+    this.secretResetCredential = null
     this.setState({
       displayLanguage: this.state.displayLanguage,
       session: { kind: 'signedIn', user: info.user, logout: 'idle' },
@@ -768,6 +1034,8 @@ export class ChatApp {
       peerSearch: noPeerSearch,
       conversation: null,
       presences: noPresences,
+      // C-13、C-15、C-39: 変更の資格を保持していれば、確認を続ける画面を示す。
+      account: this.contactChangeCredential !== null ? { ...initialAccount, view: 'contactChangeConfirm' } : initialAccount,
     })
 
     // C-23: 一覧の先頭は、接続が ready を受けた後に取得する。接続が、確立の途中で失敗した場合も、取得する。
@@ -789,6 +1057,7 @@ export class ChatApp {
       peerSearch: noPeerSearch,
       conversation: null,
       presences: noPresences,
+      account: initialAccount,
     })
   }
 
@@ -798,6 +1067,7 @@ export class ChatApp {
    */
   private closeSession(): void {
     this.session++
+    this.contactEpoch++
     this.searchEpoch++
     this.sessionId = null
     this.connectionNo++
@@ -1624,6 +1894,10 @@ export class ChatApp {
     this.setState({ ...this.state, conversation: update(conversation) })
   }
 
+  private setAccount(account: AccountState): void {
+    this.setState({ ...this.state, account })
+  }
+
   private setSession(session: SessionState): void {
     this.setState({ ...this.state, session })
   }
@@ -1637,14 +1911,15 @@ export class ChatApp {
 
   // ---- ログインしていないときの画面 ----
 
-  private showScreen(screen: 'login' | 'signupRequest'): void {
+  private showScreen(screen: 'login' | 'signupRequest' | 'secretResetRequest'): void {
     const current = this.state.session
     // C-19: 結果を待つ間は、切り替えない。
     if (current.kind !== 'signedOut' || current.pending) {
       return
     }
-    // 案内の資格は、登録を続ける画面を離れると、捨てる。
+    // 案内の資格は、登録と、再設定を続ける画面を離れると、捨てる(C-19)。
     this.signupCredential = null
+    this.secretResetCredential = null
     this.setSession(signedOut(screen))
   }
 
@@ -1652,7 +1927,7 @@ export class ChatApp {
    * 画面の操作を始める。結果を待つ状態にし、それまでの理由と知らせを消す。
    * 指定した画面を示していない場合と、結果を待っている場合は、始めずに、null を返す。
    */
-  private beginForm(screen: 'login' | 'signupRequest' | 'signupComplete'): number | null {
+  private beginForm(screen: Extract<SessionState, { kind: 'signedOut' }>['screen']): number | null {
     const current = this.state.session
     if (current.kind !== 'signedOut' || current.screen !== screen || current.pending) {
       return null
@@ -1700,7 +1975,7 @@ function keptOf(conversation: Conversation): Kept {
   return { draft: conversation.draft, outgoing: conversation.outgoing, rejection: conversation.rejection }
 }
 
-function signedOut(screen: 'login' | 'signupRequest' | 'signupComplete'): Extract<SessionState, { kind: 'signedOut' }> {
+function signedOut(screen: Extract<SessionState, { kind: 'signedOut' }>['screen']): Extract<SessionState, { kind: 'signedOut' }> {
   return { kind: 'signedOut', screen, pending: false, error: null, notice: null }
 }
 

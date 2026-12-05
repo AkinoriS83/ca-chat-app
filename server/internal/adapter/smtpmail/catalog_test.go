@@ -170,3 +170,23 @@ func TestCatalogs_ShowSignupLifetime(t *testing.T) {
 		}
 	}
 }
+
+// SC-26: 再設定の案内と、変更の案内の文言が示す有効期限は、2つの言語とも、domain の値を、数字として含む。
+func TestCatalogs_ShowSecretResetAndContactChangeLifetimes(t *testing.T) {
+	for key, lifetime := range map[string]time.Duration{keySecretResetExpiry: domain.SecretResetLifetime, keyContactChangeExpiry: domain.ContactChangeLifetime} {
+		hours := lifetime / time.Hour
+		if lifetime != hours*time.Hour {
+			t.Fatalf("有効期限が、時間の単位でない: %v", lifetime)
+		}
+		number := regexp.MustCompile(`(^|[^0-9])` + strconv.Itoa(int(hours)) + `([^0-9]|$)`)
+		for name, data := range map[string][]byte{"ja": japaneseCatalog, "en": englishCatalog} {
+			texts, err := parseCatalog(name, data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !number.MatchString(texts[key]) {
+				t.Errorf("%s の %s が、有効期限(%d 時間)を示していない: %q", name, key, hours, texts[key])
+			}
+		}
+	}
+}

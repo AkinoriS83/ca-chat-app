@@ -134,6 +134,90 @@ export function noticeKey(notice: SignedOutNotice): CatalogKey {
       return 'notice.signupRequested'
     case 'signupCompleted':
       return 'notice.signupCompleted'
+    case 'secretResetRequested':
+      return 'notice.secretResetRequested'
+    case 'secretResetCompleted':
+      return 'notice.secretResetCompleted'
+    case 'contactChangeLoginRequired':
+      return 'notice.contactChangeLoginRequired'
+  }
+}
+
+/** 再設定の申し込みが、完了しなかった理由(C-35)。 */
+export function secretResetRequestErrorKey(error: FormError): CatalogKey {
+  switch (error.code) {
+    case 'invalid_fields':
+      return 'secretResetRequest.error.invalidFields'
+    default:
+      return secretResetCommonErrorKey(error)
+  }
+}
+
+/** 再設定の完了が、完了しなかった理由(C-35)。資格が無効である理由は、区別しない(SC-05)。 */
+export function secretResetCompleteErrorKey(error: FormError): CatalogKey {
+  switch (error.code) {
+    case 'invalid_fields':
+      return 'secretResetComplete.error.invalidFields'
+    case 'invalid_secret_reset_credential':
+      return 'secretReset.error.invalidSecretResetCredential'
+    default:
+      return secretResetCommonErrorKey(error)
+  }
+}
+
+function secretResetCommonErrorKey(error: FormError): CatalogKey {
+  switch (error.code) {
+    case 'rate_limited':
+      return 'secretReset.error.rateLimited'
+    case 'failed':
+      return 'secretReset.error.failed'
+    default:
+      return 'secretReset.error.rejected'
+  }
+}
+
+/** 秘密の変更が、完了しなかった理由(C-37)。現在の秘密が違うことと、上限を超えたことを、区別する(SC-27)。 */
+export function secretChangeErrorKey(error: FormError): CatalogKey {
+  switch (error.code) {
+    case 'invalid_fields':
+      return 'secretChange.error.invalidFields'
+    default:
+      return accountCommonErrorKey(error)
+  }
+}
+
+/** 連絡先の変更の申し込みが、完了しなかった理由(C-38)。 */
+export function contactChangeRequestErrorKey(error: FormError): CatalogKey {
+  switch (error.code) {
+    case 'invalid_fields':
+      return 'contactChangeRequest.error.invalidFields'
+    case 'contact_unchanged':
+      return 'contactChangeRequest.error.contactUnchanged'
+    default:
+      return accountCommonErrorKey(error)
+  }
+}
+
+/** 連絡先の変更の完了が、完了しなかった理由(C-39)。資格が無効である理由は、区別しない(SC-19)。 */
+export function contactChangeConfirmErrorKey(error: FormError): CatalogKey {
+  switch (error.code) {
+    case 'invalid_contact_change_credential':
+      return 'contactChangeConfirm.error.invalidContactChangeCredential'
+    default:
+      return accountCommonErrorKey(error)
+  }
+}
+
+function accountCommonErrorKey(error: FormError): CatalogKey {
+  switch (error.code) {
+    case 'current_secret_mismatch':
+      return 'account.error.currentSecretMismatch'
+    case 'rate_limited':
+      return 'account.error.rateLimited'
+    case 'failed':
+      return 'account.error.failed'
+    default:
+      return 'account.error.rejected'
   }
 }
 

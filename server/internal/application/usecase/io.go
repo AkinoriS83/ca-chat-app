@@ -194,3 +194,61 @@ type FindPeerInput struct {
 type FindPeerOutput struct {
 	Peer UserView
 }
+
+// RequestSecretResetInput は、「秘密の再設定を申し込む」の入力である。DisplayLanguage の扱いは、
+// RequestSignupInput と同じである。
+type RequestSecretResetInput struct {
+	Contact         string
+	DisplayLanguage string
+	Source          string
+}
+
+// CompleteSecretResetInput は、「秘密の再設定を完了する」の入力である。Credential は、再設定の資格、Secret は、
+// 新しい秘密である。
+type CompleteSecretResetInput struct {
+	Credential string
+	Secret     string
+	Source     string
+}
+
+// ChangeSecretInput は、「秘密を変更する」の入力である。
+type ChangeSecretInput struct {
+	Actor         Actor
+	Source        string
+	CurrentSecret string // 現在の秘密。照合だけを行う
+	Secret        string // 新しい秘密
+	// Malformed は、要求が、形式に合わないことを示す(SendMessageInput と同じ扱い)。
+	Malformed bool
+}
+
+// ReadOwnContactInput は、「本人の連絡先を取得する」の入力である。
+type ReadOwnContactInput struct {
+	Actor  Actor
+	Source string
+}
+
+// ReadOwnContactOutput は、「本人の連絡先を取得する」の出力である。連絡先を運ぶ出力は、これだけである(ADR-046)。
+type ReadOwnContactOutput struct {
+	Contact string
+}
+
+// RequestContactChangeInput は、「連絡先の変更を申し込む」の入力である。Contact は、新しい連絡先である。
+// DisplayLanguage の扱いは、RequestSignupInput と同じである。
+type RequestContactChangeInput struct {
+	Actor           Actor
+	Source          string
+	CurrentSecret   string
+	Contact         string
+	DisplayLanguage string
+	// Malformed は、要求が、形式に合わないことを示す(SendMessageInput と同じ扱い)。
+	Malformed bool
+}
+
+// CompleteContactChangeInput は、「連絡先の変更を完了する」の入力である。Credential は、変更の資格である。
+type CompleteContactChangeInput struct {
+	Actor      Actor
+	Source     string
+	Credential string
+	// Malformed は、要求が、形式に合わないことを示す(SendMessageInput と同じ扱い)。
+	Malformed bool
+}

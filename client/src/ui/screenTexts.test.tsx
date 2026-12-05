@@ -2,7 +2,7 @@
 import { cleanup } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import type { DisplayLanguage, RejectionCode } from '../application/model'
+import type { DisplayLanguage, EntryCredential, RejectionCode } from '../application/model'
 import { alice, bob, carol, entry, message, sessionOf } from '../application/testPorts'
 import type { CatalogKey } from './catalog'
 import en from './catalog/en.json'
@@ -68,8 +68,8 @@ type Scenario = {
   /** テストが与えた値のうち、この状態で、画面に示されるもの。 */
   given?: (language: DisplayLanguage) => string[]
   arrange: (context: AppContext) => Promise<void>
-  /** 案内の資格を持って開く。 */
-  signupCredential?: string
+  /** 案内の資格を持って開く(文字列は、登録の資格)。 */
+  signupCredential?: string | EntryCredential
 }
 
 const sent = message(1, bob, 'hello from bob')
@@ -214,6 +214,106 @@ function signupCompleteError(code: RejectionCode): Scenario {
   }
 }
 
+/** 再設定の申し込みが、完了しなかった状態(C-35)。 */
+function resetRequestError(code: RejectionCode | 'failed'): Scenario {
+  return {
+    name: `再設定の申し込みのエラー(${code})`,
+    arrange: async (context) => {
+      await atLogin(context)
+      await happen(() => context.app.showSecretResetRequest())
+      await happen(() => context.app.requestSecretReset('not-a-contact'))
+      await happen(() =>
+        context.auth.resetCalls.at(-1)?.resolve(
+          code === 'failed' ? { kind: 'failed' } : { kind: 'rejected', code, fields: code === 'invalid_fields' ? ['contact'] : [] },
+        ),
+      )
+    },
+  }
+}
+
+const resetCredential: EntryCredential = { kind: 'secretReset', credential: 'reset-credential' }
+const changeCredential: EntryCredential = { kind: 'contactChange', credential: 'change-credential' }
+
+/** 再設定の完了が、完了しなかった状態(C-35)。 */
+function resetCompleteError(code: RejectionCode | 'failed'): Scenario {
+  return {
+    name: `再設定の完了のエラー(${code})`,
+    signupCredential: resetCredential,
+    arrange: async (context) => {
+      await happen(() => context.app.completeSecretReset('short'))
+      await happen(() =>
+        context.auth.resetCompleteCalls.at(-1)?.resolve(
+          code === 'failed' ? { kind: 'failed' } : { kind: 'rejected', code, fields: code === 'invalid_fields' ? ['secret'] : [] },
+        ),
+      )
+    },
+  }
+}
+
+/** アカウントの画面を開き、連絡先を取得し終える。 */
+async function accountOpened(context: AppContext): Promise<void> {
+  await signedIn(context)
+  await happen(() => context.app.openAccount())
+  await happen(() => context.account.contactCalls.at(-1)?.resolve({ kind: 'loaded', contact: 'alice@example.com' }))
+}
+const accountGiven = (): string[] => [...signedInGiven(), 'alice@example.com']
+
+/** 秘密の変更が、完了しなかった状態(C-37)。 */
+function secretChangeError(code: RejectionCode | 'failed'): Scenario {
+  return {
+    name: `秘密の変更のエラー(${code})`,
+    given: accountGiven,
+    arrange: async (context) => {
+      await accountOpened(context)
+      await happen(() => context.app.changeSecret('current', 'new'))
+      await happen(() =>
+        context.account.secretCalls.at(-1)?.resolve(
+          code === 'failed' ? { kind: 'failed' } : { kind: 'rejected', code, fields: code === 'invalid_fields' ? ['secret'] : [] },
+        ),
+      )
+    },
+  }
+}
+
+/** 連絡先の変更の申し込みが、完了しなかった状態(C-38)。 */
+function contactChangeError(code: RejectionCode | 'failed'): Scenario {
+  return {
+    name: `連絡先の変更の申し込みのエラー(${code})`,
+    given: accountGiven,
+    arrange: async (context) => {
+      await accountOpened(context)
+      await happen(() => context.app.requestContactChange('current', 'new@example.com'))
+      await happen(() =>
+        context.account.changeCalls.at(-1)?.resolve(
+          code === 'failed' ? { kind: 'failed' } : { kind: 'rejected', code, fields: code === 'invalid_fields' ? ['contact'] : [] },
+        ),
+      )
+    },
+  }
+}
+
+/** 確認を続ける画面(C-39)。 */
+async function confirmShown(context: AppContext): Promise<void> {
+  await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: sessionOf(alice) }))
+  await happen(() => context.realtime.latest.listener.onReady([]))
+}
+
+/** 確認の完了が、完了しなかった状態(C-39)。 */
+function confirmError(code: RejectionCode | 'failed'): Scenario {
+  return {
+    name: `連絡先の変更の完了のエラー(${code})`,
+    given: signedInGiven,
+    signupCredential: changeCredential,
+    arrange: async (context) => {
+      await confirmShown(context)
+      await happen(() => context.app.completeContactChange())
+      await happen(() =>
+        context.account.confirmCalls.at(-1)?.resolve(code === 'failed' ? { kind: 'failed' } : { kind: 'rejected', code, fields: [] }),
+      )
+    },
+  }
+}
+
 // 種類ごとに、状態を作る。'other' は、当たらない種類の拒否(default の分岐)である。
 const scenarios: Scenario[] = [
   { name: 'ログイン状態を確かめている間', arrange: async () => {} },
@@ -269,6 +369,101 @@ const scenarios: Scenario[] = [
   signupCompleteError('invalid_signup_credential'),
   signupCompleteError('rate_limited'),
   signupCompleteError('other'),
+  // 秘密と連絡先(SC-27)。
+  {
+    name: '再設定の申し込み',
+    arrange: async (context) => {
+      await atLogin(context)
+      await happen(() => context.app.showSecretResetRequest())
+    },
+  },
+  {
+    name: '再設定の申し込み(案内を送ったことの知らせ)',
+    arrange: async (context) => {
+      await atLogin(context)
+      await happen(() => context.app.showSecretResetRequest())
+      await happen(() => context.app.requestSecretReset('alice@example.com'))
+      await happen(() => context.auth.resetCalls.at(-1)?.resolve({ kind: 'completed' }))
+    },
+  },
+  resetRequestError('invalid_fields'),
+  resetRequestError('rate_limited'),
+  resetRequestError('failed'),
+  resetRequestError('other'),
+  { name: '再設定を続ける画面', signupCredential: resetCredential, arrange: async () => {} },
+  resetCompleteError('invalid_fields'),
+  resetCompleteError('invalid_secret_reset_credential'),
+  resetCompleteError('rate_limited'),
+  resetCompleteError('failed'),
+  resetCompleteError('other'),
+  {
+    name: 'ログイン(再設定を完了したことの知らせ)',
+    signupCredential: resetCredential,
+    arrange: async (context) => {
+      await happen(() => context.app.completeSecretReset('alice new passphrase'))
+      await happen(() => context.auth.resetCompleteCalls.at(-1)?.resolve({ kind: 'completed' }))
+    },
+  },
+  {
+    name: 'ログイン(連絡先の変更には、ログインが要ることの知らせ)',
+    signupCredential: changeCredential,
+    arrange: atLogin,
+  },
+  {
+    name: 'アカウント(連絡先を取得している)',
+    given: signedInGiven,
+    arrange: async (context) => {
+      await signedIn(context)
+      await happen(() => context.app.openAccount())
+    },
+  },
+  {
+    name: 'アカウント(連絡先を取得できなかった)',
+    given: signedInGiven,
+    arrange: async (context) => {
+      await signedIn(context)
+      await happen(() => context.app.openAccount())
+      await happen(() => context.account.contactCalls.at(-1)?.resolve({ kind: 'failed' }))
+    },
+  },
+  { name: 'アカウント(連絡先がある)', given: accountGiven, arrange: accountOpened },
+  {
+    name: 'アカウント(秘密と、連絡先の変更の申し込みを完了した)',
+    given: accountGiven,
+    arrange: async (context) => {
+      await accountOpened(context)
+      await happen(() => context.app.changeSecret('current', 'new'))
+      await happen(() => context.account.secretCalls.at(-1)?.resolve({ kind: 'completed' }))
+      await happen(() => context.app.requestContactChange('current', 'new@example.com'))
+      await happen(() => context.account.changeCalls.at(-1)?.resolve({ kind: 'completed' }))
+    },
+  },
+  secretChangeError('invalid_fields'),
+  secretChangeError('current_secret_mismatch'),
+  secretChangeError('rate_limited'),
+  secretChangeError('failed'),
+  secretChangeError('other'),
+  contactChangeError('invalid_fields'),
+  contactChangeError('contact_unchanged'),
+  contactChangeError('current_secret_mismatch'),
+  contactChangeError('rate_limited'),
+  contactChangeError('failed'),
+  contactChangeError('other'),
+  { name: '確認を続ける画面', given: signedInGiven, signupCredential: changeCredential, arrange: confirmShown },
+  confirmError('invalid_contact_change_credential'),
+  confirmError('failed'),
+  confirmError('other'),
+  {
+    name: 'アカウント(連絡先を変更した)',
+    given: (): string[] => [...signedInGiven(), 'alice-new@example.com'],
+    signupCredential: changeCredential,
+    arrange: async (context) => {
+      await confirmShown(context)
+      await happen(() => context.app.completeContactChange())
+      await happen(() => context.account.confirmCalls.at(-1)?.resolve({ kind: 'completed' }))
+      await happen(() => context.account.contactCalls.at(-1)?.resolve({ kind: 'loaded', contact: 'alice-new@example.com' }))
+    },
+  },
   { name: 'ログイン中(会話を開いていない)', given: signedInGiven, arrange: signedIn },
   {
     name: 'ログイン中(ログアウトできなかった)',

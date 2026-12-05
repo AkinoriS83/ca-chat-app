@@ -75,3 +75,10 @@ func TestPresenceInterval(t *testing.T) {
 		t.Fatalf("猶予を確かめる間隔が違う: %v", PresenceInterval)
 	}
 }
+
+// ADR-043: 案内を送る手順を行う間隔は、1秒である。
+func TestNoticeInterval(t *testing.T) {
+	if NoticeInterval != time.Second {
+		t.Fatalf("案内を送る間隔が違う: %v", NoticeInterval)
+	}
+}

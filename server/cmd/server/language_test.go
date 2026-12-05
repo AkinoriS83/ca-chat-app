@@ -241,3 +241,55 @@ func withoutTime(line map[string]any) map[string]any {
 	}
 	return out
 }
+
+// SC-26: 再設定と、連絡先の変更の申し込みでも、案内を送るポートに、添えた言語が渡る。対応する言語でない指定、
+// 文字列でない指定、省略は、既定の言語(英語)になり、拒否されない(ML-16〜ML-18)。どちらの言語の案内の資格でも、
+// 完了できる(ML-19)。
+func TestSecretAndContactLanguage(t *testing.T) {
+	tests := []struct {
+		body string // contact の後ろに置く、要求の本文の続き
+		want domain.DisplayLanguage
+	}{
+		{`,"displayLanguage":"ja"`, domain.DisplayLanguageJapanese},
+		{`,"displayLanguage":"en"`, domain.DisplayLanguageEnglish},
+		{``, domain.DisplayLanguageEnglish},
+		{`,"displayLanguage":"fr"`, domain.DisplayLanguageEnglish},
+		{`,"displayLanguage":1`, domain.DisplayLanguageEnglish},
+	}
+	for _, tt := range tests {
+		t.Run(tt.body, func(t *testing.T) {
+			s := startServer(t)
+			a := s.ensurePreset("alice")
+			alice := s.as("alice")
+			header := map[string]string{"Content-Type": "application/json"}
+
+			requireNoContent(t, s.do(http.MethodPost, "/api/secret-resets", header, []byte(`{"contact":"`+a.Contact+`"`+tt.body+`}`)))
+			requireNoContent(t, s.do(http.MethodPost, "/api/contact-changes", alice.header(), []byte(`{"currentSecret":"`+a.Secret+`","contact":"`+aliceNewContact+`"`+tt.body+`}`)))
+			s.dispatch()
+
+			reset := s.latestNotice(secretResetNotice, a.Contact)
+			change := s.latestNotice(contactChangeNotice, aliceNewContact)
+			if reset.Language != tt.want || change.Language != tt.want {
+				t.Fatalf("案内の言語が違う: %v, %v", reset.Language, change.Language)
+			}
+			requireNoContent(t, s.completeContactChange(alice, change.Credential))
+			requireNoContent(t, s.completeReset(s.mustResetCredential(aliceNewContact), newAliceSecret))
+			_ = reset
+		})
+	}
+}
+
+// SC-26、ML-21: 出来事の記録は、表示言語の指定に依らない。
+func TestSecretAndContactLanguage_EventsDoNotDependOnLanguage(t *testing.T) {
+	s := startServer(t)
+	a := s.ensurePreset("alice")
+	requireNoContent(t, s.requestReset(a.Contact, "ja"))
+	requireNoContent(t, s.requestReset(a.Contact, "en"))
+	s.dispatch()
+	if strings.Contains(s.logs.String(), `"ja"`) || strings.Contains(s.logs.String(), "display") {
+		t.Fatal("記録に、表示言語が現れる")
+	}
+	if n := len(s.eventsOf("secret_reset_requested")); n != 2 {
+		t.Fatalf("記録の数が違う: %d", n)
+	}
+}

@@ -37,3 +37,14 @@ internal/application/usecase/presence_test.go:5:2: import 'fmt' is not allowed f
 
 x 1 dependency violations (1 errors, 0 warnings). 77 modules, 221 dependencies cruised.
 ```
+
+## 2026-12-05T03:43:01+09:00 クライアント(dependency-cruiser)
+
+```
+
+  error ui-not-to-port: src/ui/testSupport.tsx → src/application/port/entryLink.ts
+  error ui-not-to-port: src/ui/screenTexts.test.tsx → src/application/port/entryLink.ts
+  error ui-not-to-port: src/ui/language.test.tsx → src/application/port/entryLink.ts
+
+x 3 dependency violations (3 errors, 0 warnings). 85 modules, 262 dependencies cruised.
+```

@@ -3,7 +3,7 @@ package domain
 import "time"
 
 // LimitKind は、上限の種類(数える操作と、数える単位)である。「登録とログイン」の仕様「上限」の表の6行と、
-// 「会話の一覧と履歴」の仕様「送信の頻度の上限」の表の1行に当たる。
+// 「会話の一覧と履歴」の仕様「送信の頻度の上限」の表の1行と、「秘密と連絡先」の仕様「上限」の表の6行に当たる。
 type LimitKind int
 
 const (
@@ -21,6 +21,18 @@ const (
 	LimitPeerLookupPerUser
 	// LimitMessageSendPerUser は、メッセージの送信の、利用者ごとの上限である。
 	LimitMessageSendPerUser
+	// LimitSecretResetRequestPerSource は、再設定の申し込みの、送信元ごとの上限である。
+	LimitSecretResetRequestPerSource
+	// LimitSecretResetRequestPerContact は、再設定の申し込みの、宛先の連絡先ごとの上限である。
+	LimitSecretResetRequestPerContact
+	// LimitSecretResetCompletionPerSource は、再設定の完了の、送信元ごとの上限である。
+	LimitSecretResetCompletionPerSource
+	// LimitReauthenticationFailurePerUser は、確かめ直しの失敗の、利用者ごとの上限である。
+	LimitReauthenticationFailurePerUser
+	// LimitContactChangeRequestPerUser は、連絡先の変更の申し込みの、利用者ごとの上限である。
+	LimitContactChangeRequestPerUser
+	// LimitContactChangeRequestPerContact は、連絡先の変更の申し込みの、宛先の連絡先ごとの上限である。
+	LimitContactChangeRequestPerContact
 )
 
 // String は、種類の名前を返す。出来事の記録に使う。
@@ -40,6 +52,18 @@ func (k LimitKind) String() string {
 		return "peer_lookup_per_user"
 	case LimitMessageSendPerUser:
 		return "message_send_per_user"
+	case LimitSecretResetRequestPerSource:
+		return "secret_reset_request_per_source"
+	case LimitSecretResetRequestPerContact:
+		return "secret_reset_request_per_contact"
+	case LimitSecretResetCompletionPerSource:
+		return "secret_reset_completion_per_source"
+	case LimitReauthenticationFailurePerUser:
+		return "reauthentication_failure_per_user"
+	case LimitContactChangeRequestPerUser:
+		return "contact_change_request_per_user"
+	case LimitContactChangeRequestPerContact:
+		return "contact_change_request_per_contact"
 	default:
 		return "unknown"
 	}
@@ -84,10 +108,17 @@ type LimitRules struct {
 	LoginFailurePerSource     LimitRule
 	PeerLookupPerUser         LimitRule
 	MessageSendPerUser        LimitRule
+	// 「秘密と連絡先」の仕様「上限」の表。
+	SecretResetRequestPerSource    LimitRule
+	SecretResetRequestPerContact   LimitRule
+	SecretResetCompletionPerSource LimitRule
+	ReauthenticationFailurePerUser LimitRule
+	ContactChangeRequestPerUser    LimitRule
+	ContactChangeRequestPerContact LimitRule
 }
 
 // DefaultLimitRules は、既定値を返す(「登録とログイン」の仕様「上限」の表と、
-// 「会話の一覧と履歴」の仕様「送信の頻度の上限」の表)。
+// 「会話の一覧と履歴」の仕様「送信の頻度の上限」の表と、「秘密と連絡先」の仕様「上限」の表)。
 func DefaultLimitRules() LimitRules {
 	return LimitRules{
 		SignupRequestPerSource:    LimitRule{Count: 10, Window: time.Hour},
@@ -97,6 +128,13 @@ func DefaultLimitRules() LimitRules {
 		LoginFailurePerSource:     LimitRule{Count: 30, Window: 15 * time.Minute},
 		PeerLookupPerUser:         LimitRule{Count: 30, Window: time.Hour},
 		MessageSendPerUser:        LimitRule{Count: 30, Window: time.Minute},
+
+		SecretResetRequestPerSource:    LimitRule{Count: 10, Window: time.Hour},
+		SecretResetRequestPerContact:   LimitRule{Count: 3, Window: time.Hour},
+		SecretResetCompletionPerSource: LimitRule{Count: 20, Window: time.Hour},
+		ReauthenticationFailurePerUser: LimitRule{Count: 10, Window: 15 * time.Minute},
+		ContactChangeRequestPerUser:    LimitRule{Count: 5, Window: time.Hour},
+		ContactChangeRequestPerContact: LimitRule{Count: 3, Window: time.Hour},
 	}
 }
 
@@ -133,4 +171,36 @@ func (r LimitRules) PeerLookupByUser(user UserID) Limit {
 // MessageSendByUser は、メッセージの送信の、利用者ごとの上限を返す。
 func (r LimitRules) MessageSendByUser(user UserID) Limit {
 	return Limit{Kind: LimitMessageSendPerUser, Subject: string(user), Rule: r.MessageSendPerUser, Mode: LimitWindow}
+}
+
+// SecretResetRequestBySource は、再設定の申し込みの、送信元ごとの上限を返す。
+func (r LimitRules) SecretResetRequestBySource(source string) Limit {
+	return Limit{Kind: LimitSecretResetRequestPerSource, Subject: source, Rule: r.SecretResetRequestPerSource, Mode: LimitWindow}
+}
+
+// SecretResetRequestByContact は、再設定の申し込みの、宛先の連絡先ごとの上限を返す。登録の申し込みとは、
+// 種類が異なるため、別に数える(SC-25)。
+func (r LimitRules) SecretResetRequestByContact(contact Contact) Limit {
+	return Limit{Kind: LimitSecretResetRequestPerContact, Subject: contact.String(), Rule: r.SecretResetRequestPerContact, Mode: LimitWindow}
+}
+
+// SecretResetCompletionBySource は、再設定の完了の、送信元ごとの上限を返す。
+func (r LimitRules) SecretResetCompletionBySource(source string) Limit {
+	return Limit{Kind: LimitSecretResetCompletionPerSource, Subject: source, Rule: r.SecretResetCompletionPerSource, Mode: LimitWindow}
+}
+
+// ReauthenticationFailureByUser は、確かめ直しの失敗の、利用者ごとの上限を返す。秘密の変更と、連絡先の変更の
+// 申し込みの失敗を、合わせて数える(SC-D6)。
+func (r LimitRules) ReauthenticationFailureByUser(user UserID) Limit {
+	return Limit{Kind: LimitReauthenticationFailurePerUser, Subject: string(user), Rule: r.ReauthenticationFailurePerUser, Mode: LimitLockout}
+}
+
+// ContactChangeRequestByUser は、連絡先の変更の申し込みの、利用者ごとの上限を返す。
+func (r LimitRules) ContactChangeRequestByUser(user UserID) Limit {
+	return Limit{Kind: LimitContactChangeRequestPerUser, Subject: string(user), Rule: r.ContactChangeRequestPerUser, Mode: LimitWindow}
+}
+
+// ContactChangeRequestByContact は、連絡先の変更の申し込みの、宛先の連絡先ごとの上限を返す。
+func (r LimitRules) ContactChangeRequestByContact(contact Contact) Limit {
+	return Limit{Kind: LimitContactChangeRequestPerContact, Subject: contact.String(), Rule: r.ContactChangeRequestPerContact, Mode: LimitWindow}
 }

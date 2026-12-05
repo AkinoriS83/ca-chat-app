@@ -6,5 +6,14 @@
   "registeredNotice.subject": "About your sign-up request",
   "registeredNotice.requested": "A sign-up request was made with this email address.",
   "registeredNotice.registered": "This email address is already registered.",
+  "secretResetNotice.subject": "Reset your password",
+  "secretResetNotice.accepted": "We received a request to reset your password.",
+  "secretResetNotice.open": "Open the following link to choose a new password.",
+  "secretResetNotice.expiry": "This link is valid for 1 hour from the request (until {expiresAt}).",
+  "secretResetNotice.noAction": "If you did not make this request, you do not need to do anything. Your password will not change.",
+  "contactChangeNotice.subject": "Confirm your new email address",
+  "contactChangeNotice.accepted": "We received a request to change an account's email address to this one.",
+  "contactChangeNotice.open": "Open the following link to complete the change (you need to be logged in).",
+  "contactChangeNotice.expiry": "This link is valid for 24 hours from the request (until {expiresAt}).",
   "notice.noAction": "If you did not make this request, you do not need to do anything."
 }

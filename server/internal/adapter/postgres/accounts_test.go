@@ -286,8 +286,8 @@ func TestSessions_CreateFindExpiry(t *testing.T) {
 	alice := mustUser(t, store, "alice@example.com", "Alice", "Alice A")
 	expiresAt := testNow.Add(30 * 24 * time.Hour)
 
-	created, err := sessions.Create(ctx, "alice-credential", alice.ID, expiresAt)
-	if err != nil {
+	created, ok, err := sessions.Create(ctx, "alice-credential", alice.ID, "stored-hash-of-Alice", expiresAt)
+	if err != nil || !ok {
 		t.Fatal(err)
 	}
 	if created.ID == "" || created.UserID != alice.ID || !created.ExpiresAt.Equal(expiresAt) {
@@ -316,11 +316,11 @@ func TestSessions_Revoke(t *testing.T) {
 	ctx := context.Background()
 	sessions := store.Sessions()
 	alice := mustUser(t, store, "alice@example.com", "alice", "Alice")
-	first, err := sessions.Create(ctx, "first", alice.ID, testNow.Add(time.Hour))
+	first, _, err := sessions.Create(ctx, "first", alice.ID, "stored-hash-of-alice", testNow.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sessions.Create(ctx, "second", alice.ID, testNow.Add(time.Hour)); err != nil {
+	if _, _, err := sessions.Create(ctx, "second", alice.ID, "stored-hash-of-alice", testNow.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -352,7 +352,7 @@ func TestSessions_DeleteExpired(t *testing.T) {
 	alice := mustUser(t, store, "alice@example.com", "alice", "Alice")
 	expiresAt := testNow.Add(time.Hour)
 	for credential, at := range map[string]time.Time{"expired": expiresAt, "valid": expiresAt.Add(time.Microsecond)} {
-		if _, err := sessions.Create(ctx, credential, alice.ID, at); err != nil {
+		if _, _, err := sessions.Create(ctx, credential, alice.ID, "stored-hash-of-alice", at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -378,7 +378,7 @@ func TestCredentials_AreStoredAsDigests(t *testing.T) {
 	alice := mustUser(t, store, "alice@example.com", "alice", "Alice")
 	const sessionCredential = "MARKER-session-credential"
 	const signupCredential = "MARKER-signup-credential"
-	if _, err := store.Sessions().Create(ctx, sessionCredential, alice.ID, testNow.Add(time.Hour)); err != nil {
+	if _, _, err := store.Sessions().Create(ctx, sessionCredential, alice.ID, "stored-hash-of-alice", testNow.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	putSignup(t, store, "dave@example.com", signupCredential, testNow.Add(time.Hour))
@@ -430,7 +430,7 @@ func TestAccounts_ErrorsAreRebuilt(t *testing.T) {
 		t.Fatalf("エラーが、行の内容を含む: %v", err)
 	}
 	// ログイン状態を作る操作も、同じである(利用者の識別子が、UUID でない)。
-	if _, err := store.Sessions().Create(ctx, "c", "not-a-uuid", testNow); !errors.As(err, &opErr) {
+	if _, _, err := store.Sessions().Create(ctx, "c", "not-a-uuid", "h", testNow); !errors.As(err, &opErr) {
 		t.Fatalf("OpError でない: %#v", err)
 	}
 }

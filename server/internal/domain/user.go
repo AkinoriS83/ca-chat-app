@@ -12,3 +12,11 @@ type User struct {
 	Handle      Handle      // 識別名
 	DisplayName DisplayName // 表示名
 }
+
+// Account は、本人だけが扱う、利用者の全体である(ADR-046)。利用者、連絡先、保管した秘密を持つ。
+// 他の利用者に届く経路では、使わない。他の利用者に見せるのは、User である(RL-27)。
+type Account struct {
+	User    User
+	Contact Contact
+	Secret  SecretHash
+}

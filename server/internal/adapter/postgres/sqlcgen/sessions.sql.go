@@ -36,6 +36,40 @@ func (q *Queries) DeleteSession(ctx context.Context, credentialDigest []byte) (p
 	return id, err
 }
 
+const deleteUserSessionsExcept = `-- name: DeleteUserSessionsExcept :many
+DELETE FROM sessions
+WHERE user_id = $1
+  AND ($2::uuid IS NULL OR id <> $2::uuid)
+RETURNING id
+`
+
+type DeleteUserSessionsExceptParams struct {
+	UserID   pgtype.UUID
+	ExceptID pgtype.UUID
+}
+
+// 利用者のログイン状態を、除くもののほかは、すべて削除する(ADR-044)。除くものがない場合は、NULL を渡す。
+// 索引 sessions_user_id_idx を使う。
+func (q *Queries) DeleteUserSessionsExcept(ctx context.Context, arg DeleteUserSessionsExceptParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, deleteUserSessionsExcept, arg.UserID, arg.ExceptID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const findSession = `-- name: FindSession :one
 SELECT s.id, s.user_id, s.expires_at, u.handle, u.display_name
 FROM sessions s
@@ -70,20 +104,55 @@ func (q *Queries) FindSession(ctx context.Context, arg FindSessionParams) (FindS
 	return i, err
 }
 
-const insertSession = `-- name: InsertSession :one
-INSERT INTO sessions (credential_digest, user_id, expires_at)
-VALUES ($1, $2, $3)
-RETURNING id
+const findSessionForReplacement = `-- name: FindSessionForReplacement :one
+SELECT id
+FROM sessions
+WHERE id = $1 AND expires_at > $2::timestamptz
 `
 
-type InsertSessionParams struct {
-	CredentialDigest []byte
-	UserID           pgtype.UUID
-	ExpiresAt        time.Time
+type FindSessionForReplacementParams struct {
+	ID  pgtype.UUID
+	Now time.Time
 }
 
-func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, insertSession, arg.CredentialDigest, arg.UserID, arg.ExpiresAt)
+// 置き換えのトランザクションの中で、ログイン状態が、now の時点で有効であるかを確かめ直す(ADR-044)。
+func (q *Queries) FindSessionForReplacement(ctx context.Context, arg FindSessionForReplacementParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, findSessionForReplacement, arg.ID, arg.Now)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertSessionIfSecretUnchanged = `-- name: InsertSessionIfSecretUnchanged :one
+WITH target AS (
+    SELECT u.id AS target_id
+    FROM users u
+    WHERE u.id = $3 AND u.secret_hash = $4
+    FOR SHARE
+)
+INSERT INTO sessions (credential_digest, user_id, expires_at)
+SELECT $1, target_id, $2
+FROM target
+RETURNING sessions.id
+`
+
+type InsertSessionIfSecretUnchangedParams struct {
+	CredentialDigest   []byte
+	ExpiresAt          time.Time
+	UserID             pgtype.UUID
+	VerifiedSecretHash string
+}
+
+// 保管した秘密が、照合に使った値のままであれば、ログイン状態を作る(ADR-044)。確かめることと、作ることを、
+// 1つの文で行う。利用者の行を、共有の排他で読み、秘密の置き換えと直列にする。置き換えが確定していなければ、
+// その確定を待ち、条件を評価し直す。行が得られなければ、作られない(行を返さない)。
+func (q *Queries) InsertSessionIfSecretUnchanged(ctx context.Context, arg InsertSessionIfSecretUnchangedParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, insertSessionIfSecretUnchanged,
+		arg.CredentialDigest,
+		arg.ExpiresAt,
+		arg.UserID,
+		arg.VerifiedSecretHash,
+	)
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err

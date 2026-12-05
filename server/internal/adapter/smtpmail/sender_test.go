@@ -188,6 +188,83 @@ func TestSendSignupNotice(t *testing.T) {
 	}
 }
 
+// SC-26: 再設定の案内と、変更の案内が、渡された言語の件名と本文で、1通届く。内容は、続けるためのアドレス
+// (印と資格)、有効期限、心当たりがない場合のことである。どちらの言語の案内も、同じ段落の並びであり、宛先のほかに、
+// 連絡先を含まない。
+func TestSendSecretResetAndContactChangeNotices(t *testing.T) {
+	const credential = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"
+	expiresAt := time.Date(2026, 11, 28, 8, 5, 0, 0, time.FixedZone("JST", 9*3600))
+	reset := func(s *Sender, ctx context.Context, to domain.Contact, l domain.DisplayLanguage) error {
+		return s.SendSecretResetNotice(ctx, to, l, credential, expiresAt)
+	}
+	change := func(s *Sender, ctx context.Context, to domain.Contact, l domain.DisplayLanguage) error {
+		return s.SendContactChangeNotice(ctx, to, l, credential, expiresAt)
+	}
+	resetLink := "http://localhost:5173/#secret-reset=" + credential
+	changeLink := "http://localhost:5173/#contact-change=" + credential
+	tests := []struct {
+		name     string
+		send     func(*Sender, context.Context, domain.Contact, domain.DisplayLanguage) error
+		language domain.DisplayLanguage
+		subject  string
+		body     string
+	}{
+		{
+			"再設定、日本語", reset, domain.DisplayLanguageJapanese, "秘密(パスワード)の再設定",
+			"秘密(パスワード)の再設定の申し込みを受け付けました。\r\n\r\n" +
+				"次のアドレスを開いて、新しい秘密を決めてください。\r\n" + resetLink + "\r\n\r\n" +
+				"このアドレスは、申し込みから1時間、有効です(2026/11/27 23:05 UTC まで)。\r\n\r\n" +
+				"心当たりがない場合は、何もする必要はありません。秘密は、変わりません。\r\n",
+		},
+		{
+			"再設定、英語", reset, domain.DisplayLanguageEnglish, "Reset your password",
+			"We received a request to reset your password.\r\n\r\n" +
+				"Open the following link to choose a new password.\r\n" + resetLink + "\r\n\r\n" +
+				"This link is valid for 1 hour from the request (until Nov 27, 2026, 11:05 PM UTC).\r\n\r\n" +
+				"If you did not make this request, you do not need to do anything. Your password will not change.\r\n",
+		},
+		{
+			"変更、日本語", change, domain.DisplayLanguageJapanese, "連絡先(メールアドレス)の変更の確認",
+			"アカウントの連絡先を、この連絡先に変更する申し込みを受け付けました。\r\n\r\n" +
+				"次のアドレスを開いて、変更を完了してください(ログインが必要です)。\r\n" + changeLink + "\r\n\r\n" +
+				"このアドレスは、申し込みから24時間、有効です(2026/11/27 23:05 UTC まで)。\r\n\r\n" +
+				"心当たりがない場合は、何もする必要はありません。\r\n",
+		},
+		{
+			"変更、英語", change, domain.DisplayLanguageEnglish, "Confirm your new email address",
+			"We received a request to change an account's email address to this one.\r\n\r\n" +
+				"Open the following link to complete the change (you need to be logged in).\r\n" + changeLink + "\r\n\r\n" +
+				"This link is valid for 24 hours from the request (until Nov 27, 2026, 11:05 PM UTC).\r\n\r\n" +
+				"If you did not make this request, you do not need to do anything.\r\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := requireMailpit(t)
+			to := uniqueContact(t)
+
+			if err := tt.send(mustSender(t, m.smtpAddr), context.Background(), to, tt.language); err != nil {
+				t.Fatal(err)
+			}
+
+			mail := m.one(t, to)
+			if mail.Subject != tt.subject {
+				t.Fatalf("件名が違う: %q", mail.Subject)
+			}
+			if mail.Text != tt.body {
+				t.Fatalf("本文が違う:\n got %q\nwant %q", mail.Text, tt.body)
+			}
+			requireContactOnlyInTo(t, mail, to)
+			requireSingleLanguage(t, mail, tt.language)
+		})
+	}
+	for i := 0; i < len(tests); i += 2 {
+		if ja, en := strings.Split(tests[i].body, "\r\n"), strings.Split(tests[i+1].body, "\r\n"); len(ja) != len(en) || ja[3] != en[3] {
+			t.Fatalf("%s: 2つの言語の案内の、行の並びが違う", tests[i].name)
+		}
+	}
+}
+
 // RL-03、RL-11、ML-15: 登録済みであることを伝える案内も、渡された言語で届く。
 // どちらの言語でも、資格と、登録を続けるためのアドレスを含まない。
 func TestSendAlreadyRegisteredNotice(t *testing.T) {
@@ -278,6 +355,8 @@ func TestSend_UnknownLanguageIsNotSent(t *testing.T) {
 		for _, err := range []error{
 			sender.SendSignupNotice(context.Background(), to, language, "marker-credential", time.Now()),
 			sender.SendAlreadyRegisteredNotice(context.Background(), to, language),
+			sender.SendSecretResetNotice(context.Background(), to, language, "marker-credential", time.Now()),
+			sender.SendContactChangeNotice(context.Background(), to, language, "marker-credential", time.Now()),
 		} {
 			var sendErr *SendError
 			if !errors.As(err, &sendErr) || sendErr.Op != "compose" || sendErr.Code != 0 || strings.Contains(err.Error(), "marker") {

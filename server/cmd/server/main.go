@@ -19,6 +19,7 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/argon2id"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/commonsecrets"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/eventlog"
+	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/noticequeue"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/postgres"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/ratelimit"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/schedule"
@@ -71,23 +72,26 @@ func run(logger *slog.Logger) error {
 	store := postgres.NewStore(pool)
 	hub := wsdelivery.NewHub(logger)
 	app, err := assemble(ports{
-		Users:         store,
-		Reader:        store,
-		Tx:            store,
-		Sessions:      store.Sessions(),
-		Signups:       store.Signups(),
-		Delivery:      hub,
-		Registry:      hub,
-		Connections:   hub,
-		Tracker:       hub,
-		Presence:      hub,
-		Credentials:   system.CredentialSource{},
-		Hasher:        argon2id.NewHasher(),
-		CommonSecrets: commonsecrets.NewList(),
-		Notices:       notices,
-		Limiter:       ratelimit.NewLimiter(),
-		Clock:         system.Clock{},
-		Events:        eventlog.NewRecorder(logger),
+		Users:          store,
+		Reader:         store,
+		Tx:             store,
+		Sessions:       store.Sessions(),
+		Signups:        store.Signups(),
+		SecretResets:   store.SecretResets(),
+		ContactChanges: store.ContactChanges(),
+		Delivery:       hub,
+		Registry:       hub,
+		Connections:    hub,
+		Tracker:        hub,
+		Presence:       hub,
+		Credentials:    system.CredentialSource{},
+		Hasher:         argon2id.NewHasher(),
+		CommonSecrets:  commonsecrets.NewList(),
+		Notices:        notices,
+		PendingNotices: noticequeue.NewQueue(),
+		Limiter:        ratelimit.NewLimiter(),
+		Clock:          system.Clock{},
+		Events:         eventlog.NewRecorder(logger),
 	}, cfg.Limits, cfg.AppOrigin, wsaccept.DefaultTimings(), logger)
 	if err != nil {
 		return err
@@ -96,6 +100,9 @@ func run(logger *slog.Logger) error {
 	// 片付けと、プレゼンスの猶予の確認を、起動の直後と、以後、それぞれの間隔で行う。終了の合図で、止まる。
 	go schedule.NewRunner(app.Housekeeper).Run(ctx)
 	go schedule.NewPresenceRunner(app.PresenceWatcher).Run(ctx)
+	// 案内を待つ申し込みについて、案内を送る手順を、1秒ごとに行う(ADR-043)。止めるときに、預かっている分は、
+	// 行わない(失われる。ADR-043 の Consequences)。
+	go schedule.NewNoticeRunner(app.NoticeDispatcher).Run(ctx)
 
 	listener, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {

@@ -18,6 +18,9 @@ type UserDirectory interface {
 	FindByID(ctx context.Context, id domain.UserID) (user domain.User, found bool, err error)
 	// FindByContact は、連絡先が一致する利用者と、保管した秘密を探す。
 	FindByContact(ctx context.Context, contact domain.Contact) (user domain.User, secret domain.SecretHash, found bool, err error)
+	// FindAccount は、識別子が一致する利用者の、利用者、連絡先、保管した秘密を返す(ADR-046)。
+	// 本人のユースケースだけが使う。
+	FindAccount(ctx context.Context, id domain.UserID) (account domain.Account, found bool, err error)
 }
 
 // ConversationReader は、保管先の読み取りである。トランザクションの外で使う。
@@ -44,6 +47,35 @@ type Transactor interface {
 	InTransaction(ctx context.Context, fn func(ctx context.Context, w ConversationWriter) error) error
 	// InSignupTransaction は、登録の完了を、一体として行う(ADR-016)。取り消しと確定は、InTransaction と同じである。
 	InSignupTransaction(ctx context.Context, fn func(ctx context.Context, w SignupWriter) error) error
+	// InAccountTransaction は、秘密と連絡先の置き換えを、一体として行う(ADR-044)。取り消しと確定は、
+	// InTransaction と同じである。fn は、最初に、AccountWriter.SerializeReplacements を呼ぶ。
+	InAccountTransaction(ctx context.Context, fn func(ctx context.Context, w AccountWriter) error) error
+}
+
+// AccountWriter は、秘密と連絡先の置き換えの、トランザクションの中でだけ行える操作である(ADR-044)。
+// InAccountTransaction が、fn に渡す。
+type AccountWriter interface {
+	// SerializeReplacements は、その利用者についての置き換えを、直列にする。トランザクションが終わるまで、
+	// その利用者の、ほかの置き換え、条件付きの、ログイン状態の作成、再設定の申し込みを置く操作を、待たせる。
+	SerializeReplacements(ctx context.Context, user domain.UserID) error
+	// ConfirmSession は、ログイン状態が、now の時点で、有効であるかを返す。
+	ConfirmSession(ctx context.Context, session domain.SessionID, now time.Time) (valid bool, err error)
+	// ConfirmSecret は、保管した秘密が、verified のままであるかを返す。
+	ConfirmSecret(ctx context.Context, user domain.UserID, verified domain.SecretHash) (unchanged bool, err error)
+	// ReplaceSecret は、保管した秘密を置き換える。
+	ReplaceSecret(ctx context.Context, user domain.UserID, secret domain.SecretHash) error
+	// RevokeSessions は、その利用者のログイン状態を、except を除いて、無効にし、無効にしたものの識別子を返す。
+	// except が空であれば、すべてを無効にする。
+	RevokeSessions(ctx context.Context, user domain.UserID, except domain.SessionID) (revoked []domain.SessionID, err error)
+	// ConsumeSecretReset は、資格に当たる、now の時点で有効な、再設定の申し込みを、使用済みにして返す。
+	ConsumeSecretReset(ctx context.Context, credential string, now time.Time) (reset domain.SecretReset, found bool, err error)
+	// ConsumeContactChange は、資格と、利用者の、両方が一致する、now の時点で有効な、変更の申し込みを、
+	// 使用済みにして返す。
+	ConsumeContactChange(ctx context.Context, credential string, user domain.UserID, now time.Time) (change domain.ContactChange, found bool, err error)
+	// ReplaceContact は、連絡先を置き換える。連絡先が登録済みであれば、ErrContactTaken を返す。
+	ReplaceContact(ctx context.Context, user domain.UserID, contact domain.Contact) error
+	// DiscardSecretResets は、その利用者の、再設定の申し込みを消す。
+	DiscardSecretResets(ctx context.Context, user domain.UserID) error
 }
 
 // SignupWriter は、登録の完了の、トランザクションの中でだけ行える操作である。
@@ -142,8 +174,9 @@ type PresenceDelivery interface {
 // 資格そのものは、保管しない。実装が、資格の要約で保管し、要約で引く(ADR-014)。
 // 時刻を要する操作は、now を、引数で受ける。実装は、自分では、時刻を読まない。
 type SessionStore interface {
-	// Create は、資格に当たるログイン状態を作る。
-	Create(ctx context.Context, credential string, user domain.UserID, expiresAt time.Time) (domain.Session, error)
+	// Create は、保管した秘密が、verified のままであれば、資格に当たるログイン状態を作る。確かめることと、作ることを、
+	// 1回の操作で行い、秘密の置き換えと直列にする(ADR-044)。作られなかった場合は、created に偽を返す。
+	Create(ctx context.Context, credential string, user domain.UserID, verified domain.SecretHash, expiresAt time.Time) (session domain.Session, created bool, err error)
 	// Find は、資格に当たる、now の時点で有効なログイン状態と、その利用者を探す。
 	Find(ctx context.Context, credential string, now time.Time) (session domain.Session, user domain.User, found bool, err error)
 	// Revoke は、資格に当たるログイン状態を、無効にする。
@@ -158,6 +191,28 @@ type SignupStore interface {
 	Put(ctx context.Context, contact domain.Contact, credential string, expiresAt time.Time) error
 	// Find は、資格に当たる、now の時点で有効な申し込みを探す。
 	Find(ctx context.Context, credential string, now time.Time) (signup domain.Signup, found bool, err error)
+	// DeleteExpired は、now の時点で、期限を過ぎた申し込みを消す。
+	DeleteExpired(ctx context.Context, now time.Time) error
+}
+
+// SecretResetStore は、秘密の再設定の申し込みを保持する(ADR-045)。資格の扱いは、SessionStore と同じである。
+type SecretResetStore interface {
+	// PlaceForContact は、連絡先が、登録されている利用者のものであれば、その利用者の申し込みを置き
+	// (以前のものを、置き換える)、利用者を返す。調べることと、置くことを、1回の操作で行い、連絡先の置き換えと
+	// 直列にする(ADR-044)。
+	PlaceForContact(ctx context.Context, contact domain.Contact, credential string, expiresAt time.Time) (user domain.UserID, placed bool, err error)
+	// Find は、資格に当たる、now の時点で有効な申し込みを探す。
+	Find(ctx context.Context, credential string, now time.Time) (reset domain.SecretReset, found bool, err error)
+	// DeleteExpired は、now の時点で、期限を過ぎた申し込みを消す。
+	DeleteExpired(ctx context.Context, now time.Time) error
+}
+
+// ContactChangeStore は、連絡先の変更の申し込みを保持する(ADR-045)。資格の扱いは、SessionStore と同じである。
+type ContactChangeStore interface {
+	// Put は、申し込みを置く。同じ利用者の、以前の申し込みを置き換える。
+	Put(ctx context.Context, user domain.UserID, newContact domain.Contact, credential string, expiresAt time.Time) error
+	// Discard は、その利用者の申し込みを消す。なければ、何もしない。
+	Discard(ctx context.Context, user domain.UserID) error
 	// DeleteExpired は、now の時点で、期限を過ぎた申し込みを消す。
 	DeleteExpired(ctx context.Context, now time.Time) error
 }
@@ -197,6 +252,19 @@ type NoticeSender interface {
 	SendSignupNotice(ctx context.Context, to domain.Contact, language domain.DisplayLanguage, credential string, expiresAt time.Time) error
 	// SendAlreadyRegisteredNotice は、登録済みであることを伝える案内を送る。
 	SendAlreadyRegisteredNotice(ctx context.Context, to domain.Contact, language domain.DisplayLanguage) error
+	// SendSecretResetNotice は、秘密の再設定を続けるための案内を送る。
+	SendSecretResetNotice(ctx context.Context, to domain.Contact, language domain.DisplayLanguage, credential string, expiresAt time.Time) error
+	// SendContactChangeNotice は、新しい連絡先の確認を続けるための案内を送る。
+	SendContactChangeNotice(ctx context.Context, to domain.Contact, language domain.DisplayLanguage, credential string, expiresAt time.Time) error
+}
+
+// PendingNotices は、案内を待つ申し込みを預かる(ADR-043)。1つのサーバーの中だけで保持する状態であり、
+// ポートを実装する adapter の中に置く(RL-39)。
+type PendingNotices interface {
+	// Hold は、案内を待つ申し込みを、預かる。預かる数が、上限に達していれば、預からずに、偽を返す。
+	Hold(ctx context.Context, notice domain.PendingNotice) (held bool)
+	// Take は、預かった順に、1件を取り出す。なければ、偽を返す。
+	Take(ctx context.Context) (notice domain.PendingNotice, found bool)
 }
 
 // AttemptLimiter は、上限を数える(ADR-016)。

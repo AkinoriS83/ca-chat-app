@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { CATCH_UP_TIMEOUT_MS, CONNECT_TIMEOUT_MS, ChatApp, RECONNECT_DELAYS_MS, SEND_TIMEOUT_MS } from './chatApp'
 import type { Conversation, Message, UserProfile } from './model'
 import {
+  FakeAccountApi,
   FakeAuthApi,
   FakeChatApi,
   FakeDisplayLanguageStore,
@@ -32,6 +33,7 @@ function setup() {
   const timer = new FakeTimer()
   const app = new ChatApp({
     auth,
+    account: new FakeAccountApi(),
     api,
     realtime,
     timer,

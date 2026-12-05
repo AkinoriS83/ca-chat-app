@@ -15,23 +15,26 @@ import (
 // ports は、組み立てに使う、ポートの実装である。
 // テストは、差し替えた実装を渡す(WS-31、WS-33、RL-10、RL-23)。
 type ports struct {
-	Users         port.UserDirectory
-	Reader        port.ConversationReader
-	Tx            port.Transactor
-	Sessions      port.SessionStore
-	Signups       port.SignupStore
-	Delivery      port.MessageDelivery
-	Registry      port.ConnectionRegistry
-	Connections   port.SessionConnections
-	Tracker       port.PresenceTracker
-	Presence      port.PresenceDelivery
-	Credentials   port.CredentialSource
-	Hasher        port.SecretHasher
-	CommonSecrets port.CommonSecretList
-	Notices       port.NoticeSender
-	Limiter       port.AttemptLimiter
-	Clock         port.Clock
-	Events        port.EventRecorder
+	Users          port.UserDirectory
+	Reader         port.ConversationReader
+	Tx             port.Transactor
+	Sessions       port.SessionStore
+	Signups        port.SignupStore
+	SecretResets   port.SecretResetStore
+	ContactChanges port.ContactChangeStore
+	Delivery       port.MessageDelivery
+	Registry       port.ConnectionRegistry
+	Connections    port.SessionConnections
+	Tracker        port.PresenceTracker
+	Presence       port.PresenceDelivery
+	Credentials    port.CredentialSource
+	Hasher         port.SecretHasher
+	CommonSecrets  port.CommonSecretList
+	Notices        port.NoticeSender
+	PendingNotices port.PendingNotices
+	Limiter        port.AttemptLimiter
+	Clock          port.Clock
+	Events         port.EventRecorder
 }
 
 // assembled は、組み立てた結果である。
@@ -44,6 +47,9 @@ type assembled struct {
 	// PresenceWatcher は、猶予を確かめるユースケースである。main は、一定の間隔で呼ぶ adapter に渡す。
 	// テストは、時刻の源を進めて、直接に呼ぶ(片付けと同じ)。
 	PresenceWatcher *usecase.PresenceWatcher
+	// NoticeDispatcher は、案内を送るユースケースである(ADR-043)。main は、一定の間隔で呼ぶ adapter に渡す。
+	// テストは、案内を確かめる前に、直接に呼ぶ。
+	NoticeDispatcher *usecase.NoticeDispatcher
 }
 
 // assemble は、ポートの実装、上限の値、ログの出力先を受け取って、ユースケースと、サーバーの http.Handler を組み立てる。
@@ -59,6 +65,8 @@ func assemble(p ports, limits domain.LimitRules, appOrigin string, timings wsacc
 	gate := usecase.NewSessionGate(p.Sessions, p.Clock)
 	// プレゼンスの変化を届ける手順も、1つにまとめ、ログアウト、ログインし直し、猶予の確認に渡す。
 	announcer := usecase.NewPresenceAnnouncer(p.Users, p.Reader, p.Presence, p.Clock)
+	// 確かめ直しも、1つにまとめ、秘密の変更と、連絡先の変更の申し込みに渡す。2つの操作は、同じ計数を使う(SC-14)。
+	reauth := usecase.NewReauthenticator(p.Users, p.Hasher, p.Limiter, limits, p.Clock)
 
 	usecases := httpapi.Usecases{
 		SignupRequester: usecase.NewSignupRequester(p.Users, p.Signups, p.Credentials, p.Notices, p.Limiter, limits, p.Clock, p.Events),
@@ -70,10 +78,18 @@ func assemble(p ports, limits domain.LimitRules, appOrigin string, timings wsacc
 		HistoryReader:   usecase.NewHistoryReader(gate, p.Users, p.Reader, p.Limiter, limits, p.Clock, p.Events),
 
 		ConversationLister: usecase.NewConversationLister(gate, p.Reader, p.Events),
+
+		SecretResetRequester:   usecase.NewSecretResetRequester(p.PendingNotices, p.Limiter, limits, p.Clock, p.Events),
+		SecretResetCompleter:   usecase.NewSecretResetCompleter(p.SecretResets, p.Users, p.CommonSecrets, p.Hasher, p.Tx, p.Connections, announcer, p.Limiter, limits, p.Clock, p.Events),
+		SecretChanger:          usecase.NewSecretChanger(gate, reauth, p.CommonSecrets, p.Hasher, p.Tx, p.Connections, announcer, p.Clock, p.Events),
+		OwnContactReader:       usecase.NewOwnContactReader(gate, p.Users, p.Events),
+		ContactChangeRequester: usecase.NewContactChangeRequester(gate, reauth, p.ContactChanges, p.PendingNotices, p.Limiter, limits, p.Clock, p.Events),
+		ContactChangeCompleter: usecase.NewContactChangeCompleter(gate, p.Tx, p.Clock, p.Events),
 	}
 	keeper := usecase.NewConnectionKeeper(gate, p.Registry, p.Reader, p.Tracker, p.Presence, p.Clock, p.Events)
-	housekeeper := usecase.NewHousekeeper(p.Connections, p.Sessions, p.Signups, p.Clock, p.Events)
+	housekeeper := usecase.NewHousekeeper(p.Connections, p.Sessions, p.Signups, p.SecretResets, p.ContactChanges, p.Clock, p.Events)
 	watcher := usecase.NewPresenceWatcher(p.Tracker, announcer, p.Clock, p.Events)
+	dispatcher := usecase.NewNoticeDispatcher(p.Users, p.SecretResets, p.ContactChanges, p.PendingNotices, p.Credentials, p.Notices, p.Events)
 
 	realtime, err := wsaccept.NewHandler(keeper, appOrigin, timings, logger)
 	if err != nil {
@@ -93,7 +109,7 @@ func assemble(p ports, limits domain.LimitRules, appOrigin string, timings wsacc
 		return assembled{}, err
 	}
 	handler := requireAppHost(httpapi.RequireAppOrigin(appOrigin)(httpapi.RequireCanonicalPath(mux)))
-	return assembled{Handler: handler, Housekeeper: housekeeper, PresenceWatcher: watcher}, nil
+	return assembled{Handler: handler, Housekeeper: housekeeper, PresenceWatcher: watcher, NoticeDispatcher: dispatcher}, nil
 }
 
 // newHTTPServer は、handler を使う http.Server を作る。

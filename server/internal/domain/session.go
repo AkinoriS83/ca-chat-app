@@ -33,3 +33,25 @@ type Signup struct {
 	Contact   Contact
 	ExpiresAt time.Time
 }
+
+// 再設定と、連絡先の変更の、資格の有効期限である(「秘密と連絡先」の仕様「秘密を再設定する」「連絡先を変更する」)。
+// どちらも、申し込みを受け付けた時点から数える(ADR-043)。
+const (
+	// SecretResetLifetime は、再設定の資格の有効期限である(SC-D3)。
+	SecretResetLifetime = time.Hour
+	// ContactChangeLifetime は、変更の資格の有効期限である(SC-D3)。
+	ContactChangeLifetime = 24 * time.Hour
+)
+
+// SecretReset は、秘密の再設定の申し込みである(ADR-045)。連絡先は、持たない。
+type SecretReset struct {
+	UserID    UserID
+	ExpiresAt time.Time
+}
+
+// ContactChange は、連絡先の変更の申し込みである(ADR-045)。NewContact は、確認を待っている、新しい連絡先である。
+type ContactChange struct {
+	UserID     UserID
+	NewContact Contact
+	ExpiresAt  time.Time
+}
