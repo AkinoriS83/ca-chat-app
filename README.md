@@ -25,6 +25,7 @@ Clean Architecture を実践して開発する、チャットアプリの雛形�
 | [docs/dependency-check-log.md](docs/dependency-check-log.md) | 依存規則の検査が、違反を検出したときの記録 |
 | [api/openapi.yaml](api/openapi.yaml) | 通信の形式の定義 |
 | [CLAUDE.md](CLAUDE.md)、[.claude/rules/](.claude/rules/) | AIへの常設の指示(どの作業にも要るもの)と、置き場所ごとの指示(サーバー、クライアント、通信の形式と生成、文言の一式、文書) |
+| [.claude/skills/slice/](.claude/skills/slice/SKILL.md) | AIへの、開発の流れの、セクションごとの指示(仕様、ADR、詳細設計、実装、それぞれのレビューと修正、完了の処理、PR)。Claude Code で、`/slice <セクション>` と入力して呼ぶ |
 
 ## 開発者の端末に要るもの
 
