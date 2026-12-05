@@ -595,5 +595,6 @@ test('秘密と連絡先: 再設定すると、他のブラウザが、ログイ
 
   // 新しい連絡先で、ログインできる。
   await browser1.getByRole('button', { name: 'ログアウト' }).click()
+  await expectLoginScreen(browser1)
   await login(browser1, { ...alice, contact: newContact, secret: newSecret })
 })
