@@ -362,6 +362,84 @@ gh api -X PUT repos/<所有者>/<リポジトリ>/branches/main/protection --inp
 JSON
 ```
 
+### セクションをつなぐ仕組み(リレー)
+
+開発の流れのセクション([.claude/skills/slice/](.claude/skills/slice/SKILL.md))を、GitHub Actions の上で、開発者を介さずに、順につなぎます([ADR-047](docs/adr/ADR-047-section-relay.md))。定義は、`.github/workflows/relay.yml` と `relay-section.yml`、手順と設定は、`.github/relay/` です。使わない場合は、準備も、何も要りません。
+
+2026-12-05 の時点で、GitHub Actions の上では、実行して確かめていません。確かめたのは、ワークフローの文法の検査(actionlint 1.7.12)と、手順(`.github/relay/relay.sh`)を、開発者の端末で、Claude Code 2.1.335 から実行することです。本節の手順は、最初の実行で確かめて、直します。
+
+| セクション | ジョブが行うこと |
+|---|---|
+| spec、adr、design、implement | `/slice <セクション>` を、1つのセッションで行い、コミットを、スライスのブランチへプッシュする |
+| review-spec、review-adr、review-design、review-implement | レビュー(`/slice review`)、判断(`/slice judge`。別のセッション)、指摘の反映(`/slice revise`。レビューのセッションを続ける)を行い、プッシュする |
+| pr | Draft のPRを作る(`/slice pr`) |
+
+- 順は、spec → review-spec → adr → review-adr → design → review-design → implement → review-implement → pr です。ADRを起こさなかった場合は、review-adr を行いません。
+- 動作検証、完了の処理(`/slice finish`)、マージは、含みません。開発者が、手元で行います。
+- implement と review-implement のジョブは、セッションの後に、`make check` と `make e2e` を実行します。リレーのプッシュは、CIを起こさないためです。
+- 判断のセッションが決めた点は、AIの判断として、成果物と、PRの本文(「確かめを得ていない判断」)に残ります。
+
+#### 準備(GitHub の側の設定)
+
+設定は、GitHub の側にあり、リポジトリを複製しても、引き継がれません。
+
+1. **Claude の資格を、秘密に登録する。** 開発者の端末で、`claude setup-token` を実行し、表示された値を、リポジトリの秘密 `CLAUDE_CODE_OAUTH_TOKEN` に登録する(Settings → Secrets and variables → Actions → New repository secret。または、`gh secret set CLAUDE_CODE_OAUTH_TOKEN` を実行し、求められたところに、値を貼り付ける)。値を、コマンドの引数、ファイル、チャットに、書かない。
+2. **環境 `relay-step` を作り、承認する者を設定する**(止めるモードで使う)。Settings → Environments → New environment で、`relay-step` を作り、Required reviewers に、自分を加える。Prevent self-review は、有効にしない(起こした本人が、承認するため)。設定がない場合、止めるモードのリレーは、始まりません。
+3. **ワークフローに、PRの作成を許す**(pr のセクションで使う)。Settings → Actions → General → Workflow permissions で、Allow GitHub Actions to create and approve pull requests を有効にする。有効にしない場合は、pr のジョブが失敗します。そのときは、手元で、`/slice pr` を呼びます。
+
+#### 起こす
+
+GitHub の画面(Actions → Relay → Run workflow)か、次のコマンドで起こします。`main` から起こします。
+
+```sh
+# 仕様作成から、止めるモードで
+gh workflow run relay.yml --ref main -f target="UC-05 profile" -f mode=step
+
+# 途中のセクションから、止めないモードで
+gh workflow run relay.yml --ref main -f from=design -f branch=feature/profile -f mode=nonstop
+```
+
+| 入力 | 内容 |
+|---|---|
+| `target` | `from` が `spec` の場合に、対象のユースケースと、スライスの名前(`/slice spec` の引数。英数字) |
+| `branch` | `from` が `spec` でない場合に、スライスのブランチ(`feature/<名前>`) |
+| `from` | 始めるセクション。既定は、`spec` |
+| `mode` | `step`(既定。2つめからのセクションの前に、承認を待つ)か、`nonstop`(止めずに進める) |
+| `models` | モデルと effort の上書き(下の「モデル」) |
+
+リレーは、同時に、1つだけ進みます。
+
+#### 進み方と、止まったとき
+
+- セッションの報告は、実行の記録(ジョブの要約)に載ります。実行の記録は、誰でも読めます。
+- 止めるモードでは、セクションの前で、承認を待ちます(実行の画面の Review deployments)。プッシュされたコミットと、報告を確かめて、承認します。直す場合は、承認の前に、ブランチに、コミットを加えます。承認は、30日まで待てます(GitHub Docs「Actions limits」。2026-12-05 に確かめた)。
+- 次の場合は、ジョブが失敗し、後のセクションに進みません。セッションが、進めないと報告した(「行う前に、止める」に当たる点がある、など)。セッションが、エラーで終わった。コミットしていない変更が残った。implement と review-implement の後の、`make check` か `make e2e` が失敗した。
+- 止まった場合にも、作られたコミットは、プッシュされています。ブランチと報告を確かめ、手元で直すか、判断を決めてから、続きのセクションを `from` に、ブランチを `branch` に指定して、起こし直します。失敗したジョブの再実行(Re-run failed jobs)は、プッシュされたコミットの上で、同じセクションを、もう一度行うことになるため、使いません。
+- pr まで終わった後は、手元で、ブランチを取得し、動作検証、`/slice finish`、プッシュ、`/slice pr` の順に進めます。Draft のPRには、CIのチェックが、付いていないことがあります。開発者がプッシュすると、CIが起きます。
+
+#### モデル
+
+セクションごとのモデルと effort は、`.github/relay/config.json` にあります。`sections` にないセクションは、`default` を使います。名前は、`spec`、`adr`、`design`、`implement`、`review`、`judge`、`revise`、`pr` です。
+
+| 項目 | 内容 |
+|---|---|
+| `claude_code_version` | 導入する Claude Code の版。開発者の手元の版に合わせて、手で改める |
+| `permission_mode` | セッションの、許可の方式。`auto`(ADR-047) |
+| `default`、`sections` | モデル(`model`)と、effort(`effort`。`low`、`medium`、`high`、`xhigh`、`max`) |
+
+起こすときに、`models` で上書きできます。`<名前>=<モデル>:<effort>` を、空白で区切って並べます。モデルか、effort の一方は、省けます。`default=` は、すべてのセクションに当たります。優先の順は、`models` のセクション、`models` の `default`、設定の `sections`、設定の `default` です。
+
+```sh
+# 実装だけ、モデルと effort を変える。そのほかは、effort だけを変える
+gh workflow run relay.yml --ref main -f target="UC-05 profile" -f models="implement=claude-fable-5-2:high default=:medium"
+```
+
+許可の方式 `auto` に対応しないモデルを指定すると、承認が要る操作が退けられ、セクションが止まります。
+
+#### 資格が漏れた疑いがあるとき
+
+リポジトリの秘密 `CLAUDE_CODE_OAUTH_TOKEN` を削除し、資格を無効にして、作り直します。資格を無効にする手順は、本書では、確かめていません(Claude の、アカウントの設定で確かめます)。資格の有効期間は、1年です。
+
 ## ライセンスの確認
 
 依存物のライセンスは、導入の時点(2026-11-21)で確かめました(ADR-001)。版を上げるときは、確かめ直します。
@@ -371,4 +449,4 @@ JSON
 | サーバーの実行時の依存物 | pgx と、その依存物(MIT)、coder/websocket(ISC)、oapi-codegen/runtime、go-jsonmerge(Apache-2.0、MIT)、google/uuid、golang.org/x/sync、golang.org/x/text、golang.org/x/crypto(2026-11-27 に、v0.59.0 を導入して確かめた)(BSD-3-Clause) |
 | サーバーの実行ファイルに含める、よく使われる秘密の一覧 | SecLists から取り出したもの(MIT。出所は、`server/internal/adapter/commonsecrets/NOTICE.md`。ADR-017) |
 | クライアントの実行時の依存物 | react、react-dom、scheduler(MIT) |
-| 開発の時点で実行する道具 | MIT、ISC、BSD、Apache-2.0 のほか、golangci-lint(GPL-3.0)、lightningcss(MPL-2.0。Vite が使う)がある。ローカルの開発環境で、案内を受け取る Mailpit(MIT。ADR-018)は、コンテナで動かす。CIが使うアクション(actions/checkout、actions/setup-go、actions/setup-node。MIT。2026-11-27 に確かめた。ADR-022)は、GitHub のランナーの上で動く。いずれも、成果物には含まれない |
+| 開発の時点で実行する道具 | MIT、ISC、BSD、Apache-2.0 のほか、golangci-lint(GPL-3.0)、lightningcss(MPL-2.0。Vite が使う)がある。ローカルの開発環境で、案内を受け取る Mailpit(MIT。ADR-018)は、コンテナで動かす。CIが使うアクション(actions/checkout、actions/setup-go、actions/setup-node。MIT。2026-11-27 に確かめた。ADR-022)は、GitHub のランナーの上で動く。リレーが使う Claude Code(npm のパッケージの license は、`SEE LICENSE IN README.md`。オープンソースのライセンスではなく、Anthropic の利用の条件の下で使う。2026-12-05 に確かめた。ADR-047)も、GitHub のランナーの上で動く。いずれも、成果物には含まれない |

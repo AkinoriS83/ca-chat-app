@@ -1,0 +1,165 @@
+# 開発の流れの、1つのセクションを行う(ADR-047)。relay.yml が、セクションごとに呼ぶ。
+#
+# セクションの内容は、ここには書かない。Claude Code のセッションを起こし、スキル(.claude/skills/slice/)の
+# セクションを、1つ行わせる。手順は、.github/relay/relay.sh にある。
+#
+# 手順と設定(.github/relay/)は、ワークフローを起こしたコミットから取る。スライスのブランチ(セッションが
+# 書き込む先)のものは、使わない。
+# セッションには、リポジトリへ書き込む資格を、渡さない。プッシュは、セッションの後に、別のステップで行う。
+# アクションは、コミットのハッシュで固定する(WS-32)。版を上げるときは、ci.yml と、併せて改める。
+name: Relay section
+
+on:
+  workflow_call:
+    inputs:
+      section:
+        description: "spec、adr、design、implement、review、pr の、いずれか"
+        type: string
+        required: true
+      stage:
+        description: "section が review の場合の、対象の工程(spec、adr、design、implement)"
+        type: string
+        default: ""
+      branch:
+        description: "スライスのブランチ(section が spec の場合は、指定しない)"
+        type: string
+        default: ""
+      args:
+        description: "section が spec の場合の、対象のユースケースと、スライスの名前"
+        type: string
+        default: ""
+      prior_report:
+        description: "section が review の場合の、作成のセクションの報告"
+        type: string
+        default: ""
+      gate:
+        description: "始める前に、開発者の承認を待つ"
+        type: boolean
+        default: false
+      models:
+        description: "モデルと effort の上書き"
+        type: string
+        default: ""
+      timeout:
+        description: "ジョブの時間の上限(分)"
+        type: number
+        default: 120
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: true
+    outputs:
+      branch:
+        description: "スライスのブランチ"
+        value: ${{ jobs.section.outputs.branch }}
+      committed:
+        description: "セクションが、コミットを作ったか(true、false)"
+        value: ${{ jobs.section.outputs.committed }}
+      report:
+        description: "作成のセクションの報告"
+        value: ${{ jobs.section.outputs.report }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # 止めるモードでは、環境 relay-step の承認を待つ。承認の設定があることは、relay.yml の prepare が確かめる。
+  gate:
+    if: ${{ inputs.gate }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: relay-step
+    permissions: {}
+    steps:
+      - run: echo "承認されました。"
+
+  section:
+    needs: gate
+    # gate を行わない場合(スキップ)にも、進む。承認が退けられた場合は、進まない。
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout }}
+    outputs:
+      branch: ${{ steps.run.outputs.branch }}
+      committed: ${{ steps.run.outputs.committed }}
+      report: ${{ steps.run.outputs.report }}
+    env:
+      RELAY_REPO: ${{ github.workspace }}/repo
+    steps:
+      - name: リレーの手順と設定を取得する(ワークフローを起こしたコミット)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: relay-tools
+          sparse-checkout: .github/relay
+          persist-credentials: false
+      - name: スライスのブランチを取得する(仕様作成では、main)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch || 'main' }}
+          path: repo
+          # セクションは、対象を、履歴から求める。secrets-scan は、履歴の全体を調べる(WS-34)。
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: repo/server/go.mod
+          cache-dependency-path: repo/server/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: repo/client/.nvmrc
+          cache: npm
+          cache-dependency-path: repo/client/package-lock.json
+      - name: Claude Code を導入する
+        run: relay-tools/.github/relay/relay.sh install
+
+      # ローカルの開発環境と、同じものを用意する(ci.yml と、同じ手順)。
+      - name: .env を作る
+        working-directory: repo
+        run: scripts/ci-env.sh
+      - working-directory: repo
+        run: make setup
+      - name: Chromium が要する OS のライブラリを導入する
+        working-directory: repo
+        run: cd client && npx playwright install-deps chromium
+      - working-directory: repo
+        run: make db-up
+
+      - name: セクションを行う
+        id: run
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          DISABLE_AUTOUPDATER: "1"
+          # gh を使うのは、PRのセクションだけである。
+          GH_TOKEN: ${{ inputs.section == 'pr' && github.token || '' }}
+          RELAY_SECTION: ${{ inputs.section }}
+          RELAY_STAGE: ${{ inputs.stage }}
+          RELAY_BRANCH: ${{ inputs.branch }}
+          RELAY_ARGS: ${{ inputs.args }}
+          RELAY_PRIOR_REPORT: ${{ inputs.prior_report }}
+          RELAY_MODELS: ${{ inputs.models }}
+        run: relay-tools/.github/relay/relay.sh run
+
+      # 進めない場合にも、作られたコミットは、プッシュする(開発者が、状態を確かめられるようにする)。
+      - name: コミットをプッシュする
+        if: ${{ steps.run.outputs.push == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELAY_PUSH_BRANCH: ${{ steps.run.outputs.branch }}
+        run: relay-tools/.github/relay/relay.sh push
+
+      - name: 進めない場合は、ここで止める
+        if: ${{ steps.run.outputs.status != 'continue' }}
+        run: |
+          echo "::error::セクションが、次に進めないと報告しました。実行の記録(ジョブの要約)の報告を、確かめてください。"
+          exit 1
+
+      # 実装と、そのレビューの反映の後は、セッションの報告に依らずに、検査とテストを実行する。
+      # リレーのプッシュは、CI(ci.yml)を起こさないためである(ADR-047)。
+      - name: 検査とテストを実行する(make check)
+        if: ${{ inputs.section == 'implement' || inputs.stage == 'implement' }}
+        working-directory: repo
+        run: make check
+      - name: E2Eテストを実行する(make e2e)
+        if: ${{ inputs.section == 'implement' || inputs.stage == 'implement' }}
+        working-directory: repo
+        run: make e2e
