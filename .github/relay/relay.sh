@@ -144,6 +144,10 @@ run_claude() {
 
   jq -r '.result // ""' "$json" > "$report"
   session="$(jq -r '.session_id // ""' "$json")"
+  # 消費の量。費用は、API の料金に換算した目安である(サブスクリプションの資格では、請求されない)。
+  # --resume で続けたセッションの値は、そのセッションの呼び出しの分である。
+  note "$(jq -r '"消費: 費用の目安 $\(.total_cost_usd // 0 | . * 100 | round / 100)、ターン \(.num_turns // 0)、時間 \(.duration_ms // 0 | . / 60000 | . * 10 | round / 10) 分、トークン(入力 \(.usage.input_tokens // 0)、キャッシュの作成 \(.usage.cache_creation_input_tokens // 0)、キャッシュの読み出し \(.usage.cache_read_input_tokens // 0)、出力 \(.usage.output_tokens // 0))"' "$json")"
+  note ""
   denials="$(jq -r '(.permission_denials // []) | length' "$json")"
   cat "$report" >> "${GITHUB_STEP_SUMMARY:-/dev/stderr}"
   note ""
