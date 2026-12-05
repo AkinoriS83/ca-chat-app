@@ -3,7 +3,9 @@
   "permission_mode": "auto",
   "default": { "model": "claude-fable-5-2", "effort": "high" },
   "sections": {
+    "design": { "model": "claude-opus-5-5", "effort": "high" },
     "implement": { "model": "claude-opus-5-5", "effort": "medium" },
+    "revise": { "model": "claude-opus-5-5", "effort": "medium" },
     "pr": { "model": "claude-opus-5-5", "effort": "medium" }
   }
 }
