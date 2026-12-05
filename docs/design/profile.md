@@ -29,7 +29,7 @@
 | DD-09 | 同じ日時の会話の間の順を、サーバーの順に揃えるか | ADR-048 | 揃える。端末は、最後のメッセージの日時の降順、同じ日時の間は、会話の識別子の、文字列としての降順に並べる(小文字の正規の形の、文字列の大小は、保管先の uuid の型の大小と一致する。`domain.DirectPair` の説明と同じ)。識別名の順は、識別名の変更で変わるためである | 6.4 |
 | DD-10 | 識別名の照合の規則(大文字と小文字を区別しない)を、クライアントに置くか | ADR-048 | 置かない。開発者の判断が示されるまで、成立していない会話と、届いた会話の対応(ADR-048 の表の3行目)は、識別名の、文字列の一致で確かめる(ADR-048 の、検討した代替案の、下から2つ目の形)。この間、相手が、識別名の、大文字と小文字だけを変えた後に、相手からの最初のメッセージで成立した場合、開いている会話は、成立した会話に対応付かない(「レビューで確かめたい事項」1)。照合を行う箇所は、1つの関数(`conversations.ts` の `sameHandle`)にまとめ、判断の後に、そこだけを変える | 6.4 |
 | DD-11 | 番号の持たせ方 | ADR-049 | `domain.User` に、`ProfileRevision`(`int64`)を加える。利用者を返す、すべてのポートの操作が、番号を運ぶ。番号を、端末に届けるかどうかは、usecase が、出力を作るときに決める(成立した会話がない相手を特定した出力には、含めない)。利用者を返す操作のうち、番号を要しないものは、2つ(秘密の照合のための `FindByContact` の一部と、`FindAccount`)だけであり、型を分けると、番号を要する経路(ログイン、ログイン状態の確認、一覧、履歴、配信、接続の受け付け、相手の特定)の、すべてで、型を詰め替えることになる(「レビューで確かめたい事項」3) | 5 |
-| DD-12 | 保存の境界要素の形 | ADR-049 | ユースケースは、`ProfileEditor.Save`。入力は `SaveProfileInput`、出力は `SaveProfileOutput`(5.1)。拒否の種類は、既存の `InvalidFields`(`FieldHandle`、`FieldDisplayName`)、`HandleTaken`、`RateLimited`、`InvalidInput` を使い、加えない。置き換えるポートの操作は、`UserDirectory.ReplaceProfile`。変更を届けるポートは、`ProfileDelivery`(加える)。`ConnectionKeeper.Accept` の出力に、本人のプロフィールを加える | 5 |
+| DD-12 | 保存の境界要素の形 | ADR-049 | ユースケースは、`ProfileEditor.Save`。入力は `SaveProfileInput`、出力は `SaveProfileOutput`(5.1)。拒否の種類は、既存の `InvalidFields`(`FieldHandle`、`FieldDisplayName`)、`HandleTaken`、`RateLimited`、`InvalidInput` を使い、加えない。置き換えるポートの操作は、`UserDirectory.ReplaceProfile`。変更を届けるポートは、`ProfileDelivery`(加える。操作は `DeliverProfile`。`Hub` が既に持つ `MessageDelivery.Deliver` と、同じ名前のメソッドを、1つの型に置けないため)。`ConnectionKeeper.Accept` の出力に、本人のプロフィールを加える | 5 |
 | DD-13 | プロフィールの番号の、保管の形 | ADR-049 | `users` に、`profile_revision`(`bigint`、値を必須、既定値 1、正の値の制約)を加える。登録の完了と、既存の行は、1 から始まる。登録の完了の問い合わせと、動作検証のデータのスクリプトは、既定値に任せ、変えない | 4 |
 | DD-14 | 画面の構成と、連絡先の経路 | ADR-049 | DD-01 の通り、1つの画面に並べる。プロフィールの節は、端末が保持する、本人のプロフィールを示し、取得しない。連絡先の節は、これまで通り、開くたびに取得する | 6.4 |
 
@@ -43,7 +43,7 @@
 | DD-18 | 参加者でない会話の指定は、出来事 `authorization_denied`(`domain.EventAuthorizationDenied`)として、操作した利用者と、送信元を添えて記録する。存在しない会話の指定は、記録しない | ADR-048 の Consequences の通り。記録の項目は、既存の `domain.Event` のままとし、会話の識別子を、項目に加えない(ログに出力しないもの〈識別名、本文〉に当たらないが、仕様「記録」が、項目を加えていないため) |
 | DD-19 | 保存の要求の本文は、`handle` と `displayName` を、省いてよい文字列の項目とする。どちらもない本文と、文字列でない項目を持つ本文は、形式に合わないもの(`invalid_input`)とする | 仕様は、書き換えた項目がない保存を、定めていない。クライアントは、書き換えた項目がなければ、送らない(DD-02)。空の文字列は、項目があるものとして、規則で拒否する(「レビューで確かめたい事項」4) |
 | DD-20 | 保存は、規則を確かめた後、ログイン状態の確認が読んだ利用者(現在のプロフィール)と比べ、変更がなければ、上限に数えずに、その利用者を、完了として返す。変更があれば、上限を数え、置き換える。置き換えの文が、変更がないと返した場合(比べた後に、ほかの端末が、同じ内容に変えていた)は、数えた1回を戻し(`Forgive`)、完了とする | 仕様「上限」の、数えるもの(現在のプロフィールと異なる保存)を、置き換えの前に判定するためである。ログイン状態の確認は、利用者の行を、既に読んでいる |
-| DD-21 | 保存の後に、宛先を読めなかった場合は、本人の接続にだけ届け(宛先を空として、`ProfileDelivery.Deliver` を呼ぶ)、手順の名前 `deliver profile` で、`attempt` の `failed` で記録する。保存は、完了とする | ADR-049 の通り、やり直さない。本人の端末への配信は、宛先の読み取りに依らない |
+| DD-21 | 保存の後に、宛先を読めなかった場合は、本人の接続にだけ届け(宛先を空として、`ProfileDelivery.DeliverProfile` を呼ぶ)、手順の名前 `deliver profile` で、`attempt` の `failed` で記録する。保存は、完了とする | ADR-049 の通り、やり直さない。本人の端末への配信は、宛先の読み取りに依らない |
 | DD-22 | 通信の形式の `Message` から、`participants` と `sender` を除き、`conversationId` と `own`(届ける相手自身が送信したか)を加える。`MessageEvent` の `participantProfiles` は、`peer`(届ける相手から見た相手の、番号を持つプロフィール)に置き換える | ADR-048、ADR-049 の通り。既存の項目を残す形は、採らない(識別名で見分ける箇所が、残る) |
 | DD-23 | プロフィールの変更の配信(`ProfileEvent`)は、`profile` と、相手の端末に届けるものでは `conversationId` を持つ。`conversationId` を持たないものが、本人のプロフィールである | ADR-049 の「本人のプロフィールであることを示す」を、項目の有無で表す。種類を分けると、`ServerEvent` の種類が2つ増える |
 | DD-24 | 端末は、相手のプロフィールを、状態の `peerProfiles`(会話の識別子ごとの `Map`)に、本人のプロフィールを、`session.user` に持つ。ui は、一覧の項目、開いている会話、メッセージの送信者の表示名を、示すたびに、ここから引く | ADR-049 の「保持するプロフィールから示す」を、プレゼンスの保持(`presences`)と同じ形で持つ。一覧の項目と、開いている会話に、相手の表示を写すと、変更のたびに、写した箇所の、すべてを改めることになる |
@@ -52,22 +52,23 @@
 | DD-27 | プロフィールの番号による統合は、`application/profiles.ts`(加える)の、1つの関数 `newerProfile` に置く | 本人と相手、取得と配信の、すべての経路が、同じ規則を使う |
 | DD-28 | 保存の操作の状態は、`ChatState.account.profileSave`(`AccountAction`)に持つ。アカウントの画面を開く操作は、ほかの3つの操作と同じく、結果を待っていなければ、最初の値に戻す(C-36) | 既存の、アカウントの画面の操作と、同じ持ち方である |
 | DD-29 | E2Eテストに、経路を、1つ加える(9) | 新しい配信の種類と、識別子による指定の操作の、サーバーとクライアントのつなぎは、E2Eテストだけが通す。受け入れ基準は、網羅しない(ADR-006) |
-| DD-30 | 実装は、サーバーを先に作り、通信の形式を変える手順で、クライアントの adapter と application を、併せて変える | 通信の形式の変更(メッセージ、一覧、プレゼンス)は、既存の操作の応答を変えるため、サーバーだけを先に変えると、`make e2e` が通らない。`make check` は、生成した型を使う、クライアントの adapter の型の検査で失敗する |
+| DD-30 | 実装は、サーバーを先に作り、通信の形式を変える手順で、クライアントの adapter と application を、併せて変える | 通信の形式の変更(メッセージ、一覧、プレゼンス)は、既存の操作の応答を変えるため、サーバーだけを先に変えると、`make e2e` が通らない。`make check` は、生成した型を使う、クライアントの adapter の型の検査で失敗する。新しい項目を先に加え、クライアントを移してから、古い項目を除く順(手順を分けられる)は、採らない。ADR-048 が除くと定めた項目(`participants`、`sender`、`Presence.handle`)を、途中の手順で、通信の形式とサーバーの2箇所の変換に残し、既存のテストの期待する内容を、2度改めることになるためである。手順2の中の進め方は、10 の末尾に書く |
 
 ### レビューで確かめたい事項
 
-上位の文書、仕様、ADRから、そのままでは決まらない点と、既存の振る舞いを変える点です。「本書の読み方」は、開発者の確かめを得ていない、推奨する案です。
+上位の文書、仕様、ADRから、そのままでは決まらない点と、既存の振る舞いを変える点です。「本書の読み方」は、開発者の確かめを得ていない、推奨する案です。2026-12-05 に、判断のセッション(ADR-047。AIによる判断であり、開発者の判断ではない)が、3〜9 を、本書の読み方の通りとし、1 と 2 を、決めずに、開発者に残しました。2 は、対象の範囲(PS-13 を含めること)だけを決めました。1 と 2 は、判断が示されるまで、本書の読み方で進めます。
 
 | # | 点 | 本書の読み方 | 採らなかった案 |
 |---|---|---|---|
 | 1 | 成立していない会話と、届いた会話の対応を、識別名の、大文字と小文字を区別せずに確かめるか(ADR-048 の Consequences が、開発者に残した点)。ADR-048 は、判断が示されるまで、クライアントに規則を置かないとしている | 判断が示されるまで、文字列の一致で確かめる(DD-10)。この間、仕様「プロフィールの変更を反映する」の、成立の前に、相手が、識別名の大文字と小文字だけを変えていて、相手からの最初のメッセージで成立した場合の基準(PF-11 の一部)は、満たさない。開いている会話は、成立していない会話のままであり、一覧には、成立した会話が、別に示される。送信すると、サーバーが、大文字と小文字を区別せずに相手を特定し、完了の応答で、成立した会話に対応付く。判断が示されたら、`sameHandle` を改め(クライアントに規則を置く案)、または、サーバーが照合のための値を届ける形にし、本書と、テストを直す | クライアントの application に、規則を置く(ADR-048 の推奨する案)。サーバーが、照合のための値を届ける |
-| 2 | 番号が、変更の回数を、成立した会話の相手に伝えること。番号を、端末に渡す、利用者の情報(RL-27、CH-08)に数えないと読むこと(ADR-049 の Consequences の1つ目が、開発者に残した2点) | ADR-049 の推奨する案の通り、利用者ごとの、1から始まる番号とし、利用者の情報に数えないと読む | 番号の始まりを、利用者ごとに、乱数にする。全体で1つの連番から採る |
+| 2 | 番号が、変更の回数を、成立した会話の相手に伝えること。番号を、端末に渡す、利用者の情報(RL-27、CH-08、PS-13)に数えないと読むこと(ADR-049 の Consequences の1つ目が、開発者に残した2点)。受信を開始できたことの知らせ(プレゼンスの一覧を運ぶ)が、本人の番号を運ぶため、PS-13 と、`contract-and-codegen.md` の「前後を判定するための値を、加えない」も、読み方の対象である | ADR-049 の推奨する案の通り、利用者ごとの、1から始まる番号とし、利用者の情報に数えないと読む(本人の番号は、プレゼンスの前後を判定する値ではない) | 番号の始まりを、利用者ごとに、乱数にする。全体で1つの連番から採る |
 | 3 | `domain.User` に、番号を加える(DD-11)。利用者を返す、すべてのポートの実装と、テスト用の実装、利用者を組み立てるテストに、変更が及ぶ | 加える | 番号を持つ型(`domain.Profile`)を、別に置き、番号を要する操作だけが返す |
 | 4 | 書き換えた項目を、1つも持たない、保存の要求の扱い(DD-19) | 形式に合わないもの(`invalid_input`)として拒否する | 変更のない保存として、完了とする |
 | 5 | 識別子による指定の送信で、本文の規則を、会話が見つからないことより後に確かめる(DD-17)。識別名による指定とは、順が異なる | ADR-048 の Decision の通りとする | 本文と、送信の識別子の形式を、会話の識別子の形式の前に置く(識別名による指定と、同じ順。ADR-048 を直すことになる) |
-| 6 | 通信の形式の、メッセージ、一覧の項目、プレゼンス、ログイン状態を、互換を保たずに改める(DD-22)。前のスライスの、サーバーとクライアントの、多くのテストの、期待する内容が変わる(2026-12-05 に、メッセージの参加者と、送信者を参照するテストを、`participants`、`participantProfiles`、`sender`(サーバーは、`Participants`、`SenderHandle` も)で検索したところ、`cmd/server` の6ファイルと、クライアントの application、adapter、ui の9ファイル(テスト用の実装を含む)が当たった。一覧の項目、プレゼンス、ログイン状態の形を確かめるテストは、別に当たる) | 境界要素を変える費用として、受け入れる。変えた時点で、数を、観察記録に残す | 既存の項目を残し、新しい項目を加える(端末が、識別名で見分ける経路が残る。ADR-048 が退けた形に近い) |
-| 7 | 同じ日時の会話の間の順を、相手の識別名の順から、会話の識別子の降順に改める(DD-9)。CH-03 の、ADR-032 が定めた並びの、同じ日時の間が変わる | 改める | 識別名の順のまま(識別名の変更で、並びが変わる) |
+| 6 | 通信の形式の、メッセージ、一覧の項目、プレゼンス、ログイン状態を、互換を保たずに改める(DD-22)。前のスライスの、サーバーとクライアントの、多くのテストの、期待する内容が変わる(2026-12-05 に、メッセージの参加者と、送信者を参照するテストを、`participants`、`participantProfiles`、`sender`(サーバーは、`Participants`、`SenderHandle` も)で検索したところ、`cmd/server` の6ファイル、サーバーの usecase と `wsdelivery` の4ファイル(テスト用の実装を含む)と、クライアントの application、adapter、ui の9ファイル(テスト用の実装を含む)が当たった。一覧の項目、プレゼンス、ログイン状態の形を確かめるテストは、別に当たる) | 境界要素を変える費用として、受け入れる。変えた時点で、数を、観察記録に残す | 既存の項目を残し、新しい項目を加える(端末が、識別名で見分ける経路が残る。ADR-048 が退けた形に近い) |
+| 7 | 同じ日時の会話の間の順を、相手の識別名の順から、会話の識別子の降順に改める(DD-09)。「会話の一覧と履歴」の仕様「会話の一覧」と CH-05 の下で、ADR-032 が詳細設計に送った、同じ日時の間の並びが変わる | 改める | 識別名の順のまま(識別名の変更で、並びが変わる) |
 | 8 | 保存の後に、宛先を読めなかった場合も、本人の端末には届ける(DD-21) | 届ける | 宛先を読めなければ、どこにも届けない(プレゼンスの、変化を届ける手順と同じ) |
+| 9 | 切断している間に、利用者の操作による取得(会話を開くなど)の応答が運んだプロフィールを、採る(C-42)。仕様「切断と復帰」の「示したまま」を、消さず、操作なしには変えない、と読む(「切断からの復帰」の仕様の RC-D1、RC-14 と同じ読み方) | 採る | 復帰まで、採らずに保つ(保留のための状態が増える) |
 
 ## 2. 全体の構成
 
@@ -81,7 +82,7 @@
 | サーバー | ポート `UserDirectory` | `ReplaceProfile` を加える |
 | サーバー | ポート `ConversationReader` | `FindConversation` を加える。`ListDirectPeers` が、`[]domain.DirectPeer` を返す |
 | サーバー | ポート `PresenceDelivery` | `Announce` が、利用者の識別子と、`[]domain.DirectPeer` を受ける。`Introduce` が、会話の識別子を受ける |
-| サーバー | ポート `ProfileDelivery`(加える) | `Deliver` |
+| サーバー | ポート `ProfileDelivery`(加える) | `DeliverProfile` |
 | サーバー | ポート `MessageDelivery`、`PresenceTracker` | 形は、変えない(`Deliver` の参加者が、番号を運ぶ。内容は、届ける相手ごとに作る) |
 | サーバー | ユースケース | `ProfileEditor.Save` を加える。`HistoryReader.ReadConversation`、`MessageSender.SendToConversation` を加える。`MessageSender.Send`、`HistoryReader.Read`、`PeerFinder.Find`、`ConversationLister.List`、`ConnectionKeeper.Accept`、`Authenticator.Login`、`SessionKeeper.Current`、`PresenceAnnouncer` を変える |
 | サーバー | ユースケースの入力と出力 | 3つの入力と、2つの出力を加え、7つの出力を変える(5.1) |
@@ -147,6 +148,7 @@
 |---|---|
 | 利用者を読むもの(`FindUserByHandle`、`FindUserByContact`、`FindUserByID`、`FindAccountByID`、ログイン状態を引く文、一覧の2つ) | `profile_revision` を読む |
 | `ListDirectPeers` | 会話の識別子を、併せて読む |
+| `InsertUser` | `id` と併せて、`profile_revision` を返す。`SignupWriter.CreateUser` は、番号を持つ利用者を返す(DD-11。今の呼び出し側は、識別子だけを使うが、番号 0 の利用者を返さない) |
 | `FindEstablishedConversation`(加える) | 主キーで、成立した会話(最後のメッセージの日時を持つ行)の、識別子と、2人を読む |
 | `UpdateUserProfile`(加える) | 1つの文で、渡された項目(省いた項目は、そのまま)を置き換え、番号を1増やす。置き換えた後の内容が、置き換える前と異なる場合にだけ、行を改め、改めた行を返す(ADR-049 の Context の表で、動かして確かめた形)。識別名の比較は、大文字と小文字を区別する |
 
@@ -161,6 +163,7 @@
 | domain | `user.go` | `User.ProfileRevision`(DD-11)。`DirectPeer`。`ProfileEdit`(`Handle Handle`、`HasHandle bool`、`DisplayName DisplayName`、`HasDisplayName bool`) |
 | domain | `conversation.go` | `ParseConversationID`(DD-08)。`ErrInvalidConversationID` |
 | domain | `limit.go`、`event.go` | `LimitProfileSavePerUser`、`LimitRules.ProfileSavePerUser` と既定値、`ProfileSaveByUser`。`EventAuthorizationDenied`(`authorization_denied`) |
+| adapter | `eventlog` | `authorization_denied` を、ログの水準 Warn で出力する(`levelOf` に加える。認証の拒否と同じ水準)。項目は、既存の通り(DD-18) |
 | port | `port.go` | 下の「ポートの操作」の通り |
 | usecase | `io.go`、`view.go` | 5.1 の入力と出力。`toMessageView` は、操作した利用者を受け、`Own` を作る。`toProfileView` を加え、`toPresenceView` を、会話の識別子を受ける形に改める |
 | usecase | `conversation.go`(加える) | `conversationResolver`(公開しない手順。会話の識別子の形式、会話の読み取り、参加者であるかの判定と、認可の拒否の記録、相手の読み取り)。識別子による指定の、履歴と送信が使う |
@@ -187,7 +190,7 @@
 | `ConversationReader` | `ListDirectPeers(ctx, user domain.UserID) ([]domain.DirectPeer, error)` | 成立した会話を共有する利用者と、その会話の識別子の組の、すべてを返す |
 | `PresenceDelivery` | `Announce(ctx, now, subject domain.UserID, recipients []domain.DirectPeer)` | subject の状態を、宛先ごとに、その宛先と subject の間の会話の識別子を添えて、届ける |
 | `PresenceDelivery` | `Introduce(ctx, now, conversation domain.ConversationID, a, b domain.User)` | 会話の成立のときに、双方に、その会話の識別子を添えて、相手の状態を届ける |
-| `ProfileDelivery`(加える) | `Deliver(ctx, now, subject domain.User, recipients []domain.DirectPeer)` | subject の接続には、本人のプロフィールとして、宛先の接続には、会話の識別子を添えて、subject のプロフィール(番号を含む)を届ける。列に加えるまでを行い、エラーを返さない。期限を過ぎたログイン状態による接続には、届けない(`MessageDelivery` と同じ) |
+| `ProfileDelivery`(加える) | `DeliverProfile(ctx, now, subject domain.User, recipients []domain.DirectPeer)` | subject の接続には、本人のプロフィールとして、宛先の接続には、会話の識別子を添えて、subject のプロフィール(番号を含む)を届ける。列に加えるまでを行い、エラーを返さない。期限を過ぎたログイン状態による接続には、届けない(`MessageDelivery` と同じ) |
 
 ### 5.1 ユースケースの入力と出力
 
@@ -218,7 +221,7 @@
 3. 確認が読んだ利用者と比べる(識別名は、文字列の一致。表示名は、前後の空白を除いた値)。どの項目も同じであれば、その利用者を、出力として返す(数えない。DD-20)。
 4. 上限(`ProfileSaveByUser`)を数える。達していれば、上限の超過を記録して、`RateLimited`。
 5. `ReplaceProfile`。`ErrHandleTaken` は、`HandleTaken`(数えたまま)。見つからなければ、完了できなかったエラー。そのほかのエラーは、そのまま返す(数えたまま)。changed が偽であれば、`Forgive` し、返った利用者を、出力として返す。
-6. changed が真であれば、`ListDirectPeers` で宛先を読み、`ProfileDelivery.Deliver` を呼ぶ。読めなければ、DD-21 の通り。出力は、返った利用者である。
+6. changed が真であれば、`ListDirectPeers` で宛先を読み、`ProfileDelivery.DeliverProfile` を呼ぶ。読めなければ、DD-21 の通り。出力は、返った利用者である。
 
 **識別子による指定の解決**(`conversationResolver`。確認済みの利用者と、指定を受ける)
 
@@ -232,7 +235,7 @@
 
 **メッセージを送る**(`SendToConversation`): ログイン状態、`Malformed`、解決、本文、送信の識別子。その後は、`Send` と同じである(会話は、既に成立しており、`EstablishDirect` は、その会話を返す)。重複した送信の一致の判定は、解決した会話の識別子と比べる。
 
-**会話の成立のとき**(`Send`。保管したメッセージが `First` のとき): 確定の後に、2人を `FindByID` で読み直し、読み直した値で、`Deliver` と `Introduce` を呼ぶ。どちらかを読み直せなかった場合は、保管の前に読んだ値を使う(ADR-049)。読み直しのエラーは、記録しない(完了の応答も、配信も、行うため。ADR-049 の Consequences の通り、届けられなかった変更と同じ扱いになる)。
+**会話の成立のとき**(`Send`。保管したメッセージが `First` のとき): 確定の後に、2人を `FindByID` で読み直し、読み直した値で、`Deliver` と `Introduce` を呼ぶ。どちらかを読み直せなかった場合は、保管の前に読んだ値を使う(ADR-049)。読み直しのエラーは、操作を完了としたまま、手順の名前 `reload participants` で、`attempt` の `failed` で記録する(`server.md`「出来事の記録」。DD-21 と同じ形)。完了の応答も、配信も、行う(ADR-049 の Consequences の通り、届けられなかった変更と同じ扱いになる)。
 
 **接続を受け付ける**(`Accept`): 2回目の確かめ直しが返す利用者を、本人のプロフィールとし、以後の手順(宛先の読み取り、オンラインの配信)も、その利用者の識別子で行う。
 
@@ -248,6 +251,7 @@
 | `ConversationEntry` | `peer` を除き、`conversationId: string` を加える |
 | `Conversation` | `peer` を、`ref: ConversationRef` にする |
 | `SessionState` | `signedIn` の `user` を、`Profile` にする |
+| `PeerSearch` | `found` を、`{ peer: UserProfile; conversation: { conversationId: string; revision: number } \| null }` にする(C-18 が、成立している場合に、会話の識別子で開き、番号を持つプロフィールを採るため。成立していない場合は、`conversation` が `null`) |
 | `AccountState` | `profileSave: AccountAction` を加える(DD-28) |
 | `ChatState` | `peerProfiles: ReadonlyMap<string, Profile>`(会話の識別子ごと。DD-24)を加える。`presences` のキーを、会話の識別子にする |
 
@@ -277,8 +281,8 @@
 規則 C-40〜C-43 を加え、C-1、C-2、C-4、C-6、C-12、C-13、C-15、C-18、C-25、C-26、C-30、C-32、C-33、C-34、C-36 を改めます。どの操作でも、認証の拒否は、C-14 によります。
 
 - C-40(PF-13〜PF-15、ADR-048): 会話は、参照(`ConversationRef`)で見分ける。成立した会話への操作(履歴の取得、遡る取得、復帰の取得、送信、送り直し)は、会話の識別子による指定で、成立していない会話への操作は、識別名による指定で行う。会話ごとに保つ内容と、送信の試行は、参照から作る文字列(DD-26)で見分ける。成立した会話と、成立していない会話は、識別名が同じでも、別のものとする。
-- C-41(ADR-048「成立していない会話が、成立したとき」): 成立していない会話が、成立したことを、次で知る。(1) その会話からの送信の完了の応答。(2) どの経路で届いたメッセージでも、`own` が真で、送信の識別子が、その会話に保っている送信と一致するもの。(3) 相手の最初のメッセージの配信、一覧の項目、識別名による指定の操作(相手の特定、履歴)の応答のうち、相手の識別名が、その会話の識別名と一致するもの(DD-10。成立していない会話だけを対象にする)。知った時点で、開いている会話であれば、参照を、届いた会話の識別子にし、保っている内容を移し(DD-26)、届いたプロフィールを、`peerProfiles` に入れる(番号を持たなければ、DD-25)。開いていない会話であれば、保っている内容だけを移す。
-- C-42(PF-09〜PF-11、PF-17、ADR-049): 本人のプロフィール(`session.user`)と、相手のプロフィール(`peerProfiles`)は、どの経路で届いたものも、`newerProfile` で、番号が大きい場合にだけ採る。本人は、ログインの応答、ログイン状態を確かめる応答、受信の開始の知らせ、保存の完了の応答、本人のプロフィールの変更の配信で、相手は、一覧の応答、履歴の応答、メッセージの配信、相手のプロフィールの変更の配信、相手の特定の応答(成立している場合)で届く。一覧と会話にない会話の分も、保持する。切断している間も、届いたもの(取得の応答)は、採る。ログイン状態の終わりで捨て、保存の仕組みには、置かない。
+- C-41(ADR-048「成立していない会話が、成立したとき」): 成立していない会話が、成立したことを、次で知る。(1) その会話からの送信の完了の応答。(2) どの経路で届いたメッセージでも、`own` が真で、送信の識別子が、その会話に保っている送信と一致するもの。(3) 端末が、成立した会話として、まだ知らない会話の識別子を運ぶもの(相手のメッセージの配信、一覧の項目、識別名による指定の操作〈相手の特定、履歴〉の応答)のうち、相手の識別名が、その会話の識別名と一致するもの(DD-10。成立していない会話だけを対象にする)。既に知っている識別子(一覧の項目、開いている会話、`peerProfiles` にあるもの)を運ぶものは、識別名が一致しても、対象にしない。変更の前に読まれた応答が遅れて届いた場合に、既にある会話を、同じ識別名の、成立していない会話に対応付けないためである(PF-14)。最初の配信を受け損ねた端末も、2通目以降の配信で知る。知った時点で、開いている会話であれば、参照を、届いた会話の識別子にし、保っている内容を移し(DD-26)、届いたプロフィールを、`peerProfiles` に入れる(番号を持たなければ、DD-25)。開いていない会話であれば、保っている内容だけを移す。
+- C-42(PF-09〜PF-11、PF-17、ADR-049): 本人のプロフィール(`session.user`)と、相手のプロフィール(`peerProfiles`)は、どの経路で届いたものも、`newerProfile` で、番号が大きい場合にだけ採る。本人は、ログインの応答、ログイン状態を確かめる応答、受信の開始の知らせ、保存の完了の応答、本人のプロフィールの変更の配信で、相手は、一覧の応答、履歴の応答、メッセージの配信、相手のプロフィールの変更の配信、相手の特定の応答(成立している場合)で届く。一覧と会話にない会話の分も、保持する。切断している間も、届いたもの(利用者の操作による取得の応答)は、採る。取得を行わない間は、変えない(仕様「切断と復帰」の「示したまま」を、操作なしには変えない、と読む。「レビューで確かめたい事項」9)。ログイン状態の終わりで捨て、保存の仕組みには、置かない。
 - C-43(PF-01、PF-02、PF-04、PF-05、DD-02): `saveProfile(changes)` は、結果を待つ間、重ねて行わない。完了で、応答のプロフィールを、C-42 で採り、完了したことを示す。拒否では、理由と、正しくない項目を示す(識別名が使われていることは、`handle_taken`)。完了できなかった場合は、できなかったことを示し、本人のプロフィールは、変えない。
 - C-1: ログイン状態の終わりで、`peerProfiles` も捨てる。
 - C-2、C-30: 履歴の取得、復帰の取得は、C-40 の指定で行う。成立していない会話の履歴の応答が、会話を運べば、C-41 による。
@@ -305,7 +309,7 @@
 | `catalogKeys.ts` | 保存の拒否と、エラーのキー |
 | `screenTexts.test.tsx` | 加えた状態(保存の拒否、完了)を、状態の一覧に加える |
 
-入力欄の `autocomplete` は、識別名を `username`、表示名を `nickname` とします(登録の完了の画面と同じ)。フォームには、`noValidate` を付けます。
+入力欄の `autocomplete` は、識別名を `off`(`autoCapitalize="none"`、`spellCheck={false}` を併せて付ける)、表示名を `nickname` とします(登録の完了の画面と同じ。`username` は、ログインの画面の、連絡先の入力欄に付いており、識別名に付けると、ブラウザが、識別名を、ログインの名前として保存しうる)。フォームには、`noValidate` を付けます。
 
 ## 7. 文言
 
@@ -320,11 +324,9 @@
 | `profile.invalidFieldsLabel` | 正しくない項目 | Invalid fields |
 | `profile.error.invalidFields` | 入力が正しくありません。次の項目を、直してください。 | Some input is invalid. Please correct the following fields. |
 | `profile.error.handleTaken` | この識別名は、使われています。別の識別名を入力してください。 | This handle is already taken. Enter a different handle. |
-| `profile.error.rateLimited` | 回数の上限を超えました。時間をおいて、やり直してください。 | Too many attempts. Please wait a while and try again. |
-| `profile.error.failed` | 完了できませんでした。時間をおいて、やり直してください。 | The operation could not be completed. Please wait a while and try again. |
-| `profile.error.rejected` | 保存が、拒否されました。 | Saving was rejected. |
 
 - 入力欄の名前と規則は、既存のキー(`field.handle.label`、`field.handle.rule`、`field.displayName.label`、`field.displayName.rule`)を使う。正しくない項目の一覧は、項目の名前のキーで示す(登録の完了の画面と同じ形)。
+- 上限、完了できなかったこと、そのほかの拒否は、既存の `account.error.rateLimited`、`account.error.failed`、`account.error.rejected` を、`accountCommonErrorKey` を通して使う(`catalogs.md`「書き方」。アカウントの画面の、ほかのフォームと同じ)。加えるキーは、`profile.error.invalidFields` と `profile.error.handleTaken` だけである。
 - 拒否の区別(正しくない項目、識別名が使われていること、上限)は、どちらの言語でも、区別する(PF-19)。
 - 文言は、値を示さない(上限の値を示さない。仕様「上限」)。
 
@@ -356,13 +358,14 @@
 | PF-08 | `cmd/server`、application | carol の接続に、何も届かないこと(既存の、配信がないことを確かめる待ち方)。以前の識別名の、特定、履歴、送信の拒否が、存在しない利用者と同じ応答であること。application は、成立していない会話の操作が、識別名による指定であること |
 | PF-09 | `cmd/server`、application、ui | 本人のすべての接続と、bob の接続に、`ProfileEvent` が届くこと(本人のものは `conversationId` を持たず、bob のものは持つ)。application は、開いている会話、一覧、示しているメッセージの送信者、本人の表示が改まること。ui は、送信者の表示名が、保持するプロフィールから引かれること |
 | PF-10 | `cmd/server` | 変更の後の、一覧、一覧の続き、履歴、遡る取得、相手の特定、ログイン状態を確かめる応答が、変更後のプロフィールと番号を運ぶこと |
-| PF-11 | application、usecase、`cmd/server` | application: 番号の大小による採否を、経路の組と順を変えて(一覧と配信、履歴と配信、配信どうし、一覧にない会話への変更の後の配信)。usecase: 成立のときの読み直し(DD-05)。`cmd/server`: 宛先を読めなかった場合に、保存が完了すること(既存の `withReader`)。成立の前に表示名を変えた場合の、carol の端末の表示。識別名の、大文字と小文字だけの変更の後の成立は、「レビューで確かめたい事項」1 の判断の後に加える |
+| PF-11 | application、usecase、`cmd/server` | application: 番号の大小による採否を、経路の組と順を変えて(一覧と配信、履歴と配信、配信どうし、一覧にない会話への変更の後の配信)。usecase: 成立のときの読み直し(DD-05)。`cmd/server`: 宛先を読めなかった場合に、保存が完了すること(既存の `withReader`)。会話の成立のときの読み直しに失敗した場合に、送信が完了し、`reload participants` が記録されること(既存の `withUsers`)。成立の前に表示名を変えた場合の、carol の端末の表示。識別名の、大文字と小文字だけの変更の後の成立は、「レビューで確かめたい事項」1 の判断の後に加える |
+| PF-11、PF-14、PF-25(RC-10、RC-15〜RC-17)。成立していない会話が、成立したとき(C-41) | application | 3つの経路(送信の完了の応答、送信の識別子が一致する、自分のメッセージ、相手のメッセージの配信・一覧の項目・識別名による指定の応答)のそれぞれで、成立を知ること。保っている内容と、送信の試行(送信中のものを含む)が、`h:` から `c:` へ移り、成立の後に届いた完了と時間切れが、移した先に反映されること。番号 0 のプロフィールが、番号を持つプロフィールに置き換わること。既に知っている会話の識別子を運ぶものが、同じ識別名の、成立していない会話に対応付かないこと |
 | PF-12 | `cmd/server`、wsdelivery、通信の形式の確認 | 配信と応答の、厳密な復号(既存の手段)で、項目が、定めた通りであること。ログイン状態が無効になった端末に届かないこと。会話の識別子を、参加者でない接続と応答が持たないこと |
 | PF-13 | `cmd/server`、application | 識別名の変更の後の、識別子による指定の操作(相手の特定の上限に達している間を含む)。dave が以前の識別名を使い始めた後に、bob の識別子による指定の送信が、alice に届き、dave に届かないこと。application は、変更を受け取る前の端末の操作が、識別子による指定であること |
 | PF-14 | application、`cmd/server` | application: 保っている内容、プレゼンス、プロフィールが、会話の識別子で保持され、dave との会話(識別名で開いたもの、配信で成立したもの)に、示されず、送られないこと。dave からの配信、プレゼンス、プロフィールの変更が、alice との会話の表示を改めないこと。`cmd/server`: プレゼンスの配信が、会話の識別子を運ぶこと |
 | PF-15 | application、`cmd/server` | application: 本人の識別名が古いままの端末で、`own` による判定と、RC-10、RC-15 の対応付け。`cmd/server`: `own` が、要求した利用者と、届ける相手ごとに、正しいこと(完了の応答、履歴、配信を比べる、既存のテストを改める) |
 | PF-16 | `cmd/server`、usecase、domain | 参加者でない会話と、存在しない会話の応答が同じであり、前者だけが `authorization_denied` として記録されること。形式が正しくない識別子(保管先の問い合わせの中で意味を持つ文字、大文字、長さ)が、`invalid_input` であること。上限に数えないこと。domain は、`ParseConversationID` の境界 |
-| PF-17 | application、`cmd/server` | application: 切断中は、表示を変えず、復帰の取得の応答と、知らせで合うこと。復帰の取得を完了できなかった場合に、切断の表示が除かれないこと(既存の扱い)。`cmd/server`: 知らせが、登録の後に読んだ本人のプロフィールを運ぶこと |
+| PF-17 | application、`cmd/server` | application: 切断中は、取得を行わない間は、表示を変えず、復帰の取得の応答と、知らせで合うこと。切断中に、利用者の操作で取得した応答のプロフィールは、採ること(C-42)。復帰の取得を完了できなかった場合に、切断の表示が除かれないこと(既存の扱い)。`cmd/server`: 知らせが、登録の後に読んだ本人のプロフィールを運ぶこと |
 | PF-18 | `cmd/server`、`config_test.go`、usecase | 上限までと、超えた後と、時間が過ぎた後。設定の値、既定値、正の値でない設定。使われている識別名への保存が数えられ、規則を満たさない保存が数えられないこと。上限に達している間の、2つの応答が同じであること。bob の保存を妨げないこと |
 | PF-19 | ui(`screenTexts.test.tsx`、`language.test.tsx`)、`make check-catalogs` | 加えた画面の、すべての文字の出どころ。表示言語を選び直しても、入力中の内容が保たれること |
 | PF-20 | ui、`cmd/server` | 表示名に、画面の構造と、保管先の問い合わせの中で意味を持つ文字を含めて保存し、そのまま返り、ui で、文字として示されること |
@@ -383,11 +386,11 @@
 | # | 手順 | 内容 |
 |---|---|---|
 | 0 | 事前の確認 | 本書を書く中で、確かめたこと(2026-12-05)。(1) 生成したコード(oapi-codegen の std-http の出力)は、パスの指定を、`r.PathValue` で取り出し、`Type: "string"`、`Format: ""` で、値を確かめずに渡す(`/api/direct-conversations/{peer}/messages` で読んだ)。`format` を付けない文字列のパスは、同じ扱いになる見込みである。実装の中で確かめること。(2) oapi-codegen が、`PATCH` の操作を、std-http の経路に生成し、openapi-typescript が、`ServerEvent` の種類の追加と、省いてよい `conversationId` を、型にすること。(3) `UpdateUserProfile` の文(省いた項目を保つ形、変更がある場合だけの条件、`RETURNING`)を、sqlc が生成でき、ADR-049 の Context の表の1〜2行目と同じ結果になること。(4) 識別名の一意性への違反が、`users_handle_key`(一意の索引)の名前で返り、既存の `isUniqueViolation` が、`ErrHandleTaken` に置き換えること(登録の完了と同じ判定である)。(5) 一方の置き換えを止めておくテスト(DD-05)が、条件の「変更がある場合だけ」を外すと、PF-04 の番号のテストで失敗すること(1度、外して確かめ、戻す)。(6) 履歴の取得が、識別子による指定で、索引の順に、1回分だけを読むこと(`TestQueries_ReadBoundedRows` に、`FindEstablishedConversation` を加える) |
-| 1 | サーバー: domain と保管 | `User.ProfileRevision`、`DirectPeer`、`ProfileEdit`、`ParseConversationID`、上限と出来事の種類。マイグレーション、問い合わせ、`postgres`(`ReplaceProfile`、`FindConversation`、`ListDirectPeers` の形)。ポートの形を改め、usecase と、テスト用の実装を、形だけ合わせる(`PresenceAnnouncer` の読み取りを除く。DD-06)。`wsdelivery` は、この手順では、宛先の会話の識別子を、まだ運ばない |
-| 2 | 通信の形式と、届ける内容 | `api/openapi.yaml`(3 の、スキーマの変更と、識別子による指定の2つの操作。保存の操作は、手順3)。usecase の出力(5.1)、`conversationResolver`、`ReadConversation`、`SendToConversation`、成立のときの読み直し、`Accept` の出力。`httpapi`、`wsaccept`、`wsdelivery`(`own`、`peer`、会話の識別子)。`cmd/server` の既存のテストの読み替えと、PF-10、PF-12〜PF-17 のテスト。クライアント: `wire.ts`、`httpChatApi.ts`、`httpAuthApi.ts`、`webSocketRealtime.ts`、ポートの形、`model.ts`、`profiles.ts`、`conversations.ts`、`messages.ts`、`chatApp.ts`(C-40〜C-42 と、改める規則)、ui(一覧、会話、メッセージ、`App.tsx`)、テスト用の実装と、既存のテストの読み替え。`make e2e` |
+| 1 | サーバー: domain と保管 | `User.ProfileRevision`、`DirectPeer`、`ProfileEdit`、`ParseConversationID`、上限と出来事の種類。マイグレーション、問い合わせ、`postgres`(`ReplaceProfile`、`FindConversation`、`ListDirectPeers` の形)。ポートの形を改め、usecase と、テスト用の実装を、形だけ合わせる。`PresenceDelivery.Announce` は、この手順では、宛先の型(`[]domain.DirectPeer`)だけを改め、subject は、`domain.User` のままとする(通信の形式の `Presence` が、手順2まで `handle` を持つため。`PresenceAnnouncer` の読み取りも、まだ除かない)。`wsdelivery` は、この手順では、宛先の会話の識別子を、まだ運ばない |
+| 2 | 通信の形式と、届ける内容 | `api/openapi.yaml`(3 の、スキーマの変更と、識別子による指定の2つの操作。保存の操作は、手順3)。usecase の出力(5.1)、`conversationResolver`、`ReadConversation`、`SendToConversation`、成立のときの読み直し、`Accept` の出力。`httpapi`、`wsaccept`、`wsdelivery`(`own`、`peer`、会話の識別子)。`PresenceDelivery.Announce` の subject を、利用者の識別子にし、`PresenceAnnouncer` の利用者の読み取りを除く(DD-06。`Presence` から `handle` を除くのと、同じ手順で行う)。`cmd/server` の既存のテストの読み替えと、PF-10、PF-12〜PF-17 のテスト。クライアント: `wire.ts`、`httpChatApi.ts`、`httpAuthApi.ts`、`webSocketRealtime.ts`、ポートの形、`model.ts`、`profiles.ts`、`conversations.ts`、`messages.ts`、`chatApp.ts`(C-40〜C-42 と、改める規則)、ui(一覧、会話、メッセージ、`App.tsx`)、テスト用の実装と、既存のテストの読み替え。`make e2e` |
 | 3 | 保存 | 通信の形式(保存の操作と、`ProfileEvent`)、`ProfileDelivery` と `Hub` の実装、`ProfileEditor`、上限の設定、`httpapi`、組み立て。クライアント: `AccountApi.saveProfile`、`onProfile`、C-43、C-36、`ProfileForm.tsx`、`AccountPanel.tsx`、文言、`catalogKeys.ts`、`screenTexts.test.tsx` |
 | 4 | E2Eテスト | 9 の経路。`make e2e` |
-| 5 | 文書 | 11 のうち、実装とともに直すもの(取得する個人データの一覧、手順書の設定、`.env.example`、E2Eテストのサーバーの上限の設定) |
+| 5 | 文書 | 11 のうち、実装とともに直すもの(アーキテクチャ概要、置き場所ごとの指示、取得する個人データの一覧、手順書の設定、`.env.example`、E2Eテストのサーバーの上限の設定) |
 
 手順2は、大きくなります。通信の形式の変更(メッセージ、一覧、プレゼンス、ログイン状態)は、既存の操作の応答を変え、サーバーとクライアントの、どちらか一方だけを変えた状態では、`make check` か `make e2e` が通らないためです(DD-30)。手順2の中は、サーバー、クライアントの adapter、application、ui の順に進め、`make check` は、手順2の終わりで通します。
 
