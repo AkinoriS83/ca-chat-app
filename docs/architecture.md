@@ -69,6 +69,7 @@ docs/                            文書
 scripts/                         Makefile から呼ぶ手順。動作検証のデータを用意する手順(seed-dev-data.sh と、その SQL。ADR-033)。よく使われる秘密の一覧を取り出す手順(extract-common-secrets)。CIで .env を作る手順(ci-env.sh)。文言の一式の検査(check-catalogs.go)と、その見本(check-catalogs-samples/)
 .github/workflows/ci.yml         PRでの検査とテストの自動実行(GitHub Actions)
 .claude/rules/                   AIへの、置き場所ごとの指示(該当するファイルを読み書きしたときに、読み込まれる)。文言の書き方と、用語の対訳は、catalogs.md
+.claude/skills/slice/            AIへの、開発の流れの、セクションごとの指示(開発者が、/slice で呼んだときに、読み込まれる)
 compose.yaml  Makefile  .env.example  CLAUDE.md  README.md
 ```
 
