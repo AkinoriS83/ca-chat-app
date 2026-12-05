@@ -63,7 +63,8 @@ func (r *ContactChangeRequester) Request(ctx context.Context, in RequestContactC
 	}
 	a.record(ctx, domain.EventContactChangeRequested)
 
-	// 以前の申し込みを消してから、預ける。預けられなかった場合、以前の申し込みは、消えたままである(DD-29)。
+	// 以前の申し込みを消してから、預ける。預けられなかった場合、以前の申し込みは、消えたままである。
+	// 逆の順では、消すことに失敗した場合に、完了できなかったことを示した後に、案内が届く(ADR-043 の表の順)。
 	if err := r.changes.Discard(ctx, user.ID); err != nil {
 		return err
 	}

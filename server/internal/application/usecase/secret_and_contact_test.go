@@ -57,7 +57,7 @@ func TestRequestSecretReset_Rejections(t *testing.T) {
 	requireEvents(t, w.events, domain.EventLimitExceeded)
 }
 
-// ADR-043、DD-10: 預かる数が上限に達していれば、完了できなかったことを返す。受け付けたことは、記録済みである。
+// ADR-043: 預かる数が上限に達していれば、完了できなかったことを返す。受け付けたことは、記録済みである。
 func TestRequestSecretReset_QueueFull(t *testing.T) {
 	w := newWorld()
 	w.pending.capacity = 0
@@ -103,7 +103,7 @@ func TestCompleteSecretReset_Completes(t *testing.T) {
 	if w.sessions.created != 0 {
 		t.Fatal("ログイン状態を、与えた")
 	}
-	// 秘密の計算は、現在の秘密との照合と、保管する形への計算の2回である(DD-26)。
+	// 秘密の計算は、現在の秘密との照合と、保管する形への計算の2回である(SC-D4)。
 	if w.hasher.verifies != 1 || w.hasher.hashes != 1 || w.hasher.hashedDuring {
 		t.Fatalf("秘密の計算が違う: %d, %d, %v", w.hasher.verifies, w.hasher.hashes, w.hasher.hashedDuring)
 	}
@@ -161,7 +161,7 @@ func TestCompleteSecretReset_ConsumedAfterCheck(t *testing.T) {
 	}
 }
 
-// DD-31: 確定の後に、ログインの計数を戻せなかった場合も、完了とする。手順の名前で記録する。
+// ADR-044 の Consequences: 確定の後に、ログインの計数を戻せなかった場合も、完了とする。手順の名前で記録する。
 func TestCompleteSecretReset_ResetFailureAfterCommit(t *testing.T) {
 	w := newWorld()
 	w.placeAliceReset("reset-credential")
@@ -249,7 +249,7 @@ func TestChangeSecret_Rejections(t *testing.T) {
 	}
 }
 
-// SC-08、DD-15: 確かめた後に、操作したログイン状態が無効になっていれば、認証の拒否である。保管した秘密が、確かめ直しに
+// SC-08、ADR-044: 確かめた後に、操作したログイン状態が無効になっていれば、認証の拒否である。保管した秘密が、確かめ直しに
 // 使った値でなくなっていれば、現在の秘密が違う拒否であり、確かめ直しの失敗には、数えない。どちらも、置き換えない。
 func TestChangeSecret_PremiseBrokenInTransaction(t *testing.T) {
 	t.Run("ログイン状態", func(t *testing.T) {
@@ -276,6 +276,42 @@ func TestChangeSecret_PremiseBrokenInTransaction(t *testing.T) {
 		}
 		requireEvents(t, w.events)
 	})
+}
+
+// SC-06、SC-13: 本人の識別名と同じ秘密(大文字と小文字だけが異なるものを含む)は、再設定の完了でも、秘密の変更でも、
+// 規則を満たさない。識別名は、長さの規則を満たす秘密になりうる、15文字以上のものを使う。他の利用者の識別名と
+// 同じ秘密は、受け付ける(比べるのは、本人の識別名である)。
+func TestNewSecret_SameAsOwnHandleIsRejected(t *testing.T) {
+	const longHandle = "Alice_Long_Handle_15" // 20文字
+	const otherHandle = "Other_Long_Handle_15"
+	ctx := context.Background()
+	withLongHandle := func() *world {
+		w := newWorld().loginAll()
+		account := w.users.accounts[aliceContact]
+		account.user = testUser(string(alice.ID), longHandle, "Alice")
+		w.users.accounts[aliceContact] = account
+		return w
+	}
+
+	for _, secret := range []string{longHandle, "alice_long_handle_15", "ALICE_LONG_HANDLE_15"} {
+		w := withLongHandle()
+		w.placeAliceReset("reset-credential")
+		requireInvalidFields(t, w.secretResetCompleter().Complete(ctx, CompleteSecretResetInput{Credential: "reset-credential", Secret: secret, Source: source}), FieldSecret)
+		requireInvalidFields(t, w.secretChanger().Change(ctx, ChangeSecretInput{Actor: as("alice"), Source: source, CurrentSecret: aliceSecret, Secret: secret}), FieldSecret)
+		if w.users.accounts[aliceContact].secret != fakeHashOf(aliceSecret) {
+			t.Fatalf("拒否で、秘密が変わった: %q", secret)
+		}
+	}
+
+	w := withLongHandle()
+	w.placeAliceReset("reset-credential")
+	if err := w.secretResetCompleter().Complete(ctx, CompleteSecretResetInput{Credential: "reset-credential", Secret: otherHandle, Source: source}); err != nil {
+		t.Fatalf("他の識別名と同じ秘密での、再設定の完了が、拒否された: %v", err)
+	}
+	w = withLongHandle()
+	if err := w.secretChanger().Change(ctx, ChangeSecretInput{Actor: as("alice"), Source: source, CurrentSecret: aliceSecret, Secret: otherHandle}); err != nil {
+		t.Fatalf("他の識別名と同じ秘密での、秘密の変更が、拒否された: %v", err)
+	}
 }
 
 // ---- 本人の連絡先 ----
@@ -357,7 +393,7 @@ func TestRequestContactChange_Rejections(t *testing.T) {
 	}
 }
 
-// DD-29: 預けられなかった場合は、完了できなかったことを返す。以前の申し込みは、消えたままである。
+// ADR-043: 預けられなかった場合は、完了できなかったことを返す。以前の申し込みは、消えたままである。
 func TestRequestContactChange_QueueFull(t *testing.T) {
 	w := newWorld().loginAll()
 	w.putAliceChange("previous", "previous@example.com")

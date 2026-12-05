@@ -13,7 +13,7 @@ import (
 var errAccountMissing = errors.New("usecase: account missing")
 
 // Reauthenticator は、確かめ直し(ログイン済みの利用者が、現在の秘密の照合によって、本人であることを確かめ直すこと。
-// SC-D6)の手順である(DD-24)。main が1つ作り、秘密の変更と、連絡先の変更の申し込みのユースケースに渡す。
+// SC-D6)の手順である。main が1つ作り、秘密の変更と、連絡先の変更の申し込みのユースケースに渡す。
 // 2つの操作は、同じ計数を使う(SC-14)。手順は、公開しない。adapter からは、呼べない(SessionGate と同じ持ち方)。
 type Reauthenticator struct {
 	users   port.UserDirectory
@@ -30,9 +30,10 @@ func NewReauthenticator(users port.UserDirectory, hasher port.SecretHasher, limi
 
 // reauthenticate は、利用者の、現在の秘密を照合し、読んだ本人(利用者、連絡先、保管した秘密)を返す。
 //
-// 照合の前に、失敗として数え、成功したときに、0に戻す(DD-25。ログインの、連絡先ごとの計数と同じ形)。上限に
-// 達していれば、照合を行わずに、RateLimited で拒否する。入力は、規則で検証しない。規則を満たさない入力は、
-// 保管した秘密と一致しない(仕様「確かめ直し」)。照合に失敗すれば、CurrentSecretMismatch で拒否する。
+// 照合の前に、失敗として数え、成功したときに、0に戻す(ログインの、連絡先ごとの計数と同じ形。確かめることと
+// 数えることを分けると、同時の要求が、上限を超えて、照合に進む)。上限に達していれば、照合を行わずに、
+// RateLimited で拒否する。入力は、規則で検証しない。規則を満たさない入力は、保管した秘密と一致しない
+// (仕様「確かめ直し」)。照合に失敗すれば、CurrentSecretMismatch で拒否する。
 func (r *Reauthenticator) reauthenticate(ctx context.Context, a *attempt, user domain.UserID, currentSecret string) (domain.Account, error) {
 	limit := r.rules.ReauthenticationFailureByUser(user)
 	exceeded, admitted, err := r.limiter.Admit(ctx, r.clock.Now(), limit)

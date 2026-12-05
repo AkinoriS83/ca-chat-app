@@ -13,7 +13,7 @@ type Props = {
 }
 
 /**
- * 秘密の再設定の申し込み。連絡先だけを入力する(UC-04 基本フロー 1〜2。DD-01)。
+ * 秘密の再設定の申し込み。連絡先だけを入力する(UC-04 基本フロー 1〜2)。
  * 完了で、案内を送ったことを示す。連絡先が登録されているかどうかは、示さない(SC-02)。
  */
 export function SecretResetRequestForm({ pending, error, notice, onRequest, onShowLogin }: Props) {

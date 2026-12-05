@@ -146,7 +146,7 @@ describe('アカウントの画面(C-36)', () => {
     expect(t.account.contactCalls).toHaveLength(2)
   })
 
-  it('DD-21: 取得できなかった場合は、そのことを示し、取得し直せる。会話を開く操作は、表示を閉じる', async () => {
+  it('C-36: 取得できなかった場合は、そのことを示し、取得し直せる。会話を開く操作は、表示を閉じる', async () => {
     const t = setup()
     await t.signIn()
     t.app.openAccount()
@@ -271,7 +271,7 @@ describe('連絡先の変更の確認(C-39、C-13、C-15)', () => {
     expect(t.state().view).toBe('settings')
   })
 
-  it('SC-16、DD-03: ログインしていなければ、ログインが要ることを示す。ログインの後に、確認を続ける画面を示す。拒否の後、資格を保ったまま、別の利用者でログインし直して、完了できる', async () => {
+  it('SC-16、C-39: ログインしていなければ、ログインが要ることを示す。ログインの後に、確認を続ける画面を示す。拒否の後、資格を保ったまま、別の利用者でログインし直して、完了できる', async () => {
     const t = setup(changeEntry)
     await t.signedOut()
     expect(t.session()).toMatchObject({ screen: 'login', notice: 'contactChangeLoginRequired' })

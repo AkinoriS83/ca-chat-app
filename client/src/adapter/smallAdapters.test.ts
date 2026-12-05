@@ -48,7 +48,7 @@ describe('LocationEntryLink(RL-33)', () => {
     }
   })
 
-  // DD-18: 3種類の印を見分け、種類とともに返す。
+  // ADR-045: 3種類の印を見分け、種類とともに返す。
   it('再設定と、連絡先の変更の資格を、種類とともに読み取る', () => {
     history.replaceState(null, '', '/#secret-reset=Reset-1')
     expect(entryLink().takeEntryCredential()).toEqual({ kind: 'secretReset', credential: 'Reset-1' })

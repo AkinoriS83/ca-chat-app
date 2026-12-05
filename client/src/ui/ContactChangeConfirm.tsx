@@ -9,7 +9,7 @@ type Props = {
 }
 
 /**
- * 確認を続ける画面(DD-04)。案内を受け取った連絡先を、このアカウントの連絡先にすることを示し、完了の操作と、
+ * 確認を続ける画面(C-39)。案内を受け取った連絡先を、このアカウントの連絡先にすることを示し、完了の操作と、
  * 「やめる」を置く。新しい連絡先は、示さない(SC-D11、SC-23)。
  */
 export function ContactChangeConfirm({ action, onComplete, onCancel }: Props) {

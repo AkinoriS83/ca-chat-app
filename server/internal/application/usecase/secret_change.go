@@ -8,7 +8,7 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
 )
 
-// 置き換えのトランザクションの中で、応答の前に確かめた前提が、成り立たなくなっていたことを示す(ADR-044、DD-15)。
+// 置き換えのトランザクションの中で、応答の前に確かめた前提が、成り立たなくなっていたことを示す(ADR-044)。
 var (
 	// errSessionGone は、操作したログイン状態が、有効でなくなっていたことを示す。
 	errSessionGone = errors.New("usecase: session no longer valid")
@@ -53,7 +53,7 @@ func (c *SecretChanger) Change(ctx context.Context, in ChangeSecretInput) (err e
 		return err
 	}
 
-	// 新しい秘密の規則。現在の秘密と同じかどうかは、照合に成功した入力との比較で確かめる(DD-26)。
+	// 新しい秘密の規則。現在の秘密と同じかどうかは、照合に成功した入力との比較で確かめる(SC-D4)。
 	secret, err := domain.NewSecret(in.Secret, account.Contact, account.User.Handle.String())
 	if err != nil || c.commonSecrets.Contains(secret) || in.Secret == in.CurrentSecret {
 		return rejectedFields(FieldSecret)
@@ -95,7 +95,7 @@ func (c *SecretChanger) Change(ctx context.Context, in ChangeSecretInput) (err e
 		a.record(ctx, domain.EventAuthenticationRejected)
 		return rejected(Unauthenticated)
 	case errors.Is(err, errSecretReplaced):
-		// 入力した秘密は、もう、現在の秘密でない。確かめ直しの失敗には、数えない(照合には、成功している。DD-15)。
+		// 入力した秘密は、もう、現在の秘密でない。確かめ直しの失敗には、数えない(照合には、成功している)。
 		return rejected(CurrentSecretMismatch)
 	case err != nil:
 		return err

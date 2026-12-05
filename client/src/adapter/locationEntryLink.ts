@@ -2,7 +2,7 @@ import type { EntryCredential } from '../application/model'
 import type { EntryLink } from '../application/port/entryLink'
 
 /**
- * 案内のアドレスの、# より後の、資格の前に置く部分(ADR-045、DD-18)。種類ごとに異なる。
+ * 案内のアドレスの、# より後の、資格の前に置く部分(ADR-045)。種類ごとに異なる。
  * サーバー(smtpmail)が、案内に載せる形と、同じ値を持つ。食い違いは、E2Eテストが検出する。
  */
 const fragments: readonly { prefix: string; kind: EntryCredential['kind'] }[] = [

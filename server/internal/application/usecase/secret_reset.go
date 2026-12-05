@@ -13,7 +13,7 @@ import (
 var errNoticeQueueFull = errors.New("usecase: pending notices full")
 
 // resetLoginFailuresOperation は、再設定の完了の後に、ログインの計数を戻す手順が、エラーになった場合に、
-// 記録する操作の名前である(DD-31)。
+// 記録する操作の名前である(ADR-044 の Consequences)。
 const resetLoginFailuresOperation = "reset login failures"
 
 // SecretResetRequester は、「秘密の再設定を申し込む」ユースケースである(UC-04 基本フロー 1〜2、A1、A2)。
@@ -121,7 +121,7 @@ func (c *SecretResetCompleter) Complete(ctx context.Context, in CompleteSecretRe
 	if err != nil || c.commonSecrets.Contains(secret) {
 		return rejectedFields(FieldSecret)
 	}
-	// 現在の秘密と同じものは、受け付けない。照合は、秘密の計算を1回行うため、ほかの規則を満たした後に行う(DD-26)。
+	// 現在の秘密と同じものは、受け付けない。照合は、秘密の計算を1回行うため、ほかの規則を満たした後に行う(SC-D4)。
 	same, err := c.hasher.Verify(ctx, secret.Expose(), account.Secret)
 	if err != nil {
 		return err
@@ -164,7 +164,7 @@ func (c *SecretResetCompleter) Complete(ctx context.Context, in CompleteSecretRe
 		return err
 	}
 
-	// 確定の後に行う手順は、エラーになっても、操作を完了とする(DD-31)。
+	// 確定の後に行う手順は、エラーになっても、操作を完了とする(ADR-044 の Consequences)。
 	closeSessions(ctx, a, c.connections, c.announcer, revoked...)
 	// ログインの、連絡先ごとの計数を、0に戻す(SC-D5)。送信元ごとの計数は、戻さない。
 	if err := c.limiter.Reset(ctx, c.rules.LoginFailureByContact(account.Contact)); err != nil {

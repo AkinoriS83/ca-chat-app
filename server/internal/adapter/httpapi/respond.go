@@ -45,7 +45,7 @@ func statusOf(code openapi.ErrorCode) int {
 		return http.StatusBadRequest
 	case openapi.CurrentSecretMismatch:
 		// 401 は、ログイン状態が有効でないことと、ログインの照合の失敗に使う。確かめ直しの失敗では、ログイン状態は、
-		// 有効なままである(DD-28)。
+		// 有効なままである。クライアントは、code で判定する。
 		return http.StatusForbidden
 	case openapi.Unauthenticated, openapi.LoginFailed:
 		return http.StatusUnauthorized

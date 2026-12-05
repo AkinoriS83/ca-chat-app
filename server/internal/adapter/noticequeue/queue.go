@@ -1,7 +1,7 @@
 // Package noticequeue は、案内を待つ申し込みを、サーバーのメモリに預かる adapter である。port.PendingNotices を
 // 実装する(ADR-043)。
 //
-// 預かった申し込みは、1つのサーバーの中だけで保持する状態である(RL-39)。サーバーを止めると、失われる(DD-11)。
+// 預かった申し込みは、1つのサーバーの中だけで保持する状態である(RL-39)。サーバーを止めると、失われる(ADR-043 の Consequences)。
 // 時刻は、読まない(受け付けた時刻は、申し込みが運ぶ)。
 package noticequeue
 
@@ -13,7 +13,8 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
 )
 
-// Capacity は、預かる数の上限である(DD-10)。設定には、しない。
+// Capacity は、預かる数の上限である(ADR-043)。想定規模(利用者数十人)が、同じ1秒のうちに、1件ずつ申し込んでも
+// 収まる数として定めた(根拠となる計測は、ない)。設定には、しない。
 const Capacity = 100
 
 // Queue は、案内を待つ申し込みを、預かった順に持つ。

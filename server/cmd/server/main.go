@@ -101,7 +101,7 @@ func run(logger *slog.Logger) error {
 	go schedule.NewRunner(app.Housekeeper).Run(ctx)
 	go schedule.NewPresenceRunner(app.PresenceWatcher).Run(ctx)
 	// 案内を待つ申し込みについて、案内を送る手順を、1秒ごとに行う(ADR-043)。止めるときに、預かっている分は、
-	// 行わない(DD-11)。
+	// 行わない(失われる。ADR-043 の Consequences)。
 	go schedule.NewNoticeRunner(app.NoticeDispatcher).Run(ctx)
 
 	listener, err := net.Listen("tcp", cfg.ListenAddr)

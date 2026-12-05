@@ -63,6 +63,12 @@ export default defineConfig({
         LIMIT_LOGIN_FAILURE_PER_SOURCE: unlimited,
         LIMIT_PEER_LOOKUP_PER_USER: unlimited,
         LIMIT_MESSAGE_SEND_PER_USER: unlimited,
+        LIMIT_SECRET_RESET_REQUEST_PER_SOURCE: unlimited,
+        LIMIT_SECRET_RESET_REQUEST_PER_CONTACT: unlimited,
+        LIMIT_SECRET_RESET_COMPLETION_PER_SOURCE: unlimited,
+        LIMIT_REAUTHENTICATION_FAILURE_PER_USER: unlimited,
+        LIMIT_CONTACT_CHANGE_REQUEST_PER_USER: unlimited,
+        LIMIT_CONTACT_CHANGE_REQUEST_PER_CONTACT: unlimited,
       },
       // 起動は、サーバーが標準出力に出す、起動の記録で確かめる(下記)。
       wait: { stdout: /"msg":"server started"/ },

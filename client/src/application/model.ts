@@ -116,7 +116,7 @@ export type SignedOutNotice =
   | 'signupCompleted'
   | 'secretResetRequested'
   | 'secretResetCompleted'
-  /** 案内から開いた、連絡先の変更の確認を続けるには、ログインが要る(DD-03)。 */
+  /** 案内から開いた、連絡先の変更の確認を続けるには、ログインが要る(SC-16、C-13)。 */
   | 'contactChangeLoginRequired'
 
 /** ログイン状態。 */
@@ -166,7 +166,7 @@ export type Conversation = {
   catchUpRejection: RejectionCode | null
 }
 
-/** アカウントの画面の、1つの操作の状態(DD-33)。入力欄の内容は、ui の部品が持つ。 */
+/** アカウントの画面の、1つの操作の状態(C-36)。入力欄の内容は、ui の部品が持つ。 */
 export type AccountAction = {
   /** 結果を待っている。 */
   pending: boolean
@@ -184,7 +184,7 @@ export type AccountState = {
   view: 'closed' | 'settings' | 'contactChangeConfirm'
   /**
    * 本人の、現在の連絡先(SC-23)。settings を示している間だけ、値を持つ。取得できなかった場合は、「ない」とは
-   * 示さない(DD-21)。保存の仕組みには、置かない。
+   * 示さない(C-36)。保存の仕組みには、置かない。
    */
   contact: { status: 'loading' | 'loaded' | 'failed'; value: string | null }
   secretChange: AccountAction

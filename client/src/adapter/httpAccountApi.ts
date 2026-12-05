@@ -10,7 +10,7 @@ type ContactChangeRequest = components['schemas']['ContactChangeRequest']
 type WireCompleteContactChangeRequest = components['schemas']['CompleteContactChangeRequest']
 
 /**
- * 本人のアカウントの操作を、HTTP で行う(DD-32)。ログイン状態の識別子は、要求ヘッダーで添える(ADR-014)。
+ * 本人のアカウントの操作を、HTTP で行う(AccountApi の実装)。ログイン状態の識別子は、要求ヘッダーで添える(ADR-014)。
  * 秘密と資格は、要求の本文で送り、コンソールに出力しない。入力は、検証せず、整えずに送る。
  */
 export class HttpAccountApi implements AccountApi {

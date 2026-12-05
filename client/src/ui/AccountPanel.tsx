@@ -13,7 +13,7 @@ type Props = {
 }
 
 /**
- * アカウントの画面(DD-02)。右の列に、会話の代わりに示す。現在の連絡先、秘密の変更、連絡先の変更の申し込みを、
+ * アカウントの画面(C-36)。右の列に、会話の代わりに示す。現在の連絡先、秘密の変更、連絡先の変更の申し込みを、
  * この順に並べる。連絡先は、本人にだけ示す(SC-23)。確認を待っている連絡先は、示さない。
  */
 export function AccountPanel({ account, onClose, onRetryContact, onChangeSecret, onRequestContactChange }: Props) {
@@ -39,7 +39,7 @@ export function AccountPanel({ account, onClose, onRetryContact, onChangeSecret,
         {account.contact.status === 'loaded' && <p data-testid="own-contact">{account.contact.value}</p>}
         {account.contact.status === 'failed' && (
           <>
-            {/* 取得できなかった場合は、「ない」とは示さない(DD-21)。 */}
+            {/* 取得できなかった場合は、「ない」とは示さない(C-36)。 */}
             <p className="auth-error" role="alert">
               {t('ownContact.error.failed')}
             </p>
@@ -55,7 +55,7 @@ export function AccountPanel({ account, onClose, onRetryContact, onChangeSecret,
   )
 }
 
-/** 秘密の変更(UC-07)。入力欄の内容は、この部品が持ち、完了を示す状態になったときに、空にする(DD-33)。 */
+/** 秘密の変更(UC-07)。入力欄の内容は、この部品が持ち、完了を示す状態になったときに、空にする(秘密を、入力欄に残さない)。 */
 function SecretChangeForm({ account, onChange }: { account: AccountState; onChange: Props['onChangeSecret'] }) {
   const [currentSecret, setCurrentSecret] = useState('')
   const [secret, setSecret] = useState('')

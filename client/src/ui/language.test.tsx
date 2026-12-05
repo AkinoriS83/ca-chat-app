@@ -299,7 +299,7 @@ describe.each(displayLanguages)('表示言語を選ぶ(UC-36。最初の表示�
     expect(context.account.changeCalls[0]?.request).toMatchObject({ currentSecret: 'current passphrase', contact: 'new@example.com', displayLanguage: other })
     await happen(() => context.account.changeCalls[0]?.resolve({ kind: 'rejected', code: 'current_secret_mismatch', fields: [] }))
     expect(within(changeSection).getByRole('alert').textContent).toBe(o('account.error.currentSecretMismatch'))
-    // 拒否では、入力を保つ(DD-33)。
+    // 拒否では、入力を保つ。
     expect(within(changeSection).getByLabelText<HTMLInputElement>(o('field.newContact.label')).value).toBe('new@example.com')
     expect(screen.getByTestId('own-contact').textContent).toBe('alice@example.com')
   })

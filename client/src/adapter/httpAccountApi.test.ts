@@ -9,7 +9,7 @@ function jsonResponse(status: number, body: unknown): Response {
 
 const noContent = (): Response => new Response(null, { status: 204 })
 
-describe('HttpAccountApi と、再設定の操作(DD-32)', () => {
+describe('HttpAccountApi と、再設定の操作', () => {
   const fetchMock = vi.fn<typeof fetch>()
   const account = new HttpAccountApi()
   const auth = new HttpAuthApi()

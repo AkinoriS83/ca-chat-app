@@ -8,7 +8,7 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
 )
 
-// SC-08、DD-16: 照合の後に、秘密が置き換わっていた場合、ログイン状態は、作られず、照合の失敗と同じ拒否になる。
+// SC-08、ADR-044: 照合の後に、秘密が置き換わっていた場合、ログイン状態は、作られず、照合の失敗と同じ拒否になる。
 // 手順の順(照合、計数の戻し、それまでのログイン状態の無効化、作成)は、変えない(ADR-014)。
 func TestLogin_SecretReplacedAfterVerification(t *testing.T) {
 	w := newWorld()

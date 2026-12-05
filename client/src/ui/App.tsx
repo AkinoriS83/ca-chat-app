@@ -167,7 +167,7 @@ function Screen({ app, state }: ScreenProps) {
           />
         </div>
         {/*
-          アカウントの表示が開いている間は、右の列に、会話の代わりに示す(DD-02)。開いている会話の状態は、application が
+          アカウントの表示が開いている間は、右の列に、会話の代わりに示す。開いている会話の状態は、application が
           保つ(C-36)。
         */}
         {account.view === 'settings' ? (

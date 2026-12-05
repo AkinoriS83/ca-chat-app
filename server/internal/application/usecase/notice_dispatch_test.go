@@ -43,7 +43,7 @@ func TestDispatch_SecretReset(t *testing.T) {
 	}
 }
 
-// SC-03、SC-28、DD-13、DD-30: 案内を引き渡せなかった場合は、種類ごとの出来事と、完了できなかったことを、申し込みの
+// SC-03、SC-28、ADR-043: 案内を引き渡せなかった場合は、種類ごとの出来事と、完了できなかったことを、申し込みの
 // 送信元と、利用者とともに、操作の名前で記録する。1件の失敗で止めず、残りを続ける。
 func TestDispatch_NoticeFailureIsRecordedAndContinues(t *testing.T) {
 	w := newWorld()
@@ -71,7 +71,7 @@ func TestDispatch_NoticeFailureIsRecordedAndContinues(t *testing.T) {
 	}
 }
 
-// DD-13: 保管先の失敗は、完了できなかったこととして記録する。再設定の申し込みを置けなかった場合、利用者は、
+// ADR-043 の Consequences: 保管先の失敗は、完了できなかったこととして記録する。再設定の申し込みを置けなかった場合、利用者は、
 // 特定できていない。
 func TestDispatch_StoreFailure(t *testing.T) {
 	w := newWorld()
@@ -118,7 +118,7 @@ func TestDispatch_ContactChange(t *testing.T) {
 	requireEvents(t, w.events)
 }
 
-// DD-30: ctx が取り消された場合は、そこで終える。
+// ADR-043: ctx が取り消された場合は、そこで終える。
 func TestDispatch_StopsWhenCanceled(t *testing.T) {
 	w := newWorld()
 	w.pending.held = []domain.PendingNotice{pendingReset(aliceContact, domain.DisplayLanguageJapanese)}

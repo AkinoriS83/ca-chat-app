@@ -834,8 +834,8 @@ describe('切断からの復帰(RC-01、RC-05、RC-11、RC-15)', () => {
   })
 })
 
-describe('秘密と連絡先の画面(DD-01、DD-02、DD-04)', () => {
-  it('DD-01: ログインの画面から、再設定の申し込みの画面へ移り、申し込める。案内を送ったことが示される', async () => {
+describe('秘密と連絡先の画面(C-35、C-36、C-39)', () => {
+  it('C-35: ログインの画面から、再設定の申し込みの画面へ移り、申し込める。案内を送ったことが示される', async () => {
     const context = renderApp()
     await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedOut' }))
     fireEvent.click(screen.getByRole('button', { name: '秘密(パスワード)を忘れた場合' }))
@@ -847,7 +847,7 @@ describe('秘密と連絡先の画面(DD-01、DD-02、DD-04)', () => {
     expect(document.querySelector('form')?.noValidate).toBe(true)
   })
 
-  it('DD-02、SC-23: 見出しの「アカウント」で、右の列に、現在の連絡先と、2つのフォームを示す。閉じると、会話の列に戻る', async () => {
+  it('C-36、SC-23: 見出しの「アカウント」で、右の列に、現在の連絡先と、2つのフォームを示す。閉じると、会話の列に戻る', async () => {
     const context = renderApp()
     await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: sessionOf(alice) }))
     await happen(() => context.realtime.latest.listener.onReady([]))
@@ -865,7 +865,7 @@ describe('秘密と連絡先の画面(DD-01、DD-02、DD-04)', () => {
     expect(screen.getByText('会話を選ぶか、相手の識別名を入力して、探してください。')).toBeTruthy()
   })
 
-  it('DD-04: 案内から開くと、確認を続ける画面を示す。新しい連絡先は、示さない。完了で、変更したことを示す', async () => {
+  it('C-39、SC-23: 案内から開くと、確認を続ける画面を示す。新しい連絡先は、示さない。完了で、変更したことを示す', async () => {
     const context = renderApp({ kind: 'contactChange', credential: 'change-credential' })
     await happen(() => context.auth.sessionCalls[0]?.resolve({ kind: 'signedIn', session: sessionOf(alice) }))
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('連絡先(メールアドレス)の変更の確認')

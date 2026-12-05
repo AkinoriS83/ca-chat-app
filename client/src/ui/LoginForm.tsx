@@ -75,7 +75,7 @@ export function LoginForm({ pending, error, notice, onLogin, onShowSignupRequest
         <button type="button" className="link-button" disabled={pending} onClick={onShowSignupRequest}>
           {t('login.toSignupRequest')}
         </button>
-        {/* 秘密を忘れた人は、ログインの画面に居る(DD-01)。 */}
+        {/* 秘密を忘れた人は、ログインの画面に居るため、入口を、ここに置く。 */}
         <button type="button" className="link-button" disabled={pending} onClick={onShowSecretResetRequest}>
           {t('login.toSecretResetRequest')}
         </button>

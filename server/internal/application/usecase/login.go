@@ -90,7 +90,7 @@ func (l *Authenticator) Login(ctx context.Context, in LoginInput) (out LoginOutp
 		return LoginOutput{}, err
 	}
 	// 照合に使った、保管した秘密のままであれば、作る。照合の後に、秘密が置き換わっていれば、作られない(ADR-044)。
-	// 照合の失敗と同じ拒否とする(DD-16)。数えた分は、戻したままである。
+	// 照合の失敗と同じ拒否とする。数えた分は、戻したままである。
 	session, created, err := l.sessions.Create(ctx, credential, user.ID, stored, now.Add(domain.SessionLifetime))
 	if err != nil {
 		return LoginOutput{}, err

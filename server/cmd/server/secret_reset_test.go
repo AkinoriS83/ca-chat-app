@@ -207,6 +207,19 @@ func TestSecretReset_RevokesAllSessions(t *testing.T) {
 	}
 }
 
+// SC-07、PS-05: 猶予の間にある接続だけを持つ alice の、再設定が完了すると、猶予を確かめる操作を待たずに、bob の端末に、
+// オフラインが届く。
+func TestSecretReset_DuringGraceBringsOfflineWithoutWaiting(t *testing.T) {
+	s := presenceServer(t)
+	a := presetAccounts["alice"]
+	bobConn := s.connect("bob")
+	s.closeAndWait(s.connect("alice"))
+	bobConn.requirePresence("alice", true)
+
+	requireNoContent(t, s.completeReset(s.mustResetCredential(a.Contact), newAliceSecret))
+	bobConn.requirePresence("alice", false)
+}
+
 // SC-08: 無効化を完了できなかった再設定では、秘密は、以前のままである。
 func TestSecretReset_FailureKeepsSecret(t *testing.T) {
 	failing := &failBeforeCommit{}

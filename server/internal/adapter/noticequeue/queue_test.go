@@ -35,7 +35,7 @@ func TestQueue_HoldAndTakeInOrder(t *testing.T) {
 	}
 }
 
-// DD-10: 預かる数が、上限に達していれば、預からない。取り出せば、また預かる。
+// ADR-043: 預かる数が、上限に達していれば、預からない。取り出せば、また預かる。
 func TestQueue_Capacity(t *testing.T) {
 	ctx := context.Background()
 	if Capacity != 100 {

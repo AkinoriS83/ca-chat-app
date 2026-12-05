@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"sync"
 	"testing"
@@ -104,6 +105,35 @@ func TestContactChange_RegisteredContactLooksTheSame(t *testing.T) {
 	requireNoContent(t, s.completeContactChange(alice, s.mustChangeCredential(alice, a.Secret, "pending@example.com")))
 }
 
+// SC-03、SC-28: 変更の案内を引き渡せなかった場合も、申し込みの応答は、引き渡せた場合と同じである。出来事が記録される。
+// 引き渡せなかった申し込みも、以前の申し込みの案内を、使えなくする。
+func TestContactChange_NoticeFailureLooksTheSame(t *testing.T) {
+	s := startServer(t)
+	a := s.ensurePreset("alice")
+	alice := s.as("alice")
+	earlier := s.mustChangeCredential(alice, a.Secret, aliceNewContact)
+
+	s.notices.setFailure(errors.New("smtp failure"))
+	resp := s.requestContactChange(alice, a.Secret, "alice-other@example.com", "")
+	if resp.Status != http.StatusNoContent || len(resp.Body) != 0 {
+		t.Fatalf("申し込みの応答が違う: %d %s", resp.Status, resp.Body)
+	}
+	s.dispatch()
+
+	if got := s.eventsOf("contact_change_notice_failed"); len(got) != 1 || got[0]["user_id"] != a.ID || got[0]["source"] != "127.0.0.1" {
+		t.Fatalf("記録が違う: %v", got)
+	}
+	failed := s.eventsOf("operation_failed")
+	if len(failed) != 1 || failed[0]["operation"] != "send contact change notice" {
+		t.Fatalf("記録が違う: %v", failed)
+	}
+	if n := len(s.notices.to("alice-other@example.com")); n != 0 {
+		t.Fatalf("引き渡せなかった案内が、届いた: %d", n)
+	}
+	requireError(t, s.completeContactChange(alice, earlier), http.StatusBadRequest, "invalid_contact_change_credential")
+	s.requireOwnContact(alice, a.Contact)
+}
+
 // SC-18、SC-19: 再び申し込むと(同じ連絡先と、別の連絡先)、以前の案内では、完了できない。変更の資格は、有効期限の
 // 直前には使え、期限には使えない。使用済み、正しくない資格も、同じ応答である。同時の完了は、1つである。
 func TestContactChange_CredentialValidity(t *testing.T) {
@@ -113,11 +143,11 @@ func TestContactChange_CredentialValidity(t *testing.T) {
 
 	for _, second := range []string{aliceNewContact, "alice-other@example.com"} {
 		first := s.mustChangeCredential(alice, a.Secret, aliceNewContact)
-		latest := s.mustChangeCredential(alice, a.Secret, second)
+		s.mustChangeCredential(alice, a.Secret, second)
 		requireError(t, s.completeContactChange(alice, first), http.StatusBadRequest, "invalid_contact_change_credential")
-		_ = latest
 	}
 
+	// 新しい案内では、完了できる(下の、同時の完了が確かめる)。期限には、使えない。
 	credential := s.mustChangeCredential(alice, a.Secret, aliceNewContact)
 	s.clock.advance(domain.ContactChangeLifetime)
 	requireError(t, s.completeContactChange(alice, credential), http.StatusBadRequest, "invalid_contact_change_credential")

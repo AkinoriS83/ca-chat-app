@@ -7,7 +7,7 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
 )
 
-// 案内を送る手順の、操作の名前である(DD-13)。申し込みごとに、記録の通り道を作り、この名前で記録する。
+// 案内を送る手順の、操作の名前である(ADR-043、ADR-021)。申し込みごとに、記録の通り道を作り、この名前で記録する。
 const (
 	sendSecretResetNoticeOperation   = "send secret reset notice"
 	sendContactChangeNoticeOperation = "send contact change notice"
@@ -30,7 +30,7 @@ func NewNoticeDispatcher(users port.UserDirectory, resets port.SecretResetStore,
 	return &NoticeDispatcher{users: users, resets: resets, changes: changes, pending: pending, credentials: credentials, notices: notices, events: events}
 }
 
-// Dispatch は、預かっている申し込みが、なくなるまで、預かった順に、1件ずつ、案内を送る手順を行う(DD-30)。
+// Dispatch は、預かっている申し込みが、なくなるまで、預かった順に、1件ずつ、案内を送る手順を行う(ADR-043)。
 // 1件の失敗は、その申し込みの記録に残し、残りを続ける。手順は、その申し込みを、やり直さない(ADR-043)。
 // ctx が取り消された場合は、そこで終える。戻り値は、持たない(失敗は、申し込みごとに記録済みである)。
 func (d *NoticeDispatcher) Dispatch(ctx context.Context) {

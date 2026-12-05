@@ -520,7 +520,7 @@ button[type='submit'] {
   border-color: var(--danger);
 }
 
-/* アカウントの画面と、確認を続ける画面(DD-02、DD-04)。右の列に、会話の代わりに示す。 */
+/* アカウントの画面と、確認を続ける画面(C-36、C-39)。右の列に、会話の代わりに示す。 */
 .account {
   gap: 1rem;
   overflow-y: auto;

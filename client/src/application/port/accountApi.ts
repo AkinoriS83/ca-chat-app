@@ -5,7 +5,7 @@ import type { CommandResult, Failed, Rejected } from './authApi'
 export type OwnContactResult = { kind: 'loaded'; contact: string } | Rejected | Failed
 
 /**
- * 本人のアカウントの操作(本人の連絡先、秘密の変更、連絡先の変更の申し込みと完了。DD-32)。どれも、認証を要する。
+ * 本人のアカウントの操作(本人の連絡先、秘密の変更、連絡先の変更の申し込みと完了)。どれも、認証を要する。
  * sessionId は、ログイン状態の識別子である(ADR-014)。対象の利用者を指定する引数は、持たない(SC-31)。
  */
 export interface AccountApi {

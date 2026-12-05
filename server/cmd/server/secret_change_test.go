@@ -45,6 +45,21 @@ func TestSecretChange_Completes(t *testing.T) {
 	s.mustLogin(a.Contact, newAliceSecret)
 }
 
+// SC-10: 秘密の変更は、操作したログイン状態の有効期限を、延ばさない。ログインから数えた期限の直前までは有効であり、
+// 期限には、無効になる。
+func TestSecretChange_DoesNotExtendSession(t *testing.T) {
+	s := startServer(t)
+	a := s.ensurePreset("alice")
+	alice := s.as("alice")
+
+	s.clock.advance(domain.SessionLifetime - time.Hour)
+	requireNoContent(t, s.changeSecret(alice, a.Secret, newAliceSecret))
+	s.clock.advance(time.Hour - time.Microsecond)
+	s.requireAuthenticatedAs(alice, "alice")
+	s.clock.advance(time.Microsecond)
+	s.requireNotAuthenticated(alice.Cookie)
+}
+
 // SC-12、SC-13: 現在の秘密が違う場合は、違うことを示して拒否される。規則を満たさない、現在の秘密も、同じである。
 // この応答は、新しい秘密の内容に依らない。現在の秘密が正しく、新しい秘密が規則を満たさない場合は、満たさない条件を
 // 示して拒否される。どちらも、秘密と、ログイン状態は、変わらない。
@@ -61,7 +76,8 @@ func TestSecretChange_Rejections(t *testing.T) {
 			requireError(t, s.changeSecret(alice, current, secret), http.StatusForbidden, "current_secret_mismatch")
 		}
 	}
-	for _, secret := range []string{strings.Repeat("a", domain.MinSecretLength-1), strings.Repeat("a", domain.MaxSecretLength+1), "123456789012345", strings.ToUpper(a.Contact), "Alice", a.Secret} {
+	// 識別名と同じ秘密は、usecase のテストが確かめる(あらかじめ置く利用者の識別名は、秘密の長さの下限に満たない)。
+	for _, secret := range []string{strings.Repeat("a", domain.MinSecretLength-1), strings.Repeat("a", domain.MaxSecretLength+1), "123456789012345", strings.ToUpper(a.Contact), a.Secret} {
 		requireInvalidFields(t, s.changeSecret(alice, a.Secret, secret), "secret")
 	}
 	if s.storedSecret(a.Contact) != stored {

@@ -470,7 +470,7 @@
 | SC-31 | `cmd/server`、通信の形式の確認 | 他の利用者を示す値を、本文とクエリに添えた要求で、対象が変わらないこと |
 | SC-32 | 設計の確認(8)、`make check-deps` | — |
 | SC-33 | 文書の確認 | 11 |
-| SC-34 | 既存のテスト | 読み替えるのは、次の通りである。`TestInvalidSession_IsRejectedByEveryOperation` に、認証を要する4つの操作を加える。`SessionStore.Create` を呼ぶテスト(`postgres` の6箇所)と、テスト用の実装。`EntryLink` を使うテスト(「レビューで確かめたい事項」9)。組み立ての関数と、`Housekeeper` を作る箇所 |
+| SC-34 | 既存のテスト | 読み替えるのは、次の通りである。`TestInvalidSession_IsRejectedByEveryOperation` に、認証を要する4つの操作を加える。他のオリジンからの要求(WS-29)と、形式に合わない要求(WS-30)を確かめるテスト(`TestOtherOrigin_IsRejectedForAccountOperations`、`TestMalformedAccountRequests_GetCodeOnlyResponses`)に、6つの操作を加える(実装のレビューの反映で加えた。2026-12-05)。`SessionStore.Create` を呼ぶテスト(`postgres` の6箇所)と、テスト用の実装。`EntryLink` を使うテスト(「レビューで確かめたい事項」9)。組み立ての関数と、`Housekeeper` を作る箇所 |
 
 ### E2Eテスト(DD-35)
 
@@ -496,7 +496,8 @@
 **実装で、本書と異なった点**(2026-12-05)。
 
 - 手順4と5は、1つの手順として行った(通信の形式の6つの操作を、まとめて加え、ハンドラーを、まとめて実装した)。手順6と7も、1つの手順として行った。どちらも、終えた時点で、`make check` が通った。分けた理由(下の2つの段落)は、まとめて行う場合には、当たらない。
-- 案内の資格と、その種類を表す型(`EntryCredential`。6.2)は、ポートのファイル(`entryLink.ts`)ではなく、application の型(`model.ts`)に置いた。ui の画面のテストが、開くアドレスを与えるために使い、ui からポートへの import は、依存規則の違反になるためである(`make check-deps` が検出した。OBS-083)。
+- 案内の資格と、その種類を表す型(`EntryCredential`。6.2)は、ポートのファイル(`entryLink.ts`)ではなく、application の型(`model.ts`)に置いた。ui の画面のテストが、開くアドレスを与えるために使い、ui からポートへの import は、依存規則の違反になるためである(`make check-deps` が検出した。OBS-083)。実装のレビューで、ポートのファイルに戻す案と比べ、2026-12-05 に、開発者が、このままとすると判断した。
+- 秘密の変更と、連絡先の変更の申し込みのフォーム(6.5 の `SecretChangeForm.tsx`、`ContactChangeRequestForm.tsx`)は、別のファイルにせず、`AccountPanel.tsx` の中の部品として置いた。アカウントの画面だけが使うためである。
 - テスト用の実装(`FakeEntryLink`)は、文字列を、登録の資格として受け付ける形にした。資格を与えている既存のテスト(「レビューで確かめたい事項」9)は、変わらなかった。adapter のテスト(`smallAdapters.test.ts` の5箇所)は、見込みの通りに直した。
 
 通信の形式の操作は、手順4と5に分けて加えます。生成したコードのインターフェイスが、操作ごとのハンドラーを求めるため、まとめて加えると、手順4が、`make check` が通る状態で終わりません。手順5までの間、現在のクライアントは、加わった操作を、呼ばずに動きます(DD-34)。

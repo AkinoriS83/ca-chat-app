@@ -284,12 +284,15 @@ func TestTemporaryLogin_IsGone(t *testing.T) {
 	s.requireStored(1, 1)
 }
 
-// RL-41(WS-29): 第三者のサイトに置かれたページから、本スライスで加えた操作を行えない。
+// RL-41(WS-29)、SC-34: 第三者のサイトに置かれたページから、「登録とログイン」と「秘密と連絡先」で加えた操作を行えない。
 func TestOtherOrigin_IsRejectedForAccountOperations(t *testing.T) {
 	s := startServer(t)
 	alice := s.as("alice")
 	a := presetAccounts["alice"]
 	credential := s.mustRequestSignup(dave.Contact, dave.Contact)
+	reset := s.mustResetCredential(a.Contact)
+	change := s.mustChangeCredential(alice, a.Secret, aliceNewContact)
+	stored := s.storedSecret(a.Contact)
 	noticesBefore := len(s.notices.all())
 
 	for _, origin := range []string{"https://evil.example", "null", "http://app.test:8080"} {
@@ -305,6 +308,13 @@ func TestOtherOrigin_IsRejectedForAccountOperations(t *testing.T) {
 			s.do(http.MethodGet, "/api/session", with(alice.header()), nil),
 			s.do(http.MethodDelete, "/api/session", with(alice.header()), nil),
 			s.do(http.MethodGet, "/api/users/bob", with(alice.header()), nil),
+			// SC-34: 秘密と連絡先の操作。
+			s.do(http.MethodPost, "/api/secret-resets", with(json()), []byte(`{"contact":"`+a.Contact+`"}`)),
+			s.do(http.MethodPost, "/api/secret-resets/completion", with(json()), []byte(`{"secretResetCredential":"`+reset+`","secret":"`+newAliceSecret+`"}`)),
+			s.do(http.MethodPut, "/api/account/secret", with(alice.header()), []byte(`{"currentSecret":"`+a.Secret+`","secret":"`+newAliceSecret+`"}`)),
+			s.do(http.MethodGet, "/api/account/contact", with(alice.header()), nil),
+			s.do(http.MethodPost, "/api/contact-changes", with(alice.header()), []byte(`{"currentSecret":"`+a.Secret+`","contact":"other-`+aliceNewContact+`"}`)),
+			s.do(http.MethodPost, "/api/contact-changes/completion", with(alice.header()), []byte(`{"contactChangeCredential":"`+change+`"}`)),
 		}
 		for _, resp := range responses {
 			requireError(t, resp, http.StatusForbidden, "forbidden_origin")
@@ -314,14 +324,19 @@ func TestOtherOrigin_IsRejectedForAccountOperations(t *testing.T) {
 			}
 		}
 	}
-	// どの操作も、行われていない。
+	// どの操作も、行われていない(案内を送る手順を行っても、案内は、増えない)。
+	s.dispatch()
 	if len(s.notices.all()) != noticesBefore || s.count("users") != presetUserCount || s.count("sessions") != 1 {
 		t.Fatal("他のオリジンからの操作が、行われた")
 	}
+	if s.storedSecret(a.Contact) != stored || s.count("secret_resets") != 1 || s.count("contact_changes") != 1 {
+		t.Fatal("他のオリジンからの、秘密と連絡先の操作が、行われた")
+	}
 	s.requireAuthenticatedAs(alice, "alice")
+	s.requireOwnContact(alice, a.Contact)
 }
 
-// RL-41(WS-30): 本スライスで加えた操作の、拒否の応答とエラー応答も、内部の構造が分かる情報を含まない。
+// RL-41(WS-30)、SC-34: 「登録とログイン」と「秘密と連絡先」で加えた操作の、拒否の応答とエラー応答も、内部の構造が分かる情報を含まない。
 // 形式の壊れた要求など、想定しない入力に対しても同じである。
 func TestMalformedAccountRequests_GetCodeOnlyResponses(t *testing.T) {
 	s := startServer(t)
@@ -354,6 +369,28 @@ func TestMalformedAccountRequests_GetCodeOnlyResponses(t *testing.T) {
 		{"定義されていないパス(/api/users/bob/contact)", "GET", "/api/users/bob/contact", ``, 404, "not_found"},
 		{"定義されていないパス(/api/sessions)", "GET", "/api/sessions", ``, 404, "not_found"},
 		{"相手が空のパス", "GET", "/api/users//", ``, 404, "not_found"},
+		// SC-34: 秘密と連絡先の操作。認証を要する操作は、ログイン状態の確認の後に、invalid_input である。
+		{"再設定の申し込み: 壊れた JSON", "POST", "/api/secret-resets", `{"contact":`, 400, "invalid_input"},
+		{"再設定の申し込み: 空の本文", "POST", "/api/secret-resets", ``, 400, "invalid_input"},
+		{"再設定の申し込み: 項目がない", "POST", "/api/secret-resets", `{}`, 400, "invalid_input"},
+		{"再設定の申し込み: 項目の型が違う", "POST", "/api/secret-resets", `{"contact":["alice@example.com"]}`, 400, "invalid_input"},
+		{"再設定の申し込み: 大きさの上限を超える", "POST", "/api/secret-resets", tooLarge, 400, "invalid_input"},
+		{"再設定の完了: 壊れた JSON", "POST", "/api/secret-resets/completion", `{"secretResetCredential":"x"`, 400, "invalid_input"},
+		{"再設定の完了: 項目がない", "POST", "/api/secret-resets/completion", `{"secretResetCredential":"x"}`, 400, "invalid_input"},
+		{"再設定の完了: 項目が null", "POST", "/api/secret-resets/completion", `{"secretResetCredential":"x","secret":null}`, 400, "invalid_input"},
+		{"秘密の変更: 壊れた JSON", "PUT", "/api/account/secret", `{"currentSecret":`, 400, "invalid_input"},
+		{"秘密の変更: 項目がない", "PUT", "/api/account/secret", `{"currentSecret":"alice passphrase for tests"}`, 400, "invalid_input"},
+		{"秘密の変更: 大きさの上限を超える", "PUT", "/api/account/secret", `{"currentSecret":"alice passphrase for tests","secret":"` + strings.Repeat("a", 16<<10) + `"}`, 400, "invalid_input"},
+		{"連絡先の変更の申し込み: 壊れた JSON", "POST", "/api/contact-changes", `not json`, 400, "invalid_input"},
+		{"連絡先の変更の申し込み: 項目の型が違う", "POST", "/api/contact-changes", `{"currentSecret":"alice passphrase for tests","contact":["new@example.com"]}`, 400, "invalid_input"},
+		{"連絡先の変更の完了: 項目がない", "POST", "/api/contact-changes/completion", `{}`, 400, "invalid_input"},
+		{"連絡先の変更の完了: 項目の型が違う", "POST", "/api/contact-changes/completion", `{"contactChangeCredential":1}`, 400, "invalid_input"},
+		{"定義されていない方法(GET /api/secret-resets)", "GET", "/api/secret-resets", ``, 404, "not_found"},
+		{"定義されていない方法(GET /api/secret-resets/completion)", "GET", "/api/secret-resets/completion", ``, 404, "not_found"},
+		{"定義されていない方法(POST /api/account/secret)", "POST", "/api/account/secret", `{}`, 404, "not_found"},
+		{"定義されていない方法(PUT /api/account/contact)", "PUT", "/api/account/contact", `{}`, 404, "not_found"},
+		{"定義されていない方法(GET /api/contact-changes)", "GET", "/api/contact-changes", ``, 404, "not_found"},
+		{"定義されていないパス(/api/account)", "GET", "/api/account", ``, 404, "not_found"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -363,8 +400,12 @@ func TestMalformedAccountRequests_GetCodeOnlyResponses(t *testing.T) {
 			requireNoInternals(t, resp)
 		})
 	}
-	if s.count("signups") != 0 || len(s.notices.all()) != 0 {
+	s.dispatch()
+	if s.count("signups") != 0 || len(s.notices.all()) != 0 || s.count("secret_resets") != 0 || s.count("contact_changes") != 0 {
 		t.Fatal("形式に合わない要求が、行われた")
+	}
+	if len(s.eventsOf("reauthentication_failed")) != 0 || len(s.eventsOf("secret_reset_requested")) != 0 {
+		t.Fatal("形式に合わない要求が、照合か、受け付けに進んだ")
 	}
 }
 
