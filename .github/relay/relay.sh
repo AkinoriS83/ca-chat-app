@@ -114,24 +114,39 @@ cmd_install() {
 # Claude Code を、1回呼ぶ。失敗と、進めないという報告は、status を stop にして戻る(スクリプトは、止めない)。
 #   $1: 記録の名前  $2: モデルの設定を引く名前  $3: 指示  $4: 続けるセッションの識別子(省いてよい)
 # 結果: $out/<名前>.md(報告)、session(セッションの識別子)。
+# セッションの流れ(stream-json)を、$out/<名前>.jsonl に残す。ジョブは、$out を、artifact として保存する
+# (途中で取り消した場合にも、そこまでの流れが残る)。
 run_claude() {
   local name="$1" key="$2" prompt="$3" resume="${4:-}"
-  local json="$out/$name.json" report="$out/$name.md" rc=0 last denials
+  local stream="$out/$name.jsonl" json="$out/$name.json" report="$out/$name.md" rc=0 last denials
   resolve "$key"
 
   local args=(--print "$prompt" --model "$model" --effort "$effort" --permission-mode "$permission_mode"
-    --output-format json --append-system-prompt-file "$tools/system-prompt.md")
+    --output-format stream-json --verbose --append-system-prompt-file "$tools/system-prompt.md")
   [[ -z "$resume" ]] || args+=(--resume "$resume")
   # 報告のファイル(作業のディレクトリの外)を、読めるようにする。値を複数取る引数のため、最後に置く。
   args+=(--add-dir "$out")
 
   echo "relay: $name を始めます(モデル $model、effort $effort)。"
-  (cd "$repo" && claude "${args[@]}" < /dev/null > "$json" 2> "$out/$name.err") || rc=$?
+  (cd "$repo" && claude "${args[@]}" < /dev/null > "$stream" 2> "$out/$name.err") || rc=$?
+  # 流れの、最後の result の行を、結果とする(--output-format json の出力と、同じ形)。
+  # 途中で終わった場合の、壊れた行は、読み飛ばす。
+  jq -c -R 'fromjson? | select(type == "object" and .type == "result")' "$stream" 2> /dev/null \
+    | tail -n 1 > "$json" || true
 
   note ""
   note "## $name"
   note ""
   note "モデル \`$model\`、effort \`$effort\`"
+  note ""
+  # ツールの呼び出しの数(本体の会話)と、サブエージェントの応答の数。
+  note "$(jq -R -s -r '
+    [split("\n")[] | fromjson? | select(type == "object" and .type == "assistant")] as $a
+    | ($a | map(select(.parent_tool_use_id == null) | .message.content[]? | select(.type == "tool_use") | .name)
+        | group_by(.) | map("\(.[0]) \(length)") | join("、")) as $main
+    | ($a | map(select(.parent_tool_use_id != null) | .message.id) | unique | length) as $sub
+    | "ツールの呼び出し(本体の会話): \(if $main == "" then "なし" else $main end)。サブエージェントの応答: \($sub)件"
+  ' "$stream" 2> /dev/null || echo "ツールの呼び出し: 流れを、読めませんでした。")"
   note ""
 
   session=""
@@ -147,6 +162,11 @@ run_claude() {
   # 消費の量。費用は、API の料金に換算した目安である(サブスクリプションの資格では、請求されない)。
   # --resume で続けたセッションの値は、そのセッションの呼び出しの分である。
   note "$(jq -r '"消費: 費用の目安 $\(.total_cost_usd // 0 | . * 100 | round / 100)、ターン \(.num_turns // 0)、時間 \(.duration_ms // 0 | . / 60000 | . * 10 | round / 10) 分、トークン(入力 \(.usage.input_tokens // 0)、キャッシュの作成 \(.usage.cache_creation_input_tokens // 0)、キャッシュの読み出し \(.usage.cache_read_input_tokens // 0)、出力 \(.usage.output_tokens // 0))"' "$json")"
+  note ""
+  # モデルごとの消費(サブエージェントと、本体の会話の外の呼び出しを、含む)。
+  note "モデルごとの消費:"
+  note ""
+  note "$(jq -r '(.modelUsage // {}) | to_entries[] | "- `\(.key)`: 費用の目安 $\(.value.costUSD // 0 | . * 100 | round / 100)、トークン(入力 \(.value.inputTokens // 0)、キャッシュの作成 \(.value.cacheCreationInputTokens // 0)、キャッシュの読み出し \(.value.cacheReadInputTokens // 0)、出力 \(.value.outputTokens // 0))"' "$json")"
   note ""
   denials="$(jq -r '(.permission_denials // []) | length' "$json")"
   cat "$report" >> "${GITHUB_STEP_SUMMARY:-/dev/stderr}"

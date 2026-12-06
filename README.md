@@ -412,6 +412,7 @@ gh workflow run relay.yml --ref main -f from=design -f branch=feature/profile -f
 #### 進み方と、止まったとき
 
 - セッションの報告は、実行の記録(ジョブの要約)に載ります。実行の記録は、誰でも読めます。セッションごとの消費の量(費用の目安、ターン、時間、トークン)も、載ります。費用は、API の料金に換算した目安です(サブスクリプションの資格では、請求されません)。消費の量を載せることは、2026-12-06 の時点で、GitHub Actions の上では、実行して確かめていません。
+- 消費の内訳を確かめるため、モデルごとの消費と、ツールの呼び出しの数(本体の会話。サブエージェントの応答の数も)も、載せます。セッションの流れ(Claude Code の `stream-json` の出力)と報告は、ジョブごとに、artifact(`relay-<セクション>-attempt<回>`)として、7日間保存します。取り消したジョブでも、そこまでの流れが残ります。artifact は、GitHub のアカウントがあれば、誰でも取得できます。流れには、セッションが読んだファイルと、コマンドの出力が、そのまま含まれます(2026-12-06 に加えた。GitHub Actions の上では、実行して確かめていません)。
 - 止めるモードでは、セクションの前で、承認を待ちます(実行の画面の Review deployments)。プッシュされたコミットと、報告を確かめて、承認します。直す場合は、承認の前に、ブランチに、コミットを加えます。承認は、30日まで待てます(GitHub Docs「Actions limits」。2026-12-05 に確かめた)。
 - 次の場合は、ジョブが失敗し、後のセクションに進みません。セッションが、進めないと報告した(「行う前に、止める」に当たる点がある、など)。セッションが、エラーで終わった。コミットしていない変更が残った。implement と review-implement の後の、`make check` か `make e2e` が失敗した。
 - 止まった場合にも、作られたコミットは、プッシュされています。ブランチと報告を確かめ、手元で直すか、判断を決めてから、続きのセクションを `from` に、ブランチを `branch` に指定して、起こし直します。失敗したジョブの再実行(Re-run failed jobs)は、プッシュされたコミットの上で、同じセクションを、もう一度行うことになるため、使いません。
@@ -449,4 +450,4 @@ gh workflow run relay.yml --ref main -f target="UC-05 profile" -f models="implem
 | サーバーの実行時の依存物 | pgx と、その依存物(MIT)、coder/websocket(ISC)、oapi-codegen/runtime、go-jsonmerge(Apache-2.0、MIT)、google/uuid、golang.org/x/sync、golang.org/x/text、golang.org/x/crypto(2026-11-27 に、v0.59.0 を導入して確かめた)(BSD-3-Clause) |
 | サーバーの実行ファイルに含める、よく使われる秘密の一覧 | SecLists から取り出したもの(MIT。出所は、`server/internal/adapter/commonsecrets/NOTICE.md`。ADR-017) |
 | クライアントの実行時の依存物 | react、react-dom、scheduler(MIT) |
-| 開発の時点で実行する道具 | MIT、ISC、BSD、Apache-2.0 のほか、golangci-lint(GPL-3.0)、lightningcss(MPL-2.0。Vite が使う)がある。ローカルの開発環境で、案内を受け取る Mailpit(MIT。ADR-018)は、コンテナで動かす。CIが使うアクション(actions/checkout、actions/setup-go、actions/setup-node。MIT。2026-11-27 に確かめた。ADR-022)は、GitHub のランナーの上で動く。リレーが使う Claude Code(npm のパッケージの license は、`SEE LICENSE IN README.md`。オープンソースのライセンスではなく、Anthropic の利用の条件の下で使う。2026-12-05 に確かめた。ADR-047)も、GitHub のランナーの上で動く。いずれも、成果物には含まれない |
+| 開発の時点で実行する道具 | MIT、ISC、BSD、Apache-2.0 のほか、golangci-lint(GPL-3.0)、lightningcss(MPL-2.0。Vite が使う)がある。ローカルの開発環境で、案内を受け取る Mailpit(MIT。ADR-018)は、コンテナで動かす。CIが使うアクション(actions/checkout、actions/setup-go、actions/setup-node。MIT。2026-11-27 に確かめた。ADR-022)は、GitHub のランナーの上で動く。リレーが使うアクション(actions/upload-artifact。MIT。2026-12-06 に確かめた)と、Claude Code(npm のパッケージの license は、`SEE LICENSE IN README.md`。オープンソースのライセンスではなく、Anthropic の利用の条件の下で使う。2026-12-05 に確かめた。ADR-047)も、GitHub のランナーの上で動く。いずれも、成果物には含まれない |
