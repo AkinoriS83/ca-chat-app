@@ -50,10 +50,12 @@ check_models() {
 
 # セクションのモデルと effort を求め、model と effort に置く。
 # 優先の順は、起動のときの上書き(セクション、default)、設定のセクション、設定の default。
+# 使わせないツール(disallowed、カンマ区切り)は、設定のセクション、設定の default の順に求める。上書きはできない。
 resolve() {
   local section="$1" key item value
   model="$(jq -r --arg s "$section" '.sections[$s].model // .default.model' "$config")"
   effort="$(jq -r --arg s "$section" '.sections[$s].effort // .default.effort' "$config")"
+  disallowed="$(jq -r --arg s "$section" '.sections[$s].disallowed_tools // .default.disallowed_tools // [] | join(",")' "$config")"
   for key in default "$section"; do
     for item in ${RELAY_MODELS:-}; do
       [[ "$item" == "$key="* ]] || continue
@@ -124,10 +126,13 @@ run_claude() {
   local args=(--print "$prompt" --model "$model" --effort "$effort" --permission-mode "$permission_mode"
     --output-format stream-json --verbose --append-system-prompt-file "$tools/system-prompt.md")
   [[ -z "$resume" ]] || args+=(--resume "$resume")
+  # サブエージェントを起こすツールなどを、使わせない(サブエージェントは、会話を引き継いで並行して動き、
+  # 消費の量を、数倍にするため。implement では、使わせる)。値を複数取る引数のため、後ろに置く。
+  [[ -z "$disallowed" ]] || args+=(--disallowedTools "$disallowed")
   # 報告のファイル(作業のディレクトリの外)を、読めるようにする。値を複数取る引数のため、最後に置く。
   args+=(--add-dir "$out")
 
-  echo "relay: $name を始めます(モデル $model、effort $effort)。"
+  echo "relay: $name を始めます(モデル $model、effort $effort、使わせないツール ${disallowed:-なし})。"
   (cd "$repo" && claude "${args[@]}" < /dev/null > "$stream" 2> "$out/$name.err") || rc=$?
   # 流れの、最後の result の行を、結果とする(--output-format json の出力と、同じ形)。
   # 途中で終わった場合の、壊れた行は、読み飛ばす。
@@ -137,7 +142,30 @@ run_claude() {
   note ""
   note "## $name"
   note ""
-  note "モデル \`$model\`、effort \`$effort\`"
+  note "モデル \`$model\`、effort \`$effort\`、使わせないツール \`${disallowed:-なし}\`"
+  note ""
+  # 使わせないツールが、セッションの使えるツールの一覧(init)から、外れたか。
+  if [[ -n "$disallowed" ]]; then
+    note "$(jq -R -s -r --arg d "$disallowed" '
+      ($d | split(",")) as $deny
+      | [split("\n")[] | fromjson? | select(type == "object" and .type == "system" and .subtype == "init") | .tools // []][0] as $tools
+      | if $tools == null then "使えるツールの一覧を、流れから読めませんでした。"
+        else ([$tools[] | select(. as $t | $deny | index($t))]) as $left
+        | if ($left | length) == 0 then "使わせないツールは、使えるツールの一覧から、外れています。"
+          else "**使わせないツールのうち、\($left | join("、")) が、使えるツールの一覧に、残っています。**" end
+        end
+    ' "$stream" 2> /dev/null || echo "使えるツールの一覧を、流れから読めませんでした。")"
+    note ""
+  fi
+  # 5時間の枠などの使用率(流れの rate_limit_event)の、最初の記録と、最後の記録。
+  note "$(jq -R -s -r '
+    [split("\n")[] | fromjson? | select(type == "object" and .type == "rate_limit_event") | .rate_limit_info.unifiedWindows // empty] as $w
+    | def pct($x): if $x == null then "?" else "\($x * 100 | round)%" end;
+    if ($w | length) == 0 then "使用率: 流れに、記録がありません。"
+    else "使用率(最初の記録 → 最後の記録): " + ([$w[-1] | keys_unsorted[] as $k
+      | "\($k) \(pct([$w[][$k].utilization // empty][0])) → \(pct([$w[][$k].utilization // empty][-1]))"] | join("、"))
+    end
+  ' "$stream" 2> /dev/null || echo "使用率: 流れを、読めませんでした。")"
   note ""
   # ツールの呼び出しの数(本体の会話)と、サブエージェントの応答の数。
   note "$(jq -R -s -r '
