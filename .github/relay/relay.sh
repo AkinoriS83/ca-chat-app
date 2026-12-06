@@ -50,10 +50,12 @@ check_models() {
 
 # セクションのモデルと effort を求め、model と effort に置く。
 # 優先の順は、起動のときの上書き(セクション、default)、設定のセクション、設定の default。
+# 使わせないツール(disallowed、カンマ区切り)は、設定のセクション、設定の default の順に求める。上書きはできない。
 resolve() {
   local section="$1" key item value
   model="$(jq -r --arg s "$section" '.sections[$s].model // .default.model' "$config")"
   effort="$(jq -r --arg s "$section" '.sections[$s].effort // .default.effort' "$config")"
+  disallowed="$(jq -r --arg s "$section" '.sections[$s].disallowed_tools // .default.disallowed_tools // [] | join(",")' "$config")"
   for key in default "$section"; do
     for item in ${RELAY_MODELS:-}; do
       [[ "$item" == "$key="* ]] || continue
@@ -102,6 +104,7 @@ cmd_plan() {
   note "- 行うセクション: \`${run//,/ }\`"
   note "- モード: \`$mode\`"
   note "- モデルの上書き: \`${RELAY_MODELS:-(なし)}\`"
+  note "- セッションの流れの保存(artifact): \`${RELAY_ARTIFACT:-false}\`"
 }
 
 cmd_install() {
@@ -114,24 +117,71 @@ cmd_install() {
 # Claude Code を、1回呼ぶ。失敗と、進めないという報告は、status を stop にして戻る(スクリプトは、止めない)。
 #   $1: 記録の名前  $2: モデルの設定を引く名前  $3: 指示  $4: 続けるセッションの識別子(省いてよい)
 # 結果: $out/<名前>.md(報告)、session(セッションの識別子)。
+# セッションの流れ(stream-json)を、$out/<名前>.jsonl に残す。起こすときに求めた場合は、ジョブが、$out を、
+# artifact として保存する(途中で取り消した場合にも、そこまでの流れが残る)。
 run_claude() {
   local name="$1" key="$2" prompt="$3" resume="${4:-}"
-  local json="$out/$name.json" report="$out/$name.md" rc=0 last denials
+  local stream="$out/$name.jsonl" json="$out/$name.json" report="$out/$name.md" rc=0 last denials
+  local results="$out/$name.results.jsonl" count base="null"
   resolve "$key"
+  # --resume で続けるセッションの、前の呼び出しの最後の結果。費用とモデルごとの消費は、セッションの累計で
+  # 返るため、この呼び出しの分は、前の結果との差で示す。
+  [[ -z "$resume" || ! -s "$out/session-$resume.json" ]] || base="$(cat "$out/session-$resume.json")"
 
   local args=(--print "$prompt" --model "$model" --effort "$effort" --permission-mode "$permission_mode"
-    --output-format json --append-system-prompt-file "$tools/system-prompt.md")
+    --output-format stream-json --verbose --append-system-prompt-file "$tools/system-prompt.md")
   [[ -z "$resume" ]] || args+=(--resume "$resume")
+  # サブエージェントを起こすツールなどを、使わせない(サブエージェントは、会話を引き継いで並行して動き、
+  # 消費の量を、数倍にするため。implement、revise、pr では、使わせる)。値を複数取る引数のため、後ろに置く。
+  [[ -z "$disallowed" ]] || args+=(--disallowedTools "$disallowed")
   # 報告のファイル(作業のディレクトリの外)を、読めるようにする。値を複数取る引数のため、最後に置く。
   args+=(--add-dir "$out")
 
-  echo "relay: $name を始めます(モデル $model、effort $effort)。"
-  (cd "$repo" && claude "${args[@]}" < /dev/null > "$json" 2> "$out/$name.err") || rc=$?
+  echo "relay: $name を始めます(モデル $model、effort $effort、使わせないツール ${disallowed:-なし})。"
+  (cd "$repo" && claude "${args[@]}" < /dev/null > "$stream" 2> "$out/$name.err") || rc=$?
+  # 流れの result の行を、取り出す。途中で終わった場合の、壊れた行は、読み飛ばす。
+  # result は、会話が区切れるたびに出る(背景の実行の通知で、会話が続いた場合など)。最後のものを、結果とする
+  # (--output-format json の出力と、同じ形)。
+  jq -c -R 'fromjson? | select(type == "object" and .type == "result")' "$stream" > "$results" 2> /dev/null || true
+  count="$(wc -l < "$results")"
+  tail -n 1 "$results" > "$json"
 
   note ""
   note "## $name"
   note ""
-  note "モデル \`$model\`、effort \`$effort\`"
+  note "モデル \`$model\`、effort \`$effort\`、使わせないツール \`${disallowed:-なし}\`"
+  note ""
+  # 使わせないツールが、セッションの使えるツールの一覧(init)から、外れたか。
+  if [[ -n "$disallowed" ]]; then
+    note "$(jq -R -s -r --arg d "$disallowed" '
+      ($d | split(",")) as $deny
+      | [split("\n")[] | fromjson? | select(type == "object" and .type == "system" and .subtype == "init") | .tools // []][0] as $tools
+      | if $tools == null then "使えるツールの一覧を、流れから読めませんでした。"
+        else ([$tools[] | select(. as $t | $deny | index($t))]) as $left
+        | if ($left | length) == 0 then "使わせないツールは、使えるツールの一覧から、外れています。"
+          else "**使わせないツールのうち、\($left | join("、")) が、使えるツールの一覧に、残っています。**" end
+        end
+    ' "$stream" 2> /dev/null || echo "使えるツールの一覧を、流れから読めませんでした。")"
+    note ""
+  fi
+  # 5時間の枠などの使用率(流れの rate_limit_event)の、最初の記録と、最後の記録。
+  note "$(jq -R -s -r '
+    [split("\n")[] | fromjson? | select(type == "object" and .type == "rate_limit_event") | .rate_limit_info.unifiedWindows // empty] as $w
+    | def pct($x): if $x == null then "?" else "\($x * 100 | round)%" end;
+    if ($w | length) == 0 then "使用率: 流れに、記録がありません。"
+    else "使用率(最初の記録 → 最後の記録): " + ([$w[-1] | keys_unsorted[] as $k
+      | "\($k) \(pct([$w[][$k].utilization // empty][0])) → \(pct([$w[][$k].utilization // empty][-1]))"] | join("、"))
+    end
+  ' "$stream" 2> /dev/null || echo "使用率: 流れを、読めませんでした。")"
+  note ""
+  # ツールの呼び出しの数(本体の会話)と、サブエージェントの応答の数。
+  note "$(jq -R -s -r '
+    [split("\n")[] | fromjson? | select(type == "object" and .type == "assistant")] as $a
+    | ($a | map(select(.parent_tool_use_id == null) | .message.content[]? | select(.type == "tool_use") | .name)
+        | group_by(.) | map("\(.[0]) \(length)") | join("、")) as $main
+    | ($a | map(select(.parent_tool_use_id != null) | .message.id) | unique | length) as $sub
+    | "ツールの呼び出し(本体の会話): \(if $main == "" then "なし" else $main end)。サブエージェントの応答: \($sub)件"
+  ' "$stream" 2> /dev/null || echo "ツールの呼び出し: 流れを、読めませんでした。")"
   note ""
 
   session=""
@@ -142,13 +192,35 @@ run_claude() {
     return 0
   fi
 
-  jq -r '.result // ""' "$json" > "$report"
+  # 報告は、すべての result をつなぐ(最後の行は、最後の result のもの)。最後の result だけでは、
+  # 先の result にある報告が、落ちるためである。
+  jq -r -s 'map(.result // "") | join("\n\n---\n\n")' "$results" > "$report"
   session="$(jq -r '.session_id // ""' "$json")"
+  [[ -z "$session" ]] || cp "$json" "$out/session-$session.json"
+  [[ "$count" -le 1 ]] \
+    || note "> 結果が、${count}件ありました(背景の実行の通知などで、会話が続いたため)。報告は、すべてをつないで載せます。"
   # 消費の量。費用は、API の料金に換算した目安である(サブスクリプションの資格では、請求されない)。
-  # --resume で続けたセッションの値は、そのセッションの呼び出しの分である。
-  note "$(jq -r '"消費: 費用の目安 $\(.total_cost_usd // 0 | . * 100 | round / 100)、ターン \(.num_turns // 0)、時間 \(.duration_ms // 0 | . / 60000 | . * 10 | round / 10) 分、トークン(入力 \(.usage.input_tokens // 0)、キャッシュの作成 \(.usage.cache_creation_input_tokens // 0)、キャッシュの読み出し \(.usage.cache_read_input_tokens // 0)、出力 \(.usage.output_tokens // 0))"' "$json")"
+  # ターン、時間、トークンは、result ごとの値の和である。費用は、セッションの累計を、--resume で続けた場合は、
+  # 前の呼び出しの最後の結果との差にする。トークンは、本体の会話の分である。
+  note "$(jq -r -s --argjson base "$base" '
+    .[-1] as $last
+    | def total(f): map(f // 0) | add;
+    "消費: 費用の目安 $\(($last.total_cost_usd // 0) - ($base.total_cost_usd // 0) | . * 100 | round / 100)、ターン \(total(.num_turns))、時間 \(total(.duration_ms) | . / 60000 | . * 10 | round / 10) 分、トークン(入力 \(total(.usage.input_tokens))、キャッシュの作成 \(total(.usage.cache_creation_input_tokens))、キャッシュの読み出し \(total(.usage.cache_read_input_tokens))、出力 \(total(.usage.output_tokens)))"
+  ' "$results")"
   note ""
-  denials="$(jq -r '(.permission_denials // []) | length' "$json")"
+  # モデルごとの消費(サブエージェントと、本体の会話の外の呼び出しを、含む)。セッションの累計のため、
+  # --resume で続けた場合は、前の呼び出しの最後の結果との差にする。
+  note "モデルごとの消費:"
+  note ""
+  note "$(jq -r --argjson base "$base" '
+    ($base.modelUsage // {}) as $before
+    | (.modelUsage // {}) | to_entries[] | .key as $k | .value as $v | ($before[$k] // {}) as $p
+    | def diff(f): ($v | f // 0) - ($p | f // 0);
+    select(diff(.costUSD) > 0 or diff(.outputTokens) > 0)
+    | "- `\($k)`: 費用の目安 $\(diff(.costUSD) | . * 100 | round / 100)、トークン(入力 \(diff(.inputTokens))、キャッシュの作成 \(diff(.cacheCreationInputTokens))、キャッシュの読み出し \(diff(.cacheReadInputTokens))、出力 \(diff(.outputTokens)))"
+  ' "$json")"
+  note ""
+  denials="$(jq -r -s '[.[].permission_denials[]?] | unique_by(.tool_use_id) | length' "$results")"
   cat "$report" >> "${GITHUB_STEP_SUMMARY:-/dev/stderr}"
   note ""
   [[ "$denials" == 0 ]] || note "> 許可されなかった操作が、${denials}件ありました。"

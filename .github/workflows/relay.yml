@@ -43,6 +43,11 @@ on:
       models:
         description: "モデルと effort の上書き(例: implement=claude-fable-5-2:high default=:medium)"
         type: string
+      # artifact は、GitHub のアカウントがあれば、誰でも取得できる。ログと異なり、秘密は、伏せられない。
+      artifact:
+        description: "セッションの流れを、artifact として保存する(誰でも取得できる。秘密は、伏せられない)"
+        type: boolean
+        default: false
 
 # ジョブごとに、要る権限だけを与える。
 permissions: {}
@@ -79,6 +84,7 @@ jobs:
           RELAY_BRANCH: ${{ inputs.branch }}
           RELAY_MODE: ${{ inputs.mode }}
           RELAY_MODELS: ${{ inputs.models }}
+          RELAY_ARTIFACT: ${{ inputs.artifact }}
           # 値は、渡さない。登録されているかどうかだけを、確かめる。
           RELAY_HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
         run: .github/relay/relay.sh plan
@@ -97,6 +103,7 @@ jobs:
       section: spec
       args: ${{ inputs.target }}
       models: ${{ inputs.models }}
+      artifact: ${{ inputs.artifact }}
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
@@ -113,6 +120,7 @@ jobs:
       prior_report: ${{ needs.spec.outputs.report }}
       gate: ${{ inputs.mode == 'step' && inputs.from != 'review-spec' }}
       models: ${{ inputs.models }}
+      artifact: ${{ inputs.artifact }}
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
@@ -127,6 +135,7 @@ jobs:
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
       gate: ${{ inputs.mode == 'step' && inputs.from != 'adr' }}
       models: ${{ inputs.models }}
+      artifact: ${{ inputs.artifact }}
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
@@ -144,6 +153,7 @@ jobs:
       prior_report: ${{ needs.adr.outputs.report }}
       gate: ${{ inputs.mode == 'step' && inputs.from != 'review-adr' }}
       models: ${{ inputs.models }}
+      artifact: ${{ inputs.artifact }}
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
@@ -158,6 +168,7 @@ jobs:
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
       gate: ${{ inputs.mode == 'step' && inputs.from != 'design' }}
       models: ${{ inputs.models }}
+      artifact: ${{ inputs.artifact }}
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
@@ -174,6 +185,7 @@ jobs:
       prior_report: ${{ needs.design.outputs.report }}
       gate: ${{ inputs.mode == 'step' && inputs.from != 'review-design' }}
       models: ${{ inputs.models }}
+      artifact: ${{ inputs.artifact }}
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
@@ -188,6 +200,7 @@ jobs:
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
       gate: ${{ inputs.mode == 'step' && inputs.from != 'implement' }}
       models: ${{ inputs.models }}
+      artifact: ${{ inputs.artifact }}
       timeout: 300
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -205,6 +218,7 @@ jobs:
       prior_report: ${{ needs.implement.outputs.report }}
       gate: ${{ inputs.mode == 'step' && inputs.from != 'review-implement' }}
       models: ${{ inputs.models }}
+      artifact: ${{ inputs.artifact }}
       timeout: 240
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -222,6 +236,7 @@ jobs:
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
       gate: ${{ inputs.mode == 'step' && inputs.from != 'pr' }}
       models: ${{ inputs.models }}
+      artifact: ${{ inputs.artifact }}
       timeout: 30
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
