@@ -129,6 +129,9 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           DISABLE_AUTOUPDATER: "1"
+          # 背景の実行(Bash の背景の実行、Monitor など)を、使わせない。終了の通知で、報告の後に会話が続き、
+          # 最後の結果が、報告でなくなるためである。
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
           # gh を使うのは、PRのセクションだけである。
           GH_TOKEN: ${{ inputs.section == 'pr' && github.token || '' }}
           RELAY_SECTION: ${{ inputs.section }}

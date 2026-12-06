@@ -121,7 +121,11 @@ cmd_install() {
 run_claude() {
   local name="$1" key="$2" prompt="$3" resume="${4:-}"
   local stream="$out/$name.jsonl" json="$out/$name.json" report="$out/$name.md" rc=0 last denials
+  local results="$out/$name.results.jsonl" count base="null"
   resolve "$key"
+  # --resume で続けるセッションの、前の呼び出しの最後の結果。費用とモデルごとの消費は、セッションの累計で
+  # 返るため、この呼び出しの分は、前の結果との差で示す。
+  [[ -z "$resume" || ! -s "$out/session-$resume.json" ]] || base="$(cat "$out/session-$resume.json")"
 
   local args=(--print "$prompt" --model "$model" --effort "$effort" --permission-mode "$permission_mode"
     --output-format stream-json --verbose --append-system-prompt-file "$tools/system-prompt.md")
@@ -134,10 +138,12 @@ run_claude() {
 
   echo "relay: $name を始めます(モデル $model、effort $effort、使わせないツール ${disallowed:-なし})。"
   (cd "$repo" && claude "${args[@]}" < /dev/null > "$stream" 2> "$out/$name.err") || rc=$?
-  # 流れの、最後の result の行を、結果とする(--output-format json の出力と、同じ形)。
-  # 途中で終わった場合の、壊れた行は、読み飛ばす。
-  jq -c -R 'fromjson? | select(type == "object" and .type == "result")' "$stream" 2> /dev/null \
-    | tail -n 1 > "$json" || true
+  # 流れの result の行を、取り出す。途中で終わった場合の、壊れた行は、読み飛ばす。
+  # result は、会話が区切れるたびに出る(背景の実行の通知で、会話が続いた場合など)。最後のものを、結果とする
+  # (--output-format json の出力と、同じ形)。
+  jq -c -R 'fromjson? | select(type == "object" and .type == "result")' "$stream" > "$results" 2> /dev/null || true
+  count="$(wc -l < "$results")"
+  tail -n 1 "$results" > "$json"
 
   note ""
   note "## $name"
@@ -185,18 +191,35 @@ run_claude() {
     return 0
   fi
 
-  jq -r '.result // ""' "$json" > "$report"
+  # 報告は、すべての result をつなぐ(最後の行は、最後の result のもの)。最後の result だけでは、
+  # 先の result にある報告が、落ちるためである。
+  jq -r -s 'map(.result // "") | join("\n\n---\n\n")' "$results" > "$report"
   session="$(jq -r '.session_id // ""' "$json")"
+  [[ -z "$session" ]] || cp "$json" "$out/session-$session.json"
+  [[ "$count" -le 1 ]] \
+    || note "> 結果が、${count}件ありました(背景の実行の通知などで、会話が続いたため)。報告は、すべてをつないで載せます。"
   # 消費の量。費用は、API の料金に換算した目安である(サブスクリプションの資格では、請求されない)。
-  # --resume で続けたセッションの値は、そのセッションの呼び出しの分である。
-  note "$(jq -r '"消費: 費用の目安 $\(.total_cost_usd // 0 | . * 100 | round / 100)、ターン \(.num_turns // 0)、時間 \(.duration_ms // 0 | . / 60000 | . * 10 | round / 10) 分、トークン(入力 \(.usage.input_tokens // 0)、キャッシュの作成 \(.usage.cache_creation_input_tokens // 0)、キャッシュの読み出し \(.usage.cache_read_input_tokens // 0)、出力 \(.usage.output_tokens // 0))"' "$json")"
+  # ターン、時間、トークンは、result ごとの値の和である。費用は、セッションの累計を、--resume で続けた場合は、
+  # 前の呼び出しの最後の結果との差にする。トークンは、本体の会話の分である。
+  note "$(jq -r -s --argjson base "$base" '
+    .[-1] as $last
+    | def total(f): map(f // 0) | add;
+    "消費: 費用の目安 $\(($last.total_cost_usd // 0) - ($base.total_cost_usd // 0) | . * 100 | round / 100)、ターン \(total(.num_turns))、時間 \(total(.duration_ms) | . / 60000 | . * 10 | round / 10) 分、トークン(入力 \(total(.usage.input_tokens))、キャッシュの作成 \(total(.usage.cache_creation_input_tokens))、キャッシュの読み出し \(total(.usage.cache_read_input_tokens))、出力 \(total(.usage.output_tokens)))"
+  ' "$results")"
   note ""
-  # モデルごとの消費(サブエージェントと、本体の会話の外の呼び出しを、含む)。
+  # モデルごとの消費(サブエージェントと、本体の会話の外の呼び出しを、含む)。セッションの累計のため、
+  # --resume で続けた場合は、前の呼び出しの最後の結果との差にする。
   note "モデルごとの消費:"
   note ""
-  note "$(jq -r '(.modelUsage // {}) | to_entries[] | "- `\(.key)`: 費用の目安 $\(.value.costUSD // 0 | . * 100 | round / 100)、トークン(入力 \(.value.inputTokens // 0)、キャッシュの作成 \(.value.cacheCreationInputTokens // 0)、キャッシュの読み出し \(.value.cacheReadInputTokens // 0)、出力 \(.value.outputTokens // 0))"' "$json")"
+  note "$(jq -r --argjson base "$base" '
+    ($base.modelUsage // {}) as $before
+    | (.modelUsage // {}) | to_entries[] | .key as $k | .value as $v | ($before[$k] // {}) as $p
+    | def diff(f): ($v | f // 0) - ($p | f // 0);
+    select(diff(.costUSD) > 0 or diff(.outputTokens) > 0)
+    | "- `\($k)`: 費用の目安 $\(diff(.costUSD) | . * 100 | round / 100)、トークン(入力 \(diff(.inputTokens))、キャッシュの作成 \(diff(.cacheCreationInputTokens))、キャッシュの読み出し \(diff(.cacheReadInputTokens))、出力 \(diff(.outputTokens)))"
+  ' "$json")"
   note ""
-  denials="$(jq -r '(.permission_denials // []) | length' "$json")"
+  denials="$(jq -r -s '[.[].permission_denials[]?] | unique_by(.tool_use_id) | length' "$results")"
   cat "$report" >> "${GITHUB_STEP_SUMMARY:-/dev/stderr}"
   note ""
   [[ "$denials" == 0 ]] || note "> 許可されなかった操作が、${denials}件ありました。"
