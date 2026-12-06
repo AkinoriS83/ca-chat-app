@@ -104,6 +104,7 @@ cmd_plan() {
   note "- 行うセクション: \`${run//,/ }\`"
   note "- モード: \`$mode\`"
   note "- モデルの上書き: \`${RELAY_MODELS:-(なし)}\`"
+  note "- セッションの流れの保存(artifact): \`${RELAY_ARTIFACT:-false}\`"
 }
 
 cmd_install() {
@@ -116,8 +117,8 @@ cmd_install() {
 # Claude Code を、1回呼ぶ。失敗と、進めないという報告は、status を stop にして戻る(スクリプトは、止めない)。
 #   $1: 記録の名前  $2: モデルの設定を引く名前  $3: 指示  $4: 続けるセッションの識別子(省いてよい)
 # 結果: $out/<名前>.md(報告)、session(セッションの識別子)。
-# セッションの流れ(stream-json)を、$out/<名前>.jsonl に残す。ジョブは、$out を、artifact として保存する
-# (途中で取り消した場合にも、そこまでの流れが残る)。
+# セッションの流れ(stream-json)を、$out/<名前>.jsonl に残す。起こすときに求めた場合は、ジョブが、$out を、
+# artifact として保存する(途中で取り消した場合にも、そこまでの流れが残る)。
 run_claude() {
   local name="$1" key="$2" prompt="$3" resume="${4:-}"
   local stream="$out/$name.jsonl" json="$out/$name.json" report="$out/$name.md" rc=0 last denials
@@ -131,7 +132,7 @@ run_claude() {
     --output-format stream-json --verbose --append-system-prompt-file "$tools/system-prompt.md")
   [[ -z "$resume" ]] || args+=(--resume "$resume")
   # サブエージェントを起こすツールなどを、使わせない(サブエージェントは、会話を引き継いで並行して動き、
-  # 消費の量を、数倍にするため。implement では、使わせる)。値を複数取る引数のため、後ろに置く。
+  # 消費の量を、数倍にするため。implement、revise、pr では、使わせる)。値を複数取る引数のため、後ろに置く。
   [[ -z "$disallowed" ]] || args+=(--disallowedTools "$disallowed")
   # 報告のファイル(作業のディレクトリの外)を、読めるようにする。値を複数取る引数のため、最後に置く。
   args+=(--add-dir "$out")

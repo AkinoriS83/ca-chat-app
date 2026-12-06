@@ -40,6 +40,10 @@ on:
         description: "モデルと effort の上書き"
         type: string
         default: ""
+      artifact:
+        description: "セッションの流れを、artifact として保存する"
+        type: boolean
+        default: false
       timeout:
         description: "ジョブの時間の上限(分)"
         type: number
@@ -142,11 +146,13 @@ jobs:
           RELAY_MODELS: ${{ inputs.models }}
         run: relay-tools/.github/relay/relay.sh run
 
-      # セッションの流れと報告(relay.sh が、ランナーの一時のディレクトリに置く)を、保存する。消費の量を、
-      # 確かめるためである。取り消した場合にも、保存する。公開リポジトリの artifact は、GitHub のアカウントが
-      # あれば、誰でも取得できる。
+      # セッションの流れと報告(relay.sh が、ランナーの一時のディレクトリに置く)を、保存する。起こすときに、
+      # 求めた場合に限る。消費の量を、確かめるためである。取り消した場合にも、保存する。
+      # 留意点: 公開リポジトリの artifact は、GitHub のアカウントがあれば、誰でも取得できる。GitHub は、ログの
+      # 中の秘密を伏せるが、artifact の中は、伏せない。セッションが、環境変数(CLAUDE_CODE_OAUTH_TOKEN を含む)を
+      # 出力した場合、その値が、そのまま残る。
       - name: セッションの流れを保存する
-        if: ${{ always() }}
+        if: ${{ always() && inputs.artifact }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: relay-${{ inputs.section }}${{ inputs.stage && format('-{0}', inputs.stage) || '' }}-attempt${{ github.run_attempt }}
