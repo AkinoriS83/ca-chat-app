@@ -18,7 +18,7 @@
 - 自動テストと、E2Eテストを導入する。
 - コーディング規約は、ライブラリやリンティングツールを用いて、構文エラーに近い形にする。
 - 層の間の依存の制約は、静的解析によって、ビルドエラーに近い形にする。
-- 依存物は、軽量なものを選び、無駄に増やさない。
+- 依存物は、軽量なものを選び、使わない機能を多く伴うもの(多機能な枠組み、ORM など)を、避ける。
 
 前提とするADRは、[ADR-0001](0001-server-implementation-and-layers.md)(サーバーの層)、[ADR-0002](0002-client-implementation.md)(端末の部分)、[ADR-0004](0004-message-and-conversation-storage.md)(テストでの保管先)である。道具を動かす環境は、[ADR-0007](0007-local-development-environment.md) が定める。
 

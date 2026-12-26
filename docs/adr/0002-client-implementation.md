@@ -16,7 +16,7 @@
 
 - 端末は、Svelte と TypeScript で実装し、Vite でビルドする。
 - 端末は、入出力を提供する詳細と位置付け、Clean Architecture の層構造を取らない。ただし、責務の分離と、モジュールの間の依存関係は、適切に構築する。
-- 依存物は、軽量なものを選び、無駄に増やさない。
+- 依存物は、軽量なものを選び、使わない機能を多く伴うもの(多機能な枠組み、ORM など)を、避ける。
 
 サーバーの層の構成は、[ADR-0001](0001-server-implementation-and-layers.md) が定める。検査の道具は、[ADR-0006](0006-check-and-test-tools.md) が、ビルドした端末を配信する形は、[ADR-0007](0007-local-development-environment.md) が定める。
 

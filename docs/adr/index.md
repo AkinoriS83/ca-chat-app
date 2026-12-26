@@ -23,7 +23,7 @@ ADR(`docs/adr/`)の一覧です。関わるADRを、全体を読まずに探す�
 |---|---|---|---|---|---|
 | [ADR-0001](0001-server-implementation-and-layers.md) | サーバーの実装の手段と、層の構成 | ウォーキングスケルトン | active | 有効 | Go、パッケージ、import の制約、ドメイン、入力のポート、出力のポート、ユースケース、入力側のアダプター、出力側のアダプター、起動点、飛ばし禁止、ドメインの型を見せる範囲、命名規則、入力の境界 |
 | [ADR-0002](0002-client-implementation.md) | 端末の実装の手段 | ウォーキングスケルトン | active | 有効 | Svelte、TypeScript、Vite、SvelteKit、`{@html}`、`textarea`、画面の部品、状態と振る舞い、サーバーとの通信、MSG-18、MSG-03 |
-| [ADR-0003](0003-client-server-communication.md) | 端末とサーバーの間の通信方式 | ウォーキングスケルトン | active | 有効 | HTTP、SSE、`EventSource`、JSON、WebSocket、`Sec-Fetch-Site`、`Origin`、HTTP/2、接続の数の制限、CMN-03、MSG-01、MSG-13 |
+| [ADR-0003](0003-client-server-communication.md) | 端末とサーバーの間の通信方式 | ウォーキングスケルトン | active | 有効 | HTTP、WebSocket、coder/websocket、JSON、SSE、gRPC、WebRTC、`Sec-Fetch-Site`、`Origin`、双方向、プレゼンス、通話、CMN-03、MSG-01、MSG-13 |
 | [ADR-0004](0004-message-and-conversation-storage.md) | メッセージと会話の保管先 | ウォーキングスケルトン | active | 有効 | PostgreSQL、SQLite、インメモリデータベース、`database/sql`、pgx、modernc.org/sqlite、一意の制約、プレースホルダー、起動点、CNV-05、MSG-07、MSG-08 |
 | [ADR-0005](0005-delivery-destination-registry.md) | 配信の宛先を保持する場所 | ウォーキングスケルトン | active | 有効 | プロセスのメモリ、出力のポート、接続の登録、複数のサーバーで共有する仕組み、PERF-3、MSG-13、AC-6 |
 | [ADR-0006](0006-check-and-test-tools.md) | 検査とテストの道具 | ウォーキングスケルトン | active | 有効 | golangci-lint、depguard、gofmt、ESLint、typescript-eslint、eslint-plugin-svelte、svelte-check、Prettier、`testing/synctest`、`-race`、Vitest、jsdom、Playwright、gitleaks、CI、CMN-05 |

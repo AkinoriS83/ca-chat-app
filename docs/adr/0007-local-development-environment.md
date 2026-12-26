@@ -72,10 +72,10 @@ AIが、2026-12-26 に確かめたことは、次の通りである。
 - 開発者の環境に、Docker 29.9.3(Docker Desktop)、Docker Compose 5.7.0、GNU Make 4.4.1 がある。Go、Node、gcc は、ない(`docker --version`、`docker info`、`docker compose version`、`make --version`、`go version`、`node -v`、`gcc --version`)。
 - Docker は、公開するアドレスを指定しないと、ポートを、ホストの外にも公開し、ループバックを指定すると、ホストからだけ、到達できること(`https://raw.githubusercontent.com/docker/docs/main/content/manuals/engine/network/port-publishing.md`)。
 - 次のイメージが、公開されている。`golang:1.27`、`node:26`(26 は、長期サポートの系列)、`postgres:19`、`golangci/golangci-lint:v2.16.0`、`zricethezav/gitleaks:v8.30.1`(`curl https://hub.docker.com/v2/repositories/<名前>/tags/<タグ>`)、`mcr.microsoft.com/playwright:v1.66.1`(`curl https://mcr.microsoft.com/v2/playwright/tags/list`)。Playwright のイメージの版は、テストが使う Playwright の版と、揃える必要がある(`https://raw.githubusercontent.com/microsoft/playwright/v1.66.1/docs/src/docker.md`)。
-- Vite の開発サーバーが、要求を中継する設定(`server.proxy`)を持つこと(`https://raw.githubusercontent.com/vitejs/vite/v8.4.6/docs/config/server-options.md`)。
+- Vite の開発サーバーが、要求を中継する設定(`server.proxy`)を持ち、WebSocket の接続を中継する指定(`ws`)があること(`https://raw.githubusercontent.com/vitejs/vite/v8.4.6/docs/config/server-options.md`)。
 
 確かめていないことは、次の通りである。
 
 - 何も、動かしていない。ホストのブラウザから、`localhost` で、サーバーに到達できることと、ホストの外から、到達できないことは、実装の時点で、AIが、命令で確かめ、動作検証で、開発者が確かめる。到達できない場合に、公開するアドレスを広げることは、行わず、開発者に相談する。
-- Vite の開発サーバーが、配信の接続(ADR-0003)を、溜めずに中継すること。実装の時点で確かめる。中継できない場合は、開発中も、サーバーが、ビルドした端末を配信する形だけにする。
+- Vite の開発サーバーが、配信の接続(ADR-0003)を、実際に中継できること。実装の時点で確かめる。中継できない場合は、開発中も、サーバーが、ビルドした端末を配信する形だけにする。
 - Docker Desktop の利用の条件。開発者が、用意したものであり、確かめていない。
