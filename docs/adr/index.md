@@ -25,7 +25,7 @@ ADR(`docs/adr/`)の一覧です。関わるADRを、全体を読まずに探す�
 | [ADR-0002](0002-client-implementation.md) | 端末の実装の手段 | ウォーキングスケルトン | active | 有効 | Svelte、TypeScript、Vite、SvelteKit、`{@html}`、`textarea`、画面の部品、状態と振る舞い、サーバーとの通信、MSG-18、MSG-03 |
 | [ADR-0003](0003-client-server-communication.md) | 端末とサーバーの間の通信方式 | ウォーキングスケルトン | active | 有効 | HTTP、WebSocket、coder/websocket、JSON、SSE、gRPC、WebRTC、`Sec-Fetch-Site`、`Origin`、双方向、プレゼンス、通話、CMN-03、MSG-01、MSG-13 |
 | [ADR-0004](0004-message-and-conversation-storage.md) | メッセージと会話の保管先 | ウォーキングスケルトン | active | 有効 | PostgreSQL、SQLite、インメモリデータベース、保管のアダプター、問い合わせを発行する口、保管先ごとの実装、`database/sql`、pgx、modernc.org/sqlite、一意の制約、プレースホルダー、起動点、CNV-05、MSG-07、MSG-08 |
-| [ADR-0005](0005-delivery-destination-registry.md) | 配信の宛先を保持する場所 | ウォーキングスケルトン | active | 有効 | プロセスのメモリ、出力のポート、接続の登録、複数のサーバーで共有する仕組み、PERF-3、MSG-13、AC-6 |
+| [ADR-0005](0005-delivery-destination-registry.md) | 配信の宛先を保持する場所 | ウォーキングスケルトン | active | 有効 | プロセスのメモリ、出力のポート、接続の登録、届ける先を表すインターフェイス、境界を越えるもの、複数のサーバーで共有する仕組み、PERF-3、MSG-13、AC-6 |
 | [ADR-0006](0006-check-and-test-tools.md) | 検査とテストの道具 | ウォーキングスケルトン | active | 有効 | golangci-lint、depguard、gofmt、ESLint、typescript-eslint、eslint-plugin-svelte、svelte-check、Prettier、`testing/synctest`、`-race`、Vitest、jsdom、Playwright、gitleaks、CI、CMN-05 |
 | [ADR-0007](0007-local-development-environment.md) | ローカルの開発環境の構成 | ウォーキングスケルトン | active | 有効 | Docker、コンテナ、イメージ、Makefile、ループバック、公開するポート、秘密、環境変数、Vite の開発サーバー、出所、SEC-2、CMN-05 |
 | [ADR-0008](0008-observation-record.md) | 観察記録の項目と、記録するタイミング | ウォーキングスケルトン | active | 有効 | `docs/observations.md`、`docs/completion-records.md`、完了時の記録、チェックポイント、境界要素、パススルーなユースケースメソッド、違反、妨げ、助け |
