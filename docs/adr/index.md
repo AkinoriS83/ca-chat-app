@@ -28,4 +28,4 @@ ADR(`docs/adr/`)の一覧です。関わるADRを、全体を読まずに探す�
 | [ADR-0005](0005-delivery-destination-registry.md) | 配信の宛先を保持する場所 | ウォーキングスケルトン | active | 有効 | プロセスのメモリ、出力のポート、接続の登録、複数のサーバーで共有する仕組み、PERF-3、MSG-13、AC-6 |
 | [ADR-0006](0006-check-and-test-tools.md) | 検査とテストの道具 | ウォーキングスケルトン | active | 有効 | golangci-lint、depguard、gofmt、ESLint、typescript-eslint、eslint-plugin-svelte、svelte-check、Prettier、`testing/synctest`、`-race`、Vitest、jsdom、Playwright、gitleaks、CI、CMN-05 |
 | [ADR-0007](0007-local-development-environment.md) | ローカルの開発環境の構成 | ウォーキングスケルトン | active | 有効 | Docker、コンテナ、イメージ、Makefile、ループバック、公開するポート、秘密、環境変数、Vite の開発サーバー、出所、SEC-2、CMN-05 |
-| [ADR-0008](0008-observation-record.md) | 観察記録の項目と、記録するタイミング | ウォーキングスケルトン | active | 有効 | `docs/observations.md`、チェックポイント、境界要素、パススルーなユースケースメソッド、妨げ、助け、起因 |
+| [ADR-0008](0008-observation-record.md) | 観察記録の項目と、記録するタイミング | ウォーキングスケルトン | active | 有効 | `docs/observations.md`、`docs/completion-records.md`、完了時の記録、チェックポイント、境界要素、パススルーなユースケースメソッド、違反、妨げ、助け |
