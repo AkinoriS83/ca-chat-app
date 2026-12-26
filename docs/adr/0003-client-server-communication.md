@@ -96,7 +96,7 @@ coder/websocket を選んだのは、ほかの依存物を伴わず、別の出�
 - ブラウザの `WebSocket` は、接続の時に、ヘッダーを加えられない。配信の接続に、名乗り(AUTH-02)を添える手段は、Cookie、URL、サブプロトコル、接続の後の、最初のメッセージに限られる。フェーズ1の、認証の方式の選定は、ログイン状態を示す資格を、配信の接続に添えられることを、条件に加えることになる。
 - ブラウザの `WebSocket` は、切れた接続を、自動では、張り直さない。接続が切れると、アプリを開き直すまで、メッセージは、届かない(MSG-14 が定める範囲である)。接続し直す仕組みは、切断への対応(UC-13、フェーズ1)で、端末に作ることになる。
 - `Sec-Fetch-Site` は、ブラウザが、信頼できる宛先(暗号化した経路と、ループバック)にだけ、付ける。ローカルの開発環境では、アプリを、ループバックの名前(`localhost` など)で開く必要がある([ADR-0007](0007-local-development-environment.md))。このヘッダーを付けないブラウザは、対応するブラウザの範囲(フェーズ1の仕様)から、外すことになる。
-- Go の、従来の JSON の復号(`encoding/json`)は、対にならないサロゲートと、正しくない UTF-8 を、エラーにせず、U+FFFD に置き換える。MSG-01 は、拒否を求めるため、本文の復号には、置き換えない手段が要る。詳細設計で定め、MSG-01 の境界のテストで確かめる。
+- Go の、従来の JSON の復号(`encoding/json`)は、対にならないサロゲートと、正しくない UTF-8 を、エラーにせず、U+FFFD に置き換える。MSG-01 は、拒否を求めるため、本文の復号には、置き換えない手段が要る。その手段は、標準ライブラリ(`encoding/json/v2`)にあり、依存物を加えずに、選べる(「確かめたこと、確かめていないこと」)。詳細設計で定め、MSG-01 の境界のテストで確かめる。
 - 要求、応答、配信の形は、Go と TypeScript の、両方に書く。食い違いは、型の検査では、検出されない。E2Eテストと、動作検証で確かめる。
 - 送信の完了の応答と、そのメッセージの配信は、別の接続で届き、どちらが先かは、定まらない(MSG-07 が、どちらの場合も定めている)。
 - 依存物が、1つ増え、依存物の脆弱性の検査(SEC-7、フェーズ1)の対象になる。
@@ -115,7 +115,7 @@ AIが、2026-12-26 に確かめたことは、次の通りである。
 - gRPC-Web は、中継のための装置を要し、対応するのは、単発の呼び出しと、サーバーからの連続した送信であること。端末からの連続した送信と、双方向の送信には、対応する予定がないこと(`https://raw.githubusercontent.com/grpc/grpc-web/master/README.md` と、`doc/streaming-roadmap.md`)。
 - WebRTC は、端末の間を取り次ぐ通信の手段を、定めていないこと(`https://raw.githubusercontent.com/mdn/content/main/files/en-us/web/api/webrtc_api/signaling_and_video_calling/index.md`)。
 - `Sec-Fetch-Site` に対応する版は、Chrome 76、Firefox 90、Safari 16.4 からであること(`https://raw.githubusercontent.com/mdn/browser-compat-data/main/http/headers/Sec-Fetch-Site.json`)。付ける宛先が、信頼できる URL に限られること(<https://w3c.github.io/webappsec-fetch-metadata/>)。ループバックが、信頼できる宛先に当たること(<https://w3c.github.io/webappsec-secure-contexts/>)。
-- Go 1.27.5 の `encoding/json` が、対にならないサロゲートと、正しくない UTF-8 を、U+FFFD に置き換えること(`src/encoding/json/decode.go` の説明)。同じ版の `encoding/json/v2` は、正しくない UTF-8 を、既定で拒否すると、説明していること(`src/encoding/json/v2/doc.go`)。
+- Go 1.27.5 の `encoding/json` が、対にならないサロゲートと、正しくない UTF-8 を、U+FFFD に置き換えること(`src/encoding/json/v2_decode.go` の説明。2026-12-27 に確かめ直した。Go 1.27.5 は、JSONv2 を、既定で有効にしており(`src/internal/buildcfg/exp.go`)、`src/encoding/json/decode.go` は、既定では、ビルドされない)。同じ版の `encoding/json/v2` は、正しくない UTF-8 を、既定で拒否すると、説明していること(`src/encoding/json/v2/doc.go`)。対にならないサロゲートの扱いは、この説明には、書かれていない。
 - Go 1.27.5 の、別の出所からの要求を拒否する標準の機能(`net/http` の `CrossOriginProtection`)は、GET を、常に通すこと(`src/net/http/csrf.go` の説明)。CMN-03 は、すべての要求を対象とするため、それだけでは足りない。
 
 確かめていないことは、次の通りである。
