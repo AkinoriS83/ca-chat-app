@@ -3,6 +3,7 @@
 # 標準ライブラリの制限(net/http、database/sql)は、この道具では書けないため、.golangci.yml の depguard に書く。
 # 層を加える・変えるときは、両方を直す。
 # 注入の検査(deepScan)は、既定のまま、有効である。無効にしない。
+# テストは、対象と同じパッケージ(package x)に書く。外部のテストのパッケージ(package x_test)は、部品の、自分自身への依存として、止められる。deps に、自分自身は、挙げない。
 version: 3
 workdir: .
 allow:
