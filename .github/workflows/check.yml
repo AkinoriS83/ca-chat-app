@@ -1,0 +1,65 @@
+# プルリクエストに対して、検査とテストを実行する(ADR-0006「決定」の「プルリクエストに対する検査」)。
+#
+# 実行するのは、端末と同じ、1つの手順(make check。README「検査とテスト」)である。
+# 検査とテストの内容は、Makefile と compose.yaml が定め、ここには、書かない。
+# 変更が、文書(.md)だけのプルリクエストでは、秘密を含めないことの確認(make secrets)だけを実行する。
+# 文書は、コード、テスト、配布物に入らないが、秘密は、文書にも含めてはならないためである(CMN-05)。
+# 文書だけの場合も、このジョブ(check)は、成功で終わる。ジョブごと実行しない形(paths-ignore など)にすると、
+# 必須の確認が、結果を待ち続け、マージできなくなる。
+# 手順の前に、端末と同じ形(パスワードのファイルと、環境ファイル)を、その実行に限る値で作る(ADR-0007「決定」の「検査とテスト」)。
+# このジョブ(check)の成功が、main へのマージの条件である。GitHub の側で、必須の確認に指定している。
+name: check
+
+on:
+  pull_request:
+
+# リポジトリの内容を、読むだけである。
+permissions:
+  contents: read
+
+# 同じプルリクエストに、新しいコミットが来たら、古い実行を、取り消す。
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      # アクションの版は、コミットで固定する(v7.0.1)。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # 秘密を含めないことの確認(make secrets)が、リポジトリの履歴を検査するため、すべての履歴を取得する。
+          fetch-depth: 0
+          # 取得に使う認証情報を、作業の場所に残さない。
+          persist-credentials: false
+
+      # 変更が、文書(.md)だけかどうかを、判定する。HEAD は、マージ先に、プルリクエストを重ねたコミットであり、
+      # その1つ目の親(HEAD^1)が、マージ先である。この2つの差が、プルリクエストの変更に当たる。
+      # 判定に失敗した場合は、このジョブが、失敗で終わる(検査を、実行せずに通さない)。
+      - name: 変更が、文書だけかどうかを判定する
+        id: changes
+        run: |
+          files=$(git diff --name-only HEAD^1 HEAD)
+          echo "$files"
+          if [ -n "$files" ] && ! echo "$files" | grep -qv '\.md$'; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # テストのための PostgreSQL のパスワード。実行のたびに、乱数から作り、実行ごとの、一時的な場所に置く。
+      # 値は、この実行の中だけで使い、リポジトリにも、ログにも、残さない。
+      - name: パスワードのファイルと、環境ファイルを作る
+        run: |
+          sh scripts/new-pg-password.sh "$RUNNER_TEMP/ca-chat-app/pg-password"
+          echo "CHAT_PG_PASSWORD_FILE=$RUNNER_TEMP/ca-chat-app/pg-password" > .env
+
+      - name: 検査とテスト(make check)
+        if: steps.changes.outputs.docs_only != 'true'
+        run: make check
+
+      - name: 秘密を含めないことの確認だけ(make secrets。変更が、文書だけの場合)
+        if: steps.changes.outputs.docs_only == 'true'
+        run: make secrets

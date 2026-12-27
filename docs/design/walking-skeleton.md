@@ -50,6 +50,7 @@ client/    端末(「端末」)
 e2e/       E2Eテスト(Playwright)
 scripts/   配布物の検査、パスワードのファイルを作るスクリプト
 compose.yaml  Dockerfile  Makefile  .env.sample  README.md
+.github/workflows/check.yml   プルリクエストに対する検査の定義(GitHub Actions)
 ```
 
 ### サーバーのパッケージ
@@ -94,6 +95,8 @@ compose.yaml  Dockerfile  Makefile  .env.sample  README.md
 ### 1つの手順(make)
 
 `make check` は、`secrets`、`lockfiles`、`server-lint`、`client-lint`、`server-test`、`client-test`、`build`、`external-refs`、`e2e` を、この順に実行します。それぞれ、単独でも、実行できます。`server-test` と `e2e` は、終わった後に、成否に依らず、`postgres-test` を消します。
+
+プルリクエストに対する検査(ADR-0006「決定」)の定義は、ジョブを1つ(`check`)持ち、パスワードのファイルと、環境ファイルを作ってから、`make check` を実行します。変更が、文書(`.md`)だけの場合は、`make secrets` だけを実行し、ジョブは、成功で終わります。
 
 ## ドメイン
 

@@ -43,7 +43,7 @@ docker compose up -d --build
 make check
 ```
 
-次のターゲットを、この順に実行し、1つでも失敗すれば、そこで、失敗で終わります([ADR-0006](docs/adr/0006-check-and-test-tools.md))。それぞれ、`make <ターゲット>` で、単独でも、実行できます。コミットの時と、リポジトリの外では、実行されません。
+次のターゲットを、この順に実行し、1つでも失敗すれば、そこで、失敗で終わります([ADR-0006](docs/adr/0006-check-and-test-tools.md))。それぞれ、`make <ターゲット>` で、単独でも、実行できます。コミットの時には、実行されません。プルリクエストでは、GitHub の上でも、実行されます(「プルリクエストでの検査とテスト」)。
 
 | ターゲット | 内容 |
 |---|---|
@@ -66,6 +66,14 @@ docker run --rm -u "$(id -u):$(id -g)" -e npm_config_cache=/tmp/npm-cache \
   -v "$PWD/client":/app -w /app node:26.15.1-bookworm-slim \
   npm install --package-lock-only --no-audit --no-fund
 ```
+
+### プルリクエストでの検査とテスト
+
+プルリクエストを作る、または、そのブランチにコミットを加えると、GitHub Actions が、`make check` を実行します([.github/workflows/check.yml](.github/workflows/check.yml))。実行する内容は、端末と同じで、`Makefile` と `compose.yaml` が定めます。
+
+- 変更が、文書(`.md`)だけのプルリクエストでは、`make check` に替えて、`make secrets` だけを実行します。
+- パスワードのファイルと、環境ファイルは、実行のたびに、その実行に限る値で作ります。GitHub の側に、秘密を登録する必要は、ありません。
+- `check` の成功が、`main` へのマージの条件です(GitHub の側の、`main` に対する規則で、必須の確認に指定しています)。
 
 ## 動作検証
 
