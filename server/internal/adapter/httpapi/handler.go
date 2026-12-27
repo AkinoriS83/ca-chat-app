@@ -1,0 +1,75 @@
+// Package httpapi は、端末からの要求を受けて、入力ポートを呼ぶ(入力側のアダプター。ハンドラー)。
+// import してよいのは、入力ポートだけである。
+//
+// ハンドラーが判定するのは、別の出所からの要求かどうか(CMN-03)と、要求を読み取れるかどうか(CMN-10、MSG-01)に限る。
+// 読み取れた値は、形式を確かめずに、入力のデータ構造に詰めて、口を呼ぶ(ADR-0003)。
+// インターフェイスを、このパッケージに定義しない(ADR-0001「帰結」の、飛ばしの経路)。
+package httpapi
+
+import (
+	"io"
+	"log/slog"
+	"net/http"
+	"sync"
+
+	"github.com/AkinoriS83/ca-chat-app/server/internal/inport"
+)
+
+// Config は、ハンドラーが使うもの。すべて、指定する。
+type Config struct {
+	FindConversation inport.FindConversation
+	SendMessage      inport.SendMessage
+	ReadHistory      inport.ReadHistory
+	Subscribe        inport.Subscribe
+	// StaticDir は、端末の配布物の置き場所。
+	StaticDir string
+	// AllowedHost は、受け付ける名前(CMN-03)。ポートを、含めない。
+	AllowedHost string
+	// Log は、記録の書き込み先。
+	Log io.Writer
+}
+
+// Handler は、端末の配布物、要求、配信の接続を、1つの出所で受け付ける。
+type Handler struct {
+	cfg  Config
+	log  *slog.Logger
+	root http.Handler
+
+	// done は、Close で閉じる。配信の接続が、終わる合図である。
+	done      chan struct{}
+	closeOnce sync.Once
+}
+
+// New は、Handler を作る。
+func New(cfg Config) *Handler {
+	h := &Handler{
+		cfg:  cfg,
+		log:  slog.New(slog.NewTextHandler(cfg.Log, nil)),
+		done: make(chan struct{}),
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /api/conversations", h.api(h.findConversation))
+	mux.Handle("POST /api/messages", h.api(h.sendMessage))
+	mux.Handle("GET /api/conversations/{conversationId}/messages", h.api(h.readHistory))
+	mux.Handle("GET /api/stream", h.api(h.stream))
+	// 上のほかの /api/ は、方式が違う要求を含めて、見つからないことを示す。
+	mux.Handle("/api/", h.api(h.unknownPath))
+	// 端末の配布物。仕様の「要求」に当たらず、送信元の情報の判定を、当てない(ADR-0003)。
+	mux.Handle("/", staticFiles(cfg.StaticDir))
+	h.root = h.allowedHostOnly(mux)
+	return h
+}
+
+// ServeHTTP は、http.Handler を実装する。
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.root.ServeHTTP(w, r) }
+
+// Close は、配信の接続を、すべて閉じさせる。サーバーが停止する時に呼ぶ。何度呼んでもよい。
+func (h *Handler) Close() {
+	h.closeOnce.Do(func() { close(h.done) })
+}
+
+// unknownPath は、経路が定められていない /api/ の要求に、応答する。
+func (h *Handler) unknownPath(w http.ResponseWriter, _ *http.Request) {
+	writeErrorCode(w, http.StatusNotFound, codeNotFound)
+}

@@ -1,0 +1,82 @@
+package httpapi
+
+import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"unicode/utf8"
+
+	"github.com/AkinoriS83/ca-chat-app/server/internal/inport"
+)
+
+// 要求の読み取り(CMN-10、MSG-01)。判定するのは、読み取れるかどうかだけである。
+// 読み取れた要求の、形と値の誤り(MSG-10 など)は、判定せずに、口へ渡す(ADR-0003)。
+
+const (
+	// actorHeader は、操作する利用者の名乗りを添える、ヘッダーの名前(仮実装、AUTH-02)。
+	actorHeader = "X-Chat-User"
+
+	// maxBodyBytes は、要求の本体を読み取る大きさの上限(CMN-10)。
+	// 上限ちょうどの本文(2,000 個)を、すべて、基本多言語面の外の文字とし、すべて、エスケープの形で表した送信(24,142 バイト)を、
+	// 超える、切りのよい値である。
+	maxBodyBytes = 32768
+
+	// bodyPointer は、送信の本体の中で、本文を指す位置。
+	bodyPointer = "/body"
+)
+
+// sendMessageJSON は、送信の本体。値が null の項目と、ない項目は、nil になる。知らない項目は、読み飛ばす。
+type sendMessageJSON struct {
+	ConversationID *string `json:"conversationId"`
+	PartnerID      *string `json:"partnerId"`
+	SendID         *string `json:"sendId"`
+	Body           *string `json:"body"`
+}
+
+// validText は、本体のほかから取り出した値が、どれも、正しい UTF-8 であるかを返す。
+func validText(values ...string) bool {
+	for _, value := range values {
+		if !utf8.ValidString(value) {
+			return false
+		}
+	}
+	return true
+}
+
+// readQuery は、問い合わせの引数を読む。形が崩れている場合は、ok が false になる。
+func readQuery(r *http.Request) (query url.Values, ok bool) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	return query, err == nil
+}
+
+// readSendMessage は、送信の本体を読む。読み取れない場合は、拒否の理由を返す(読み取れた場合は、0 である)。
+//
+//   - 本体は、上限の大きさまで読む。超える場合は、読み取れない要求である。
+//   - 正しくない文字の並び(対にならないサロゲート、正しくない UTF-8)を、エラーにする指定で読む。
+//   - エラーの場合は、並びを許す指定で、読み直す。読み直しもエラーであれば、形の崩れであり、読み取れない要求である
+//     (文字列でない値と、同じ名前の項目の重なりを含む)。
+//   - 読み直しが通り、最初のエラーの位置が、本文であれば、本文に、使えない文字がある(MSG-01)。
+//     そのほかの位置であれば、読み取れない要求である。
+func readSendMessage(w http.ResponseWriter, r *http.Request) (sendMessageJSON, inport.Reason) {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err != nil {
+		return sendMessageJSON{}, inport.ReasonUnreadable
+	}
+	var in sendMessageJSON
+	strictErr := json.Unmarshal(data, &in)
+	if strictErr == nil {
+		return in, 0
+	}
+	var lax sendMessageJSON
+	if err := json.Unmarshal(data, &lax, jsontext.AllowInvalidUTF8(true)); err != nil {
+		return sendMessageJSON{}, inport.ReasonUnreadable
+	}
+	var syntactic *jsontext.SyntacticError
+	if errors.As(strictErr, &syntactic) && syntactic.JSONPointer == bodyPointer {
+		return sendMessageJSON{}, inport.ReasonBodyInvalidChar
+	}
+	return sendMessageJSON{}, inport.ReasonUnreadable
+}

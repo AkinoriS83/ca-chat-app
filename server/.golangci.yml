@@ -1,0 +1,32 @@
+# 静的な検査の設定(golangci-lint)。検査の組は、既定のもの(standard)とする(ADR-0006)。
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    # 構造の検査(go-arch-lint)が書けない、標準ライブラリの制限を補う(ADR-0006)。
+    # 層を加える・変えるときは、.go-arch-lint.yml と、両方を直す。
+    - depguard
+  settings:
+    depguard:
+      rules:
+        # net/http と、その下を import できるのは、ハンドラーと、組み立て(app、cmd/server、apptest)だけである
+        # (ADR-0001「決定」の「使える依存物」)。テストのファイルも、同じ規則に従う。
+        net-http:
+          list-mode: lax
+          files:
+            - "!**/internal/adapter/httpapi/**"
+            - "!**/internal/app/**"
+            - "!**/cmd/server/**"
+            - "!**/internal/apptest/**"
+          deny:
+            - pkg: net/http
+              desc: net/http と、その下を使えるのは、ハンドラーと、組み立てだけである(ADR-0001)
+        # database/sql と、その下を import できるのは、問い合わせを発行する口だけである(ADR-0004「決定」)。
+        database-sql:
+          list-mode: lax
+          files:
+            - "!**/internal/adapter/pgstore/sqldb/**"
+          deny:
+            - pkg: database/sql
+              desc: database/sql と、その下を使えるのは、問い合わせを発行する口(sqldb)だけである(ADR-0004)
