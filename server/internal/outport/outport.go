@@ -13,7 +13,7 @@ import (
 
 // Users は、利用者が居るかを返す。背後に、固定ユーザーがある(仮実装、AUTH-01)。
 type Users interface {
-	// Exists は、id の利用者が居るかを返す。待たず、失敗しない。
+	// Exists は、id の利用者が居るかを返す。空の識別子は、居ない。待たず、失敗しない。
 	Exists(id domain.UserID) bool
 }
 

@@ -31,13 +31,23 @@ func openTestDB(t *testing.T) *DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
-	if _, err := d.Exec(ctx, `CREATE TABLE IF NOT EXISTS sqldb_test_items (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name TEXT NOT NULL UNIQUE)`); err != nil {
+	if _, err := exec(d, `CREATE TABLE IF NOT EXISTS sqldb_test_items (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name TEXT NOT NULL UNIQUE)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Exec(ctx, `TRUNCATE sqldb_test_items RESTART IDENTITY`); err != nil {
+	if _, err := exec(d, `TRUNCATE sqldb_test_items RESTART IDENTITY`); err != nil {
 		t.Fatal(err)
 	}
 	return d
+}
+
+// exec は、1つの文を、トランザクションの中で実行し、変わった行の数を返す。
+func exec(d *DB, query statement, args ...any) (affected int64, err error) {
+	err = d.InTx(ctx, func(tx *Tx) error {
+		n, err := tx.Exec(ctx, query, args...)
+		affected = n
+		return err
+	})
+	return affected, err
 }
 
 // scanNames は、Query の each として、名前を集める。
@@ -64,11 +74,11 @@ func names(t *testing.T, d *DB) []string {
 // 変わった行の数、行がない場合、複数の行。
 func TestExecQueryRowQuery(t *testing.T) {
 	d := openTestDB(t)
-	if n, err := d.Exec(ctx, `INSERT INTO sqldb_test_items (name) VALUES ($1), ($2)`, "a", "b"); err != nil || n != 2 {
+	if n, err := exec(d, `INSERT INTO sqldb_test_items (name) VALUES ($1), ($2)`, "a", "b"); err != nil || n != 2 {
 		t.Fatalf("変わった行の数が違う: %d %v", n, err)
 	}
 	// 制約に当たれば、何もしない書き方では、変わった行の数が、0 になる。
-	if n, err := d.Exec(ctx, `INSERT INTO sqldb_test_items (name) VALUES ($1) ON CONFLICT DO NOTHING`, "a"); err != nil || n != 0 {
+	if n, err := exec(d, `INSERT INTO sqldb_test_items (name) VALUES ($1) ON CONFLICT DO NOTHING`, "a"); err != nil || n != 0 {
 		t.Fatalf("変わった行の数が違う: %d %v", n, err)
 	}
 
@@ -88,7 +98,7 @@ func TestExecQueryRowQuery(t *testing.T) {
 	if _, err := d.QueryRow(ctx, `SELECT nothing FROM sqldb_test_items`).Scan(&name); err == nil {
 		t.Error("文の誤りが、エラーにならない")
 	}
-	if _, err := d.Exec(ctx, `INSERT INTO sqldb_test_items (nothing) VALUES ($1)`, "x"); err == nil {
+	if _, err := exec(d, `INSERT INTO sqldb_test_items (nothing) VALUES ($1)`, "x"); err == nil {
 		t.Error("文の誤りが、エラーにならない")
 	}
 
@@ -115,13 +125,9 @@ func TestInTx(t *testing.T) {
 			t.Errorf("変わった行の数が違う: %d %v", n, err)
 		}
 		// トランザクションの中で、自分の書き込みを、読める。
-		var got []string
-		if err := tx.Query(ctx, scanNames(&got), `SELECT name FROM sqldb_test_items`); err != nil || len(got) != 1 {
-			t.Errorf("トランザクションの中で、読めない: %v %v", got, err)
-		}
 		var name string
-		if found, err := tx.QueryRow(ctx, `SELECT name FROM sqldb_test_items`).Scan(&name); err != nil || !found {
-			t.Errorf("トランザクションの中で、1行を読めない: %v %v", found, err)
+		if found, err := tx.QueryRow(ctx, `SELECT name FROM sqldb_test_items`).Scan(&name); err != nil || !found || name != "committed" {
+			t.Errorf("トランザクションの中で、読めない: %v %v %q", found, err, name)
 		}
 		return nil
 	}); err != nil {

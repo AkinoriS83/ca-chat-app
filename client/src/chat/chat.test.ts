@@ -566,6 +566,28 @@ describe('送信(MSG-05、MSG-07、MSG-08)', () => {
     expect(positions()).toEqual([2]);
   });
 
+  it('求め直しの応答を待つ間に、送信の完了で、識別子が分かった場合は、求め直しが完了しなくても、取得できなかったとは示さない', async () => {
+    await openEmpty();
+    deliver(message(1, { conversationId: OTHER, senderId: 'carol' }));
+    await settle();
+    expect(transport.finds).toHaveLength(2);
+
+    chat.setDraft('最初');
+    chat.send();
+    last(transport.sends).response.reply(ok(message(1, { senderId: 'alice', body: '最初' })));
+    await settle();
+    last(transport.histories).response.reply(
+      ok({ messages: [message(1, { senderId: 'alice', body: '最初' })], hasMore: false }),
+    );
+    await settle();
+
+    // 履歴は、取得できている。先の求め直しの結果は、要らない。
+    last(transport.finds).response.reply({ kind: 'failed' });
+    await settle();
+    expect(conversation()).toMatchObject({ status: 'open', hasMore: false, historyLost: false });
+    expect(positions()).toEqual([1]);
+  });
+
   it('完了と配信の、どちらが先でも、1回だけ示す(MSG-19)', async () => {
     await openEstablished([message(1)]);
     const sent = message(2, { senderId: 'alice', body: 'A' });

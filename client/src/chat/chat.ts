@@ -168,6 +168,9 @@ export function createChat({ transport, newSendId }: ChatDeps): Chat {
       if (gen !== generation) return;
       finding = false;
       if (outcome.kind !== 'ok') {
+        // 求めている間に、送信の完了で、会話の識別子が分かっていれば、この要求の結果は、要らない。
+        // 履歴は、識別子を採った時に、求めている。
+        if (conversationId !== null) return;
         incomplete(origin, noticeFor('find', outcome));
         return;
       }

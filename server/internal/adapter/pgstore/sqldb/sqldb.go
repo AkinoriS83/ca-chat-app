@@ -21,13 +21,6 @@ import (
 // statement は、問い合わせの文。名前を公開しないため、口の外からは、文字列の定数だけを渡せる。
 type statement string
 
-// runner は、*sql.DB と、*sql.Tx に共通の操作。
-type runner interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-}
-
 // DB は、開いた保管先。
 type DB struct {
 	db *sql.DB
@@ -77,19 +70,28 @@ func Open(ctx context.Context, url, password string) (*DB, error) {
 // Close は、保管先を閉じる。
 func (d *DB) Close() error { return d.db.Close() }
 
-// Exec は、文を実行し、変わった行の数を返す。
-func (d *DB) Exec(ctx context.Context, query statement, args ...any) (affected int64, err error) {
-	return execOn(ctx, d.db, query, args)
-}
-
 // QueryRow は、1行を読む。読むのは、戻り値の Scan を呼んだ時点である。
 func (d *DB) QueryRow(ctx context.Context, query statement, args ...any) Row {
 	return Row{row: d.db.QueryRowContext(ctx, string(query), args...)}
 }
 
-// Query は、複数の行を、行ごとに、each に渡し、読み終えて、閉じる。each が、エラーを返した場合は、そこで、やめる。
-func (d *DB) Query(ctx context.Context, each func(scan func(dest ...any) error) error, query statement, args ...any) error {
-	return queryOn(ctx, d.db, each, query, args)
+// Query は、複数の行を、行ごとに、each に渡し、読み終えて、閉じてから、戻る。each が、エラーを返した場合は、そこで、やめる。
+func (d *DB) Query(ctx context.Context, each func(scan func(dest ...any) error) error, query statement, args ...any) (err error) {
+	rows, err := d.db.QueryContext(ctx, string(query), args...)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := rows.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
+	for rows.Next() {
+		if err := each(rows.Scan); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 // InTx は、fn を、1つのトランザクションの中で呼ぶ。
@@ -113,42 +115,14 @@ func (d *DB) InTx(ctx context.Context, fn func(tx *Tx) error) error {
 
 // Exec は、文を実行し、変わった行の数を返す。
 func (t *Tx) Exec(ctx context.Context, query statement, args ...any) (affected int64, err error) {
-	return execOn(ctx, t.tx, query, args)
-}
-
-// QueryRow は、1行を読む。読むのは、戻り値の Scan を呼んだ時点である。
-func (t *Tx) QueryRow(ctx context.Context, query statement, args ...any) Row {
-	return Row{row: t.tx.QueryRowContext(ctx, string(query), args...)}
-}
-
-// Query は、複数の行を、行ごとに、each に渡し、読み終えて、閉じる。each が、エラーを返した場合は、そこで、やめる。
-func (t *Tx) Query(ctx context.Context, each func(scan func(dest ...any) error) error, query statement, args ...any) error {
-	return queryOn(ctx, t.tx, each, query, args)
-}
-
-func execOn(ctx context.Context, r runner, query statement, args []any) (int64, error) {
-	res, err := r.ExecContext(ctx, string(query), args...)
+	res, err := t.tx.ExecContext(ctx, string(query), args...)
 	if err != nil {
 		return 0, err
 	}
 	return res.RowsAffected()
 }
 
-// queryOn は、行を読み終えて、閉じてから、戻る。
-func queryOn(ctx context.Context, r runner, each func(scan func(dest ...any) error) error, query statement, args []any) (err error) {
-	rows, err := r.QueryContext(ctx, string(query), args...)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if cerr := rows.Close(); cerr != nil && err == nil {
-			err = cerr
-		}
-	}()
-	for rows.Next() {
-		if err := each(rows.Scan); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
+// QueryRow は、1行を読む。読むのは、戻り値の Scan を呼んだ時点である。
+func (t *Tx) QueryRow(ctx context.Context, query statement, args ...any) Row {
+	return Row{row: t.tx.QueryRowContext(ctx, string(query), args...)}
 }
