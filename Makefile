@@ -44,8 +44,9 @@ client-lint:
 
 # サーバー: 自動テスト。テストのための PostgreSQL(postgres-test)は、go のサービスが、起動を待つ。
 # 終わった後に、成否に依らず、止めて、消す。
+# 前の結果を、使わない(-count=1)。保管に触れるテストを、毎回、新しい PostgreSQL に対して、実行するためである。
 server-test:
-	$(ONCE) go go test -race ./...; status=$$?; $(RM_PG); exit $$status
+	$(ONCE) go go test -race -count=1 ./...; status=$$?; $(RM_PG); exit $$status
 
 # 端末: 自動テスト。
 client-test:

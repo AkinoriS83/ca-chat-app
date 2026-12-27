@@ -4,7 +4,7 @@
 # --- サーバーのビルド。C言語の実行環境に依らない実行ファイルを作る。
 FROM golang:1.27.5-bookworm AS server-build
 WORKDIR /src
-COPY server/go.mod ./
+COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
 RUN CGO_ENABLED=0 go build -trimpath -o /out/server ./cmd/server
