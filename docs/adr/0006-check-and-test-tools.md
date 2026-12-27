@@ -30,7 +30,7 @@
 | 構造の検査 | サーバーの、標準ライブラリの制限([ADR-0001](0001-server-implementation-and-layers.md)、[ADR-0004](0004-message-and-conversation-storage.md)) | golangci-lint の、`import` を制限する検査(depguard) | GPL-3.0 |
 | 構造の検査 | 端末の部分の間の `import`([ADR-0002](0002-client-implementation.md)) | ESLint の、`import` を制限する規則 | MIT |
 | 静的な検査 | サーバー | golangci-lint(既定の検査の組)、`gofmt`(書式) | GPL-3.0、BSD-3-Clause |
-| 静的な検査 | 端末 | svelte-check(型の検査)、ESLint(TypeScript と Svelte のための規則。`{@html}` を禁じる規則を含む) | MIT |
+| 静的な検査 | 端末 | svelte-check(型の検査)、ESLint(TypeScript と Svelte のための規則。`{@html}` を禁じる規則と、値を HTML として入れる、DOM の操作を禁じる、標準の規則(`no-restricted-properties`、`no-restricted-syntax`)を含む。[ADR-0002](0002-client-implementation.md)) | MIT |
 | 自動テスト | サーバー | Go の標準の仕組み(`go test`、`testing`、`net/http/httptest`)。並行の誤りを検出する機能(`-race`)を、有効にする | BSD-3-Clause |
 | 自動テスト | 端末 | Vitest | MIT |
 | E2Eテスト | 端末とサーバー | Playwright。ブラウザは、Chromium | Apache-2.0 |
@@ -40,7 +40,7 @@
 
 - **1つの手順**: `Makefile` 1つに、上のそれぞれを、ターゲットとして書く。すべてを、順に実行するターゲットを置き、1つでも失敗すれば、失敗で終わる。検査は、テストとビルドより先に実行する。
 - **道具を動かす場所**: `make` を除いて、コンテナの中で実行する([ADR-0007](0007-local-development-environment.md))。版は、コンテナのイメージの版と、ロックファイルで固定する。依存物の版を固定する、ロックファイルがあることも、手順の中で確かめる。
-- **検出の確認**: 実装の工程で、[ADR-0001](0001-server-implementation-and-layers.md)、[ADR-0002](0002-client-implementation.md)、[ADR-0004](0004-message-and-conversation-storage.md) が定める `import` の規則ごとに、一時的な違反を書いて、検査が失敗することを、1度確かめる。違反は、リポジトリに残さない。
+- **検出の確認**: 実装の工程で、[ADR-0001](0001-server-implementation-and-layers.md)、[ADR-0002](0002-client-implementation.md)、[ADR-0004](0004-message-and-conversation-storage.md) が定める `import` の規則ごとに、一時的な違反を書いて、検査が失敗することを、1度確かめる。[ADR-0002](0002-client-implementation.md) が、検査で禁じる書き方(`{@html}`、値を HTML として入れる、DOM の操作)も、同じく確かめる。違反は、リポジトリに残さない。
 - **検査を、緩めない**: 構造の検査の、注入の検査(関数に渡す値の型が属する層に、受け取る側の層が、依存してよいことを求める)は、無効にしない。検査を、その場で止める注記には、理由を書く。
 - **テストの割り当て**:
   - 時間の経過、失敗の注入、同時の要求が要る項目は、E2Eテストに割り当てず、自動テストと、動作検証に割り当てる。
@@ -49,7 +49,7 @@
   - 保管のアダプターと、ハンドラーから保管までを通すテストの保管先は、[ADR-0004](0004-message-and-conversation-storage.md) の通りである。
   - 端末は、状態と手順を対象とし、通信を、偽の実装に替える。応答を待つ時間(CMN-08)は、時計を進めて確かめる。
   - E2Eテストは、2つのブラウザ(状態を共有しない、別のブラウザコンテキスト)の間の、1つの流れにとどめる。サーバーの起動点と、保管先は、[ADR-0004](0004-message-and-conversation-storage.md) の通りである。
-- **加えないもの**: テストのための、表明と、偽の実装を作るライブラリ。画面の部品を対象とする、テストの道具。端末の書式を揃える道具。コミットの時に実行する仕組みと、CI。依存物の脆弱性の検査(SEC-7。フェーズ1で選ぶ)。
+- **加えないもの**: テストのための、表明と、偽の実装を作るライブラリ。画面の部品を対象とする、テストの道具。端末の書式を揃える道具。コミットの時に実行する仕組みと、CI。依存物の脆弱性の検査(SEC-7。フェーズ1で選ぶ)。テストのためだけの操作(E2Eテストの間で、データを消す操作など)を、アプリに設けること。
 
 道具の設定、ターゲットの名前は、詳細設計で定めます。
 
@@ -99,8 +99,9 @@
   - 開発者の端末の `make` は、GNU Make 4.4.1 であり、ライセンスの表示は、GPLv3+ である(`make --version`)。
   - 前のプロジェクトの、検査とテストの1つの手順(`make check`)が、開発者の端末で通った。道具の版は、go-arch-lint v1.19.3、golangci-lint v2.16.0、gitleaks v8.30.1、Playwright 1.65.2、Vitest 5.1.2 である。サーバーの自動テストは、前の結果を使わない実行でも、通った。
   - 前のプロジェクトの設定では、標準ライブラリの制限を、go-arch-lint ではなく、depguard に書いている。
+  - ESLint の標準の規則に、プロパティの参照を、すべてのオブジェクトについて禁じられる規則(`no-restricted-properties`)と、構文を、選択の式で禁じる規則(`no-restricted-syntax`)がある(<https://eslint.org/docs/latest/rules/no-restricted-properties>、<https://eslint.org/docs/latest/rules/no-restricted-syntax>)。前のプロジェクトの設定が禁じていたのは、`{@html}` だけである。
 - 確かめていないこと:
   - 本リポジトリの設定で、検査が、規則ごとの違反を止めること。「決定」の「検出の確認」で確かめる。止められない規則は、開発者に相談する。
-  - ESLint の、`import` を制限する規則が、Svelte のファイルの中の `import` にも、効くこと。同じく、検出の確認で確かめる。効かない場合は、開発者に相談する。
+  - ESLint の、`import` を制限する規則と、DOM の操作を禁じる規則が、Svelte のファイルの中の記述にも、効くこと。同じく、検出の確認で確かめる。効かない場合は、開発者に相談する。
   - go-arch-lint の、注入の検査が止める範囲。前のプロジェクトで使った版での、止める記述と、止めない記述は、実装の工程で、確かめ直さない。止めない経路は、レビューで確かめる([ADR-0001](0001-server-implementation-and-layers.md)「帰結」)。
   - 道具の、最新の版の組み合わせが、互いに対応すること。実装の工程で確かめ、対応しない場合は、前のプロジェクトで使った版に固定する。
