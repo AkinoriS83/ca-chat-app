@@ -1,0 +1,42 @@
+# 構造の検査の設定(ADR-0006)。層と、import してよいものは、ADR-0001「決定」の表に従う。
+# パッケージを加えるときは、ここで、層を割り当てる。割り当てのないパッケージは、違反になる。
+# 標準ライブラリの制限(net/http、database/sql)は、この道具では書けないため、.golangci.yml の depguard に書く。
+# 層を加える・変えるときは、両方を直す。
+# 注入の検査(deepScan)は、既定のまま、有効である。無効にしない。
+version: 3
+workdir: .
+allow:
+  depOnAnyVendor: false
+components:
+  domain:      { in: internal/domain/** }
+  inport:      { in: internal/inport/** }
+  outport:     { in: internal/outport/** }
+  usecase:     { in: internal/usecase/** }
+  httpapi:     { in: internal/adapter/httpapi/** }
+  # 口(sqldb)は、下位のパッケージであるが、別の部品とする。「/**」を付けない。
+  pgstore:     { in: internal/adapter/pgstore }
+  sqldb:       { in: internal/adapter/pgstore/sqldb/** }
+  memdelivery: { in: internal/adapter/memdelivery/** }
+  fixeduser:   { in: internal/adapter/fixeduser/** }
+  app:         { in: internal/app/** }
+  main:        { in: cmd/server/** }
+  apptest:     { in: internal/apptest/** }
+# 外部の依存物。「/**」は、根のパッケージに当たらないため、根と、その下を、並べて書く。
+vendors:
+  websocket: { in: [github.com/coder/websocket, github.com/coder/websocket/**] }
+  pgx:       { in: [github.com/jackc/pgx/v5, github.com/jackc/pgx/v5/**] }
+deps:
+  # domain と inport は、何も import しない(挙げない)。
+  outport:     { mayDependOn: [domain] }
+  usecase:     { mayDependOn: [domain, inport, outport] }
+  httpapi:     { mayDependOn: [inport], canUse: [websocket] }
+  pgstore:     { mayDependOn: [outport, domain, sqldb] }
+  sqldb:       { canUse: [pgx] }
+  memdelivery: { mayDependOn: [outport, domain] }
+  fixeduser:   { mayDependOn: [outport, domain] }
+  # 組み立ては、import してよいものを、列挙する。問い合わせを発行する口(sqldb)を、どれにも許さない。
+  app:         { mayDependOn: [outport, usecase, httpapi, memdelivery] }
+  main:        { mayDependOn: [app, pgstore, fixeduser] }
+  # websocket は、通しのテストが、配信の接続を開くために使う。テストのファイルだけに許す書き方がないため、
+  # テストだけのパッケージに分けて、成果物の起動点(main)と、app には、許さない。
+  apptest:     { mayDependOn: [app, pgstore, outport, domain], canUse: [websocket] }
