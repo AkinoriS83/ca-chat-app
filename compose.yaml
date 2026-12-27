@@ -135,6 +135,25 @@ services:
     volumes:
       - ./server:/app:ro
 
+  # 端末の、型の検査、静的な検査、自動テスト。make が、先に、イメージを作り直す。
+  client:
+    profiles: ["check"]
+    build:
+      context: .
+      target: client-deps
+    network_mode: none
+
+  # 配布物が、外部の出所を指していないことの確認(ADR-0002)
+  external-refs:
+    profiles: ["check"]
+    build:
+      context: .
+      target: client-build
+    network_mode: none
+    volumes:
+      - ./scripts:/scripts:ro
+    command: ["sh", "/scripts/check-external-refs.sh", "/app/dist"]
+
 volumes:
   chat-pgdata:
   go-mod:
