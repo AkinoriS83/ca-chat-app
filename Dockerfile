@@ -28,3 +28,14 @@ COPY --from=client-build /app/dist /dist
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/server"]
+
+# --- E2Eテスト用。Playwright の公式のイメージに、実行ファイル、配布物、e2e/ を置く。
+FROM mcr.microsoft.com/playwright:v1.66.1-noble AS e2e
+WORKDIR /e2e
+COPY e2e/package.json e2e/package-lock.json e2e/.npmrc ./
+RUN npm ci --no-audit --no-fund
+COPY e2e/ ./
+COPY --from=server-build /out/server /app/server
+COPY --from=client-build /app/dist /app/dist
+ENV CI=1
+CMD ["npx", "playwright", "test"]

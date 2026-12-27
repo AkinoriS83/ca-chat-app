@@ -154,6 +154,24 @@ services:
       - ./scripts:/scripts:ro
     command: ["sh", "/scripts/check-external-refs.sh", "/app/dist"]
 
+  # E2Eテスト。1つのコンテナの中で、サーバーと、ブラウザを動かす。ポートを、端末に公開しない(ADR-0007)。
+  # 保管先は、テストのための PostgreSQL である。
+  e2e:
+    profiles: ["check"]
+    build:
+      context: .
+      target: e2e
+    init: true
+    shm_size: "1gb"
+    environment:
+      CHAT_TEST_PG_URL: postgres://chat@postgres-test:5432/chat_test
+      CHAT_TEST_PG_PASSWORD_FILE: /run/secrets/pg_password
+    secrets:
+      - pg_password
+    depends_on:
+      postgres-test:
+        condition: service_healthy
+
 volumes:
   chat-pgdata:
   go-mod:

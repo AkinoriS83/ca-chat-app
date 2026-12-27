@@ -53,14 +53,18 @@ client-test:
 	$(BUILD) client
 	$(ONCE) client npm run test
 
-# イメージのビルド。
+# イメージのビルド(アプリ、配布物の検査、E2Eテスト)。
+# 配布物の検査と、E2Eテストのイメージも、ここで作り直す。docker compose run は、既にあるイメージを、作り直さないためである。
 build:
-	$(BUILD) app
+	$(BUILD) app external-refs e2e
 
 # 配布物が、外部の出所を指していないことの確認。
 external-refs: build
 	$(ONCE) external-refs
 
-# E2Eテスト。終わった後に、成否に依らず、テストのための PostgreSQL を、止めて、消す。
+# E2Eテスト。テストのための PostgreSQL を、起動し直してから、実行する。E2Eテストは、固定ユーザーを使い、
+# 保管データを消さないため、前の実行の保管データが残っていると、失敗するためである。
+# 終わった後に、成否に依らず、止めて、消す。
 e2e: build
+	$(RM_PG)
 	$(ONCE) e2e; status=$$?; $(RM_PG); exit $$status

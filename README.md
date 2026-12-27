@@ -23,3 +23,79 @@
    ```
 
    パスワードは、乱数から作り、画面には、示しません。既にある場合は、書き換えずに、失敗します。この値は、ローカルの開発環境に限って使います。
+
+## 起動する
+
+```sh
+docker compose up -d --build
+```
+
+ブラウザで、<http://localhost:8080/> を開きます。`http://127.0.0.1:8080/` では、開けません(アプリが受け付ける名前は、`localhost` だけです。[ADR-0003](docs/adr/0003-client-server-communication.md))。
+
+- 変更を、即時に反映する仕組みは、ありません。コードを変えた後は、同じ命令で、ビルドし直します。
+- 端末に公開するのは、アプリのポート(8080)だけであり、端末の、自分自身を指すアドレス(`127.0.0.1`)に限ります。PostgreSQL のポートは、公開しません([ADR-0007](docs/adr/0007-local-development-environment.md))。
+- アプリの記録は、`docker compose logs app` で読みます。
+- 止めるときは、`docker compose down` を実行します。保管データ(会話と、メッセージ)は、残ります。
+
+## 検査とテスト
+
+```sh
+make check
+```
+
+次のターゲットを、この順に実行し、1つでも失敗すれば、そこで、失敗で終わります([ADR-0006](docs/adr/0006-check-and-test-tools.md))。それぞれ、`make <ターゲット>` で、単独でも、実行できます。コミットの時と、リポジトリの外では、実行されません。
+
+| ターゲット | 内容 |
+|---|---|
+| `secrets` | 秘密を含めないことの確認(リポジトリの履歴と、作業中のファイル) |
+| `lockfiles` | 依存物の版を固定する、ロックファイルがあることの確認 |
+| `server-lint` | サーバーの、書式、静的な検査、構造の検査 |
+| `client-lint` | 端末の、型の検査、静的な検査(`import` の向きと、禁じる書き方を含む) |
+| `server-test` | サーバーの自動テスト |
+| `client-test` | 端末の自動テスト |
+| `build` | イメージのビルド |
+| `external-refs` | 端末の配布物が、外部の出所を指していないことの確認 |
+| `e2e` | E2Eテスト |
+
+`server-test` と `e2e` は、テストのための PostgreSQL を起動し、終わった後に、消します。動作検証の保管データには、触れません。
+
+依存物を、加える・変えるときは、ロックファイルを、コンテナの中で作り直します(端末と、E2Eテスト。`client` を、`e2e` に替えます)。
+
+```sh
+docker run --rm -u "$(id -u):$(id -g)" -e npm_config_cache=/tmp/npm-cache \
+  -v "$PWD/client":/app -w /app node:26.15.1-bookworm-slim \
+  npm install --package-lock-only --no-audit --no-fund
+```
+
+## 動作検証
+
+動作検証は、開発者が、アプリを起動して、ブラウザで行います。手順は、そのスライスの検討書(`docs/slices/<スライス>.md`)の「動作検証の手順」にあります。手順の中で、サーバーを止める・終わらせるときは、次の命令を使います。
+
+| 行うこと | 命令 |
+|---|---|
+| サーバーを止める | `docker compose stop app` |
+| 止めたサーバーを、起動する | `docker compose start app` |
+| サーバーを、異常終了させる(アプリと、PostgreSQL を、強制的に終わらせる) | `docker compose kill` |
+| 異常終了させた後に、起動する | `docker compose up -d` |
+
+## 保管データを作り直す
+
+保管データは、Docker が管理するボリューム(`ca-chat-app_chat-pgdata`)にあります。次の命令で、消して、作り直します。会話と、メッセージは、すべて、消えます。
+
+```sh
+docker compose down
+docker volume rm ca-chat-app_chat-pgdata
+docker compose up -d --build
+```
+
+## パスワードを替える
+
+パスワードが効くのは、保管データを、初めて作るときだけです。ファイルだけを替えると、アプリは、保管先に接続できずに、終わります。替えるときは、保管データを作り直します(会話と、メッセージは、すべて、消えます)。場所は、`.env` に書いたものにします。
+
+```sh
+docker compose down
+docker volume rm ca-chat-app_chat-pgdata
+rm "$HOME/.config/ca-chat-app/pg-password"
+sh scripts/new-pg-password.sh "$HOME/.config/ca-chat-app/pg-password"
+docker compose up -d --build
+```
