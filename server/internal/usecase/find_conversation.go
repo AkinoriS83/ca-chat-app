@@ -14,8 +14,10 @@ type FindConversation struct {
 	store outport.MessageStore
 }
 
-// NewFindConversation は、FindConversation を作り、入力ポートの口として返す。
-func NewFindConversation(users outport.Users, store outport.MessageStore) inport.FindConversation {
+var _ inport.FindConversation = (*FindConversation)(nil)
+
+// NewFindConversation は、FindConversation を作る。
+func NewFindConversation(users outport.Users, store outport.MessageStore) *FindConversation {
 	return &FindConversation{users: users, store: store}
 }
 

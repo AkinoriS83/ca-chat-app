@@ -17,8 +17,10 @@ type ReadHistory struct {
 	store outport.MessageStore
 }
 
-// NewReadHistory は、ReadHistory を作り、入力ポートの口として返す。
-func NewReadHistory(users outport.Users, store outport.MessageStore) inport.ReadHistory {
+var _ inport.ReadHistory = (*ReadHistory)(nil)
+
+// NewReadHistory は、ReadHistory を作る。
+func NewReadHistory(users outport.Users, store outport.MessageStore) *ReadHistory {
 	return &ReadHistory{users: users, store: store}
 }
 

@@ -10,7 +10,7 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/inport"
 )
 
-func (f *fixture) sendMessage() inport.SendMessage {
+func (f *fixture) sendMessage() *SendMessage {
 	return NewSendMessage(f.users, f.store, f.delivery, f.clock)
 }
 

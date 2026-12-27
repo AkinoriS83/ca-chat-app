@@ -14,8 +14,10 @@ type Subscribe struct {
 	delivery outport.Delivery
 }
 
-// NewSubscribe は、Subscribe を作り、入力ポートの口として返す。
-func NewSubscribe(users outport.Users, delivery outport.Delivery) inport.Subscribe {
+var _ inport.Subscribe = (*Subscribe)(nil)
+
+// NewSubscribe は、Subscribe を作る。
+func NewSubscribe(users outport.Users, delivery outport.Delivery) *Subscribe {
 	return &Subscribe{users: users, delivery: delivery}
 }
 

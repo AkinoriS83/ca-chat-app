@@ -18,8 +18,10 @@ type SendMessage struct {
 	now      func() time.Time
 }
 
-// NewSendMessage は、SendMessage を作り、入力ポートの口として返す。now は、現在の時刻を返す関数である。
-func NewSendMessage(users outport.Users, store outport.MessageStore, delivery outport.Delivery, now func() time.Time) inport.SendMessage {
+var _ inport.SendMessage = (*SendMessage)(nil)
+
+// NewSendMessage は、SendMessage を作る。now は、現在の時刻を返す関数である。
+func NewSendMessage(users outport.Users, store outport.MessageStore, delivery outport.Delivery, now func() time.Time) *SendMessage {
 	return &SendMessage{users: users, store: store, delivery: delivery, now: now}
 }
 
