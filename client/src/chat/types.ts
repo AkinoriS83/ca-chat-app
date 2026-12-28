@@ -1,5 +1,12 @@
 // 状態と手順が使う型と、通信に求める操作(ADR-0002)。通信(api/)は、ここから、型だけを import する。
 
+// Profile は、利用者のプロフィール。id は、利用者を識別する値であり、画面には、示さない。相手の指定にも、使えない(CNV-02)。
+export interface Profile {
+  id: string;
+  handle: string;
+  displayName: string;
+}
+
 // Message は、サーバーが渡すメッセージ。送信の完了、履歴、配信で、同じ形である(MSG-13)。
 export interface Message {
   conversationId: string;
@@ -11,12 +18,36 @@ export interface Message {
   body: string;
 }
 
+// Delivery は、配信で届く内容(MSG-13)。
+export interface Delivery {
+  // participantIds は、会話の参加者の2人の、利用者を識別する値。順は、定まらない。
+  participantIds: readonly [string, string];
+  message: Message;
+}
+
+// FieldReason は、登録の完了の、項目ごとの、拒否の理由(AUTH-16)。
+export type FieldReason = 'too_short' | 'too_long' | 'invalid_char' | 'empty';
+
+// ProfileErrors は、正しくない項目と、その理由(AUTH-16)。正しい項目は、含めない。
+export interface ProfileErrors {
+  handle?: FieldReason;
+  displayName?: FieldReason;
+  secret?: FieldReason;
+}
+
 // Result は、要求の結果。成功、拒否(符号)、失敗、到達できない、のいずれかである。
 export type Result<T> =
   | { kind: 'ok'; value: T }
-  | { kind: 'rejected'; code: string }
+  // fields は、符号が profile_invalid の場合にだけ、入る。
+  | { kind: 'rejected'; code: string; fields?: ProfileErrors }
   | { kind: 'failed' }
   | { kind: 'unreachable' };
+
+// FoundConversation は、相手との1on1会話を求めた結果(CNV-02)。成立していない場合、conversationId は、null である。
+export interface FoundConversation {
+  partner: Profile;
+  conversationId: string | null;
+}
 
 // History は、履歴の応答。messages は、順序の昇順である。
 export interface History {
@@ -24,23 +55,40 @@ export interface History {
   hasMore: boolean;
 }
 
-// SendTarget は、送信の形(MSG-05)。会話を指定する形か、相手を指定する形の、どちらかである。
-export type SendTarget = { conversationId: string } | { partnerId: string };
+// SendTarget は、送信の形(MSG-05)。会話を指定する形か、相手を、識別名で指定する形の、どちらかである。
+export type SendTarget = { conversationId: string } | { partner: string };
+
+// Registration は、登録の完了の入力(AUTH-11)。
+export interface Registration {
+  handle: string;
+  displayName: string;
+  secret: string;
+}
 
 // Stream は、開こうとしている、または、開いている、配信の接続。
 export interface Stream {
   // opened は、接続が成り立った時に、成功になる。成り立たなかった場合は、成功のほかになる。
-  opened: Promise<Result<void>>;
+  opened: Promise<Result<null>>;
   close(): void;
 }
 
 // Transport は、状態と手順が、通信に求める操作。応答を待つ時間(CMN-08)は、状態と手順が計る。
+// 示すもののない成功は、null である。
 export interface Transport {
-  // 配信の接続を開く(MSG-13)。user は、操作する利用者の名乗りである(仮実装、AUTH-02)。
-  openStream(user: string, onMessage: (message: Message) => void): Stream;
-  // 相手との1on1会話を求める(CNV-02)。成立していない場合は、null である。
-  findConversation(user: string, partner: string): Promise<Result<string | null>>;
-  sendMessage(user: string, target: SendTarget, sendId: string, body: string): Promise<Result<Message>>;
+  // ログイン状態を確かめる(AUTH-23)。
+  currentUser(): Promise<Result<Profile>>;
+  login(contact: string, secret: string): Promise<Result<Profile>>;
+  logout(): Promise<Result<null>>;
+  // 登録を申し込む(AUTH-08)。
+  apply(contact: string): Promise<Result<null>>;
+  // 登録を完了する(AUTH-11)。confirmation は、確認のための資格である。
+  completeRegistration(confirmation: string, input: Registration): Promise<Result<null>>;
+  // 配信の接続を開く(MSG-13)。
+  // onSessionEnded は、ログイン状態が無効になったために、サーバーが接続を閉じた時に、呼ぶ(AUTH-26)。ほかの閉じ方では、呼ばない。
+  openStream(onDelivery: (delivery: Delivery) => void, onSessionEnded: () => void): Stream;
+  // 相手を、識別名で指定して、1on1会話を求める(CNV-02)。
+  findConversation(handle: string): Promise<Result<FoundConversation>>;
+  sendMessage(target: SendTarget, sendId: string, body: string): Promise<Result<Message>>;
   // 履歴を求める(MSG-15)。before は、起点のメッセージの順序であり、null は、指定がないことを表す。
-  readHistory(user: string, conversationId: string, before: number | null): Promise<Result<History>>;
+  readHistory(conversationId: string, before: number | null): Promise<Result<History>>;
 }

@@ -1,68 +1,37 @@
 <script lang="ts">
-  // 画面は、1つである。利用者を選ぶ部分、操作する利用者の表示、相手を選ぶ部分、会話からなる。
-  // 状態を示し、利用者の操作を、状態と手順へ渡す(ADR-0002)。値は、文字として示す機能(テキストの式)だけで示す。
+  // 示す画面を、状態から選ぶ(ADR-0012)。状態を示し、利用者の操作を、状態と手順へ渡す(ADR-0002)。
+  // 値は、文字として示す機能(テキストの式)だけで示す(AUTH-27、MSG-18)。
   import { untrack } from 'svelte';
 
-  import type { Chat } from '../chat/chat';
-  import Conversation from './Conversation.svelte';
+  import type { App } from '../chat/app';
+  import Home from './Home.svelte';
+  import Register from './Register.svelte';
+  import SignIn from './SignIn.svelte';
   import { texts } from './texts';
 
-  let { chat }: { chat: Chat } = $props();
+  let { app }: { app: App } = $props();
 
-  let view = $state.raw(untrack(() => chat.getState()));
+  let screen = $state.raw(untrack(() => app.getScreen()));
   $effect(() => {
-    view = chat.getState();
-    return chat.subscribe((next) => {
-      view = next;
+    screen = app.getScreen();
+    return app.subscribe((next) => {
+      screen = next;
     });
   });
 </script>
 
 <main>
-  {#if view.actor === null}
-    <!-- 利用者を選ぶ部分(仮実装、AUTH-02)。配信の接続が成り立つまで、ここにとどまる。 -->
-    <section aria-labelledby="select-user">
-      <h1 id="select-user">{texts.selectUser}</h1>
-      <ul class="choices">
-        {#each view.users as user (user.id)}
-          <li>
-            <button type="button" disabled={view.connecting} onclick={() => chat.selectUser(user.id)}>
-              {user.name}
-            </button>
-          </li>
-        {/each}
-      </ul>
-      {#if view.connecting}
-        <p role="status">{texts.connecting}</p>
-      {/if}
-      {#if view.connectFailed}
-        <p class="notice" role="alert">{texts.connectFailed}</p>
-      {/if}
-    </section>
+  {#if screen.kind === 'checking'}
+    <p role="status">{texts.checking}</p>
+  {:else if screen.kind === 'incomplete'}
+    <p class="notice" role="alert">{texts.incomplete}</p>
+    <button type="button" onclick={() => app.open()}>{texts.retry}</button>
+  {:else if screen.kind === 'signIn'}
+    <SignIn {app} {screen} />
+  {:else if screen.kind === 'register'}
+    <Register {app} {screen} />
   {:else}
-    <p class="actor">{texts.actingAs(view.actor.name)}</p>
-
-    <!-- 相手を選ぶ部分(仮実装、CNV-01)。 -->
-    <section aria-labelledby="select-partner">
-      <h2 id="select-partner">{texts.selectPartner}</h2>
-      <ul class="choices">
-        {#each view.partners as partner (partner.id)}
-          <li>
-            <button
-              type="button"
-              aria-pressed={view.conversation?.partner.id === partner.id}
-              onclick={() => chat.openConversation(partner.id)}
-            >
-              {partner.name}
-            </button>
-          </li>
-        {/each}
-      </ul>
-    </section>
-
-    {#if view.conversation !== null}
-      <Conversation {chat} conversation={view.conversation} users={view.users} />
-    {/if}
+    <Home {app} {screen} />
   {/if}
 </main>
 
@@ -74,27 +43,24 @@
     font-family: sans-serif;
   }
 
-  h1,
-  h2 {
+  /* 画面に共通の見た目。それぞれの画面の部品にも、当てる。 */
+  main :global(h1),
+  main :global(h2) {
     font-size: 1rem;
   }
 
-  .choices {
-    display: flex;
+  main :global(.fields) {
+    display: grid;
     gap: 0.5rem;
-    padding: 0;
-    list-style: none;
+    justify-items: start;
   }
 
-  button[aria-pressed='true'] {
-    font-weight: bold;
+  main :global(.fields label) {
+    display: grid;
+    gap: 0.25rem;
   }
 
-  .actor {
-    font-weight: bold;
-  }
-
-  .notice {
+  main :global(.notice) {
     color: #b00020;
   }
 </style>

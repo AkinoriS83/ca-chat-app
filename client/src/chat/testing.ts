@@ -1,0 +1,154 @@
+// 状態と手順のテストが使う、偽の通信と、値(ADR-0006「テストの割り当て」)。配布物には、入らない。
+
+import { vi } from 'vitest';
+
+import type {
+  Delivery,
+  FoundConversation,
+  History,
+  Message,
+  Profile,
+  Registration,
+  Result,
+  SendTarget,
+  Stream,
+  Transport,
+} from './types';
+
+export interface Pending<T> {
+  promise: Promise<Result<T>>;
+  reply(result: Result<T>): void;
+}
+
+function pending<T>(): Pending<T> {
+  let reply: (result: Result<T>) => void = () => {};
+  const promise = new Promise<Result<T>>((resolve) => {
+    reply = resolve;
+  });
+  return { promise, reply };
+}
+
+export function ok<T>(value: T): Result<T> {
+  return { kind: 'ok', value };
+}
+
+export function rejected(code: string): Result<never> {
+  return { kind: 'rejected', code };
+}
+
+// FakeTransport は、要求を覚え、テストが決めた時点で、結果を返す。
+export class FakeTransport implements Transport {
+  currentUsers: { response: Pending<Profile> }[] = [];
+  logins: { contact: string; secret: string; response: Pending<Profile> }[] = [];
+  logouts: { response: Pending<null> }[] = [];
+  applications: { contact: string; response: Pending<null> }[] = [];
+  registrations: { confirmation: string; input: Registration; response: Pending<null> }[] = [];
+  streams: { deliver: (delivery: Delivery) => void; endSession: () => void; opened: Pending<null>; closed: boolean }[] =
+    [];
+  finds: { handle: string; response: Pending<FoundConversation> }[] = [];
+  sends: { target: SendTarget; sendId: string; body: string; response: Pending<Message> }[] = [];
+  histories: { conversationId: string; before: number | null; response: Pending<History> }[] = [];
+
+  currentUser(): Promise<Result<Profile>> {
+    const response = pending<Profile>();
+    this.currentUsers.push({ response });
+    return response.promise;
+  }
+
+  login(contact: string, secret: string): Promise<Result<Profile>> {
+    const response = pending<Profile>();
+    this.logins.push({ contact, secret, response });
+    return response.promise;
+  }
+
+  logout(): Promise<Result<null>> {
+    const response = pending<null>();
+    this.logouts.push({ response });
+    return response.promise;
+  }
+
+  apply(contact: string): Promise<Result<null>> {
+    const response = pending<null>();
+    this.applications.push({ contact, response });
+    return response.promise;
+  }
+
+  completeRegistration(confirmation: string, input: Registration): Promise<Result<null>> {
+    const response = pending<null>();
+    this.registrations.push({ confirmation, input, response });
+    return response.promise;
+  }
+
+  openStream(onDelivery: (delivery: Delivery) => void, onSessionEnded: () => void): Stream {
+    const entry = { deliver: onDelivery, endSession: onSessionEnded, opened: pending<null>(), closed: false };
+    this.streams.push(entry);
+    return {
+      opened: entry.opened.promise,
+      close: () => {
+        entry.closed = true;
+      },
+    };
+  }
+
+  findConversation(handle: string): Promise<Result<FoundConversation>> {
+    const response = pending<FoundConversation>();
+    this.finds.push({ handle, response });
+    return response.promise;
+  }
+
+  sendMessage(target: SendTarget, sendId: string, body: string): Promise<Result<Message>> {
+    const response = pending<Message>();
+    this.sends.push({ target, sendId, body, response });
+    return response.promise;
+  }
+
+  readHistory(conversationId: string, before: number | null): Promise<Result<History>> {
+    const response = pending<History>();
+    this.histories.push({ conversationId, before, response });
+    return response.promise;
+  }
+}
+
+export function last<T>(items: T[]): T {
+  const item = items[items.length - 1];
+  if (item === undefined) throw new Error('要求が、送られていない');
+  return item;
+}
+
+export const alice: Profile = { id: 'id-alice', handle: 'alice', displayName: 'Alice' };
+export const bob: Profile = { id: 'id-bob', handle: 'bob', displayName: 'Bob' };
+export const carol: Profile = { id: 'id-carol', handle: 'carol', displayName: 'Carol' };
+
+// Alice と、Bob、Carol との会話の識別子。
+export const CONV = 'conv-alice-bob';
+export const OTHER = 'conv-alice-carol';
+
+export function message(position: number, overrides: Partial<Message> = {}): Message {
+  return {
+    conversationId: CONV,
+    position,
+    senderId: bob.id,
+    sentAt: '2026-12-27T03:04:05.678Z',
+    body: `本文 ${position}`,
+    ...overrides,
+  };
+}
+
+// delivery は、届いた内容を作る。参加者は、断りがなければ、Alice と Bob である。
+export function delivery(item: Message, participantIds: readonly [string, string] = [alice.id, bob.id]): Delivery {
+  return { participantIds, message: item };
+}
+
+// settle は、約束の続きを、進める。時計は、進めない。
+export async function settle(): Promise<void> {
+  await vi.advanceTimersByTimeAsync(0);
+}
+
+// sendIds は、送信の識別子を、send-1 から順に作る関数を返す。
+export function sendIds(): () => string {
+  let count = 0;
+  return () => {
+    count += 1;
+    return `send-${count}`;
+  };
+}
