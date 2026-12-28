@@ -18,7 +18,7 @@ disable-model-invocation: true
 | 仕様作成 | `/slice spec <対象のユースケース> [スライスの名前]` | [sections/spec.md](sections/spec.md) | `<スライス> 仕様作成` |
 | ADR作成 | `/slice adr` | [sections/adr.md](sections/adr.md) | `<スライス> ADR作成` |
 | 詳細設計作成 | `/slice design` | [sections/design.md](sections/design.md) | `<スライス> 詳細設計作成` |
-| 実装 | `/slice implement [next]` | [sections/implement.md](sections/implement.md) | `<スライス> 実装 - 手順<番号>`(詳細設計の手順ごと) |
+| 実装 | `/slice implement [next\|<手順の番号>]` | [sections/implement.md](sections/implement.md) | `<スライス> 実装 - 手順<番号>`(詳細設計の手順ごと) |
 | レビュー | `/slice review <spec\|adr\|design\|implement>` | [sections/review.md](sections/review.md) | コミットしない |
 | レビューの指摘の反映 | `/slice revise <開発者の判断>` | [sections/revise.md](sections/revise.md) | `<スライス> <工程> - レビューの指摘を反映` |
 | 完了の処理 | `/slice finish <動作検証を終えた日> [分かったこと]` | [sections/finish.md](sections/finish.md) | `<スライス> 完了の処理` |
@@ -26,7 +26,7 @@ disable-model-invocation: true
 
 `<スライス>` は、検討書の題の名前です(「ウォーキングスケルトン 検討書」であれば、`ウォーキングスケルトン`)。`<工程>` は、`仕様`、`ADR`、`詳細設計`、`実装` です。
 
-セクションは、次の順に行います。作成のセクションと、レビューのセクションは、別のセッションにします。`revise` は、`review` と同じセッションで続けるか、レビューの報告を渡して、別のセッションで呼びます。`implement` は、セッションを、手順ごとに分けられます(`/slice implement next`)。
+セクションは、次の順に行います。作成のセクションと、レビューのセクションは、別のセッションにします。`revise` は、`review` と同じセッションで続けるか、レビューの報告を渡して、別のセッションで呼びます。`implement` は、セッションを、手順の境で分けられます(`/slice implement <手順の番号>`、`/slice implement next`)。
 
 ```
 spec → review spec・revise(仕様の工程の完了) → adr → review adr・revise → design → review design・revise
