@@ -33,7 +33,7 @@ docker compose up -d --build
 ブラウザで、<http://localhost:8080/> を開きます。`http://127.0.0.1:8080/` では、開けません(アプリが受け付ける名前は、`localhost` だけです。[ADR-0003](docs/adr/0003-client-server-communication.md))。
 
 - 変更を、即時に反映する仕組みは、ありません。コードを変えた後は、同じ命令で、ビルドし直します。
-- 端末に公開するのは、アプリのポート(8080)だけであり、端末の、自分自身を指すアドレス(`127.0.0.1`)に限ります。PostgreSQL のポートは、公開しません([ADR-0007](docs/adr/0007-local-development-environment.md))。
+- 端末に公開するのは、アプリのポート(8080)と、案内を読む画面のポート(8025)だけであり、どちらも、端末の、自分自身を指すアドレス(`127.0.0.1`)に限ります。PostgreSQL のポートと、メールを受け付けるポートは、公開しません([ADR-0007](docs/adr/0007-local-development-environment.md)、[ADR-0013](docs/adr/0013-notice-delivery.md))。
 - アプリの記録は、`docker compose logs app` で読みます。
 - 止めるときは、`docker compose down` を実行します。保管データ(会話と、メッセージ)は、残ります。
 

@@ -15,6 +15,9 @@ func required() []string {
 		"-pg-password-file", "/run/secrets/pg_password",
 		"-static", "/dist",
 		"-allowed-host", "localhost",
+		"-smtp-addr", "mail:1025",
+		"-mail-from", "no-reply@localhost",
+		"-app-url", "http://localhost:8080/",
 	}
 }
 
@@ -31,6 +34,9 @@ func TestParseOptions(t *testing.T) {
 		pgPasswordFile: "/run/secrets/pg_password",
 		static:         "/dist",
 		allowedHost:    "localhost",
+		smtpAddr:       "mail:1025",
+		mailFrom:       "no-reply@localhost",
+		appURL:         "http://localhost:8080/",
 	}
 	if opts != want {
 		t.Errorf("指定が違う: got %+v, want %+v", opts, want)
@@ -43,6 +49,10 @@ func TestParseOptions(t *testing.T) {
 	if err != nil || opts.addr != "0.0.0.0:8080" {
 		t.Errorf("-addr を、読めない: %+v %v", opts, err)
 	}
+	opts, err = parseOptions(append(required(), "-app-url", "https://chat.example/app/"), &usage)
+	if err != nil || opts.appURL != "https://chat.example/app/" {
+		t.Errorf("https の -app-url を、読めない: %+v %v", opts, err)
+	}
 }
 
 // 必ず指定する引数がない場合と、読めない引数がある場合は、理由と、使い方を書いて、失敗する。
@@ -53,6 +63,13 @@ func TestParseOptionsRejects(t *testing.T) {
 		"知らない引数":   append(required(), "-unknown", "x"),
 		"-addr が空": append(required(), "-addr", ""),
 		"値のない引数":   append(required(), "-addr"),
+		// アプリを開くアドレスは、断片を、後ろに付けられる形に限る。
+		"-app-url に、http がない":   append(required(), "-app-url", "localhost:8080/"),
+		"-app-url が、ほかの方式":      append(required(), "-app-url", "ftp://localhost/"),
+		"-app-url に、断片がある":      append(required(), "-app-url", "http://localhost:8080/#a"),
+		"-app-url に、空の断片がある":    append(required(), "-app-url", "http://localhost:8080/#"),
+		"-app-url に、問い合わせがある":   append(required(), "-app-url", "http://localhost:8080/?a=b"),
+		"-app-url に、空の問い合わせがある": append(required(), "-app-url", "http://localhost:8080/?"),
 	}
 	// 必ず指定する引数を、1つずつ欠く。
 	all := required()

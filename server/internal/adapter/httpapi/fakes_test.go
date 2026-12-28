@@ -68,6 +68,30 @@ func (f *fakeReadHistory) Execute(_ context.Context, in inport.ReadHistoryInput)
 	return f.out, f.err
 }
 
+type fakeApplyRegistration struct {
+	calls int
+	in    inport.ApplyRegistrationInput
+	err   error
+}
+
+func (f *fakeApplyRegistration) Execute(_ context.Context, in inport.ApplyRegistrationInput) error {
+	f.calls++
+	f.in = in
+	return f.err
+}
+
+type fakeCompleteRegistration struct {
+	calls int
+	in    inport.CompleteRegistrationInput
+	err   error
+}
+
+func (f *fakeCompleteRegistration) Execute(_ context.Context, in inport.CompleteRegistrationInput) error {
+	f.calls++
+	f.in = in
+	return f.err
+}
+
 // fakeSubscribe は、配信を受け始める口の、偽の実装。渡された口を、sinks に流し、登録の解除を、unsubscribed に流す。
 type fakeSubscribe struct {
 	err          error
@@ -124,6 +148,8 @@ func (s *syncBuffer) String() string {
 // fixture は、偽の口をつないだ、ハンドラー。
 type fixture struct {
 	handler   *Handler
+	apply     *fakeApplyRegistration
+	complete  *fakeCompleteRegistration
 	find      *fakeFindConversation
 	send      *fakeSendMessage
 	history   *fakeReadHistory
@@ -137,9 +163,11 @@ func newFixture(t *testing.T) *fixture {
 	writeFile(t, filepath.Join(static, "index.html"), indexContent)
 	writeFile(t, filepath.Join(static, "assets", "app.js"), "console.log(1)")
 	f := &fixture{
-		find:    &fakeFindConversation{},
-		send:    &fakeSendMessage{},
-		history: &fakeReadHistory{},
+		apply:    &fakeApplyRegistration{},
+		complete: &fakeCompleteRegistration{},
+		find:     &fakeFindConversation{},
+		send:     &fakeSendMessage{},
+		history:  &fakeReadHistory{},
 		subscribe: &fakeSubscribe{
 			sinks:        make(chan inport.DeliverySink, 16),
 			unsubscribed: make(chan string, 16),
@@ -147,13 +175,15 @@ func newFixture(t *testing.T) *fixture {
 		log: &syncBuffer{},
 	}
 	f.handler = New(Config{
-		FindConversation: f.find,
-		SendMessage:      f.send,
-		ReadHistory:      f.history,
-		Subscribe:        f.subscribe,
-		StaticDir:        static,
-		AllowedHost:      testAllowed,
-		Log:              f.log,
+		ApplyRegistration:    f.apply,
+		CompleteRegistration: f.complete,
+		FindConversation:     f.find,
+		SendMessage:          f.send,
+		ReadHistory:          f.history,
+		Subscribe:            f.subscribe,
+		StaticDir:            static,
+		AllowedHost:          testAllowed,
+		Log:                  f.log,
 	})
 	t.Cleanup(f.handler.Close)
 	return f
@@ -171,7 +201,7 @@ func writeFile(t *testing.T, name, content string) {
 
 // portCalls は、口が呼ばれた回数の合計を返す。
 func (f *fixture) portCalls() int {
-	return f.find.calls + f.send.calls + f.history.calls + f.subscribe.callCount()
+	return f.apply.calls + f.complete.calls + f.find.calls + f.send.calls + f.history.calls + f.subscribe.callCount()
 }
 
 // request は、要求を作る。宛てた名前は、受け付ける名前である。

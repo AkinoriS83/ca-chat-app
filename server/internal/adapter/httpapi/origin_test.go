@@ -8,6 +8,8 @@ import (
 // apiRequests は、/api/ の要求の、それぞれ。状態を変えない要求と、配信の接続を含む。
 func apiRequests() map[string]func() *http.Request {
 	return map[string]func() *http.Request{
+		"登録の申し込み":  func() *http.Request { return request("POST", "/api/registrations", `{}`) },
+		"登録の完了":    func() *http.Request { return request("POST", "/api/users", `{}`) },
 		"会話を求める":   func() *http.Request { return as(request("GET", "/api/conversations?partner=bob", ""), "alice") },
 		"送信":       func() *http.Request { return as(request("POST", "/api/messages", `{"body":"a"}`), "alice") },
 		"履歴":       func() *http.Request { return as(request("GET", "/api/conversations/"+convID+"/messages", ""), "alice") },

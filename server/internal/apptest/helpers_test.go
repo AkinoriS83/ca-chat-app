@@ -38,6 +38,49 @@ var _ outport.Users = fakeUsers{}
 
 func (f fakeUsers) Exists(id domain.UserID) bool { return f[id] }
 
+// fakeNotifier は、出力ポート Notifier の、偽の実装。送られた案内を、連絡先ごとに覚える。
+type fakeNotifier struct {
+	mu   sync.Mutex
+	sent map[string][]notice
+	err  error
+}
+
+// notice は、送られた案内。登録済みの案内では、行き先が、空である。
+type notice struct {
+	link      string
+	expiresAt time.Time
+}
+
+func (f *fakeNotifier) add(to domain.Contact, n notice) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.sent[to.String()] = append(f.sent[to.String()], n)
+	return nil
+}
+
+func (f *fakeNotifier) SendConfirmation(_ context.Context, _ time.Time, to domain.Contact, link string, expiresAt time.Time) error {
+	return f.add(to, notice{link: link, expiresAt: expiresAt})
+}
+
+func (f *fakeNotifier) SendAlreadyRegistered(_ context.Context, _ time.Time, to domain.Contact) error {
+	return f.add(to, notice{})
+}
+
+// last は、連絡先に送られた、最後の案内を返す。
+func (f *fakeNotifier) last(t *testing.T, contact string) notice {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sent := f.sent[contact]
+	if len(sent) == 0 {
+		t.Fatalf("案内が、送られていない")
+	}
+	return sent[len(sent)-1]
+}
+
 // syncBuffer は、同時に書き込める、記録の書き込み先。
 type syncBuffer struct {
 	mu  sync.Mutex
@@ -58,10 +101,11 @@ func (s *syncBuffer) String() string {
 
 // env は、テストごとの、サーバーと、利用者。
 type env struct {
-	t     *testing.T
-	srv   *httptest.Server
-	store *pgstore.Store
-	log   *syncBuffer
+	t        *testing.T
+	srv      *httptest.Server
+	store    *pgstore.Store
+	notifier *fakeNotifier
+	log      *syncBuffer
 
 	// alice、bob、carol は、居る利用者。stranger は、居ない利用者。どれも、実行ごとに異なる。
 	alice, bob, carol, stranger string
@@ -86,12 +130,17 @@ func newEnv(t *testing.T) *env {
 
 	suffix := "-" + randomHex(t, 8)
 	e := &env{
-		t: t, store: store, log: &syncBuffer{},
+		t: t, store: store, notifier: &fakeNotifier{sent: map[string][]notice{}}, log: &syncBuffer{},
 		alice: "alice" + suffix, bob: "bob" + suffix, carol: "carol" + suffix, stranger: "stranger" + suffix,
 	}
-	handler, closeStreams := app.New(app.Config{
+	// 時間で消す部品は、動かさない。
+	handler, closeStreams, _ := app.New(app.Config{
 		Users:       fakeUsers{domain.UserID(e.alice): true, domain.UserID(e.bob): true, domain.UserID(e.carol): true},
+		Accounts:    store,
+		Sessions:    store,
 		Messages:    store,
+		Notifier:    e.notifier,
+		AppURL:      "http://localhost:8080/",
 		StaticDir:   t.TempDir(),
 		AllowedHost: "127.0.0.1",
 		Log:         e.log,

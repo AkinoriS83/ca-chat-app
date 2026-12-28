@@ -28,11 +28,19 @@ services:
       - "/dist"
       - "-allowed-host"
       - "localhost"
+      - "-smtp-addr"
+      - "mail:1025"
+      - "-mail-from"
+      - "no-reply@localhost"
+      - "-app-url"
+      - "http://localhost:8080/"
     secrets:
       - pg_password
     depends_on:
-      # PostgreSQL が、接続を受け付けるまで、待つ。待つ処理を、アプリには、書かない。
+      # PostgreSQL と、案内の受け口が、接続を受け付けるまで、待つ。待つ処理を、アプリには、書かない。
       db:
+        condition: service_healthy
+      mail:
         condition: service_healthy
     ports:
       # 開発者の端末の、自分自身を指すアドレスにだけ、公開する。この指定を、変えない。
@@ -59,6 +67,25 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+
+  # 連絡先への案内の受け口(ADR-0013)。受け取ったメールを、外へ送らずに溜めて、読ませる。
+  # 中継と、転送の指定(--smtp-relay-*、--smtp-forward-*)を、加えない。溜めたメールは、コンテナを消すと、消える。
+  mail:
+    image: axllent/mailpit:v1.35.1
+    command:
+      - "--smtp"
+      - "0.0.0.0:1025"
+      - "--listen"
+      - "0.0.0.0:8025"
+      # 新しい版の確認(外部との通信)を止める。
+      - "--disable-version-check"
+      # 案内を読む画面が受け付ける名前。ポートは、見ない。localhost と ::1 は、指定に依らず、受け付ける。
+      - "--allowed-hosts"
+      - "127.0.0.1"
+    ports:
+      # 案内を読む画面だけを、開発者の端末の、自分自身を指すアドレスにだけ、公開する。この指定を、変えない。
+      # メールを受け付けるポート(1025)を、公開しない(ADR-0013)。
+      - "127.0.0.1:8025:8025"
 
   # --- 検査のためのサービス。ポートを、端末に公開しない。
 

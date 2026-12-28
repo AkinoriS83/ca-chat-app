@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"unicode/utf8"
@@ -36,6 +37,32 @@ type sendMessageJSON struct {
 	Body           *string `json:"body"`
 }
 
+// applyRegistrationJSON は、登録の申し込みの本体。値が null の項目と、ない項目は、nil になる。
+type applyRegistrationJSON struct {
+	Contact *string `json:"contact"`
+}
+
+// completeRegistrationJSON は、登録の完了の本体。値が null の項目と、ない項目は、nil になる。
+type completeRegistrationJSON struct {
+	Confirmation *string `json:"confirmation"`
+	Handle       *string `json:"handle"`
+	DisplayName  *string `json:"displayName"`
+	Secret       *string `json:"secret"`
+}
+
+// caller は、要求に伴うものを、取り出す。
+func caller(r *http.Request) inport.Caller { return inport.Caller{Source: source(r)} }
+
+// source は、送信元を返す。要求を送ってきた接続の、相手のアドレスであり、ポートを含めない。
+// 転送の経路を示すヘッダーは、読まない。要求が、送信元を偽れるためである。
+func source(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
 // validText は、本体のほかから取り出した値が、どれも、正しい UTF-8 であるかを返す。
 func validText(values ...string) bool {
 	for _, value := range values {
@@ -52,6 +79,23 @@ func readQuery(r *http.Request) (query url.Values, ok bool) {
 	return query, err == nil
 }
 
+// readBody は、要求の本体を、上限の大きさまで読む。超える場合と、読めない場合は、ok が false になる。
+func readBody(w http.ResponseWriter, r *http.Request) (data []byte, ok bool) {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	return data, err == nil
+}
+
+// readJSON は、送信のほかの要求の本体を読む。正しくない文字の並びを、エラーにする指定で読み、読めない場合は、
+// どの項目でも、読み取れない要求である(CMN-10)。
+func readJSON[T any](w http.ResponseWriter, r *http.Request) (in T, ok bool) {
+	data, ok := readBody(w, r)
+	if !ok || json.Unmarshal(data, &in) != nil {
+		var none T
+		return none, false
+	}
+	return in, true
+}
+
 // readSendMessage は、送信の本体を読む。読み取れない場合は、拒否の理由を返す(読み取れた場合は、0 である)。
 //
 //   - 本体は、上限の大きさまで読む。超える場合は、読み取れない要求である。
@@ -61,8 +105,8 @@ func readQuery(r *http.Request) (query url.Values, ok bool) {
 //   - 読み直しが通り、最初のエラーの位置が、本文であれば、本文に、使えない文字がある(MSG-01)。
 //     そのほかの位置であれば、読み取れない要求である。
 func readSendMessage(w http.ResponseWriter, r *http.Request) (sendMessageJSON, inport.Reason) {
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	if err != nil {
+	data, ok := readBody(w, r)
+	if !ok {
 		return sendMessageJSON{}, inport.ReasonUnreadable
 	}
 	var in sendMessageJSON

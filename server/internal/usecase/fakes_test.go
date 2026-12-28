@@ -131,6 +131,12 @@ type fixture struct {
 	users    fakeUsers
 	store    *fakeStore
 	delivery *fakeDelivery
+	accounts *fakeAccounts
+	hasher   *fakeHasher
+	notifier *fakeNotifier
+	limiter  *fakeLimiter
+	log      *fakeLog
+	random   *fakeRandom
 	nowCalls int
 	now      time.Time
 }
@@ -152,6 +158,12 @@ func newFixture(t *testing.T) *fixture {
 		historyAnchorFound: true,
 	}
 	f.delivery = &fakeDelivery{events: &f.events}
+	f.accounts = &fakeAccounts{events: &f.events, errs: map[string]error{}, applications: map[domain.TokenHash]domain.Application{}}
+	f.hasher = &fakeHasher{}
+	f.notifier = &fakeNotifier{events: &f.events}
+	f.limiter = &fakeLimiter{requests: map[string][]time.Time{}, attempts: map[string][]time.Time{}}
+	f.log = &fakeLog{}
+	f.random = &fakeRandom{}
 	return f
 }
 

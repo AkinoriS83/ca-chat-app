@@ -17,10 +17,12 @@ import (
 
 // Config は、ハンドラーが使うもの。すべて、指定する。
 type Config struct {
-	FindConversation inport.FindConversation
-	SendMessage      inport.SendMessage
-	ReadHistory      inport.ReadHistory
-	Subscribe        inport.Subscribe
+	ApplyRegistration    inport.ApplyRegistration
+	CompleteRegistration inport.CompleteRegistration
+	FindConversation     inport.FindConversation
+	SendMessage          inport.SendMessage
+	ReadHistory          inport.ReadHistory
+	Subscribe            inport.Subscribe
 	// StaticDir は、端末の配布物の置き場所。
 	StaticDir string
 	// AllowedHost は、受け付ける名前(CMN-03)。ポートを、含めない。
@@ -49,6 +51,8 @@ func New(cfg Config) *Handler {
 	}
 
 	mux := http.NewServeMux()
+	mux.Handle("POST /api/registrations", h.api(h.applyRegistration))
+	mux.Handle("POST /api/users", h.api(h.completeRegistration))
 	mux.Handle("GET /api/conversations", h.api(h.findConversation))
 	mux.Handle("POST /api/messages", h.api(h.sendMessage))
 	mux.Handle("GET /api/conversations/{conversationId}/messages", h.api(h.readHistory))
