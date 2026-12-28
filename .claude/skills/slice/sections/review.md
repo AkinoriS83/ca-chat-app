@@ -3,7 +3,7 @@
 引数は、工程(`spec`、`adr`、`design`、`implement`)です。成果物は、レビューの結果の報告です。ファイルを編集せず、コミットしません。直すのは、`/slice revise` です。
 
 1. **対象を求める。** `git log main..HEAD` から、その工程のコミット(作成と、あれば、レビューの指摘の反映)を見分け、差分と、変更後のファイルの全体を読む。差分だけで、判断しない。仕様(`docs/spec.md`)は、`main` との差分と、差分が関わる章を読む([specs.md](../../../rules/specs.md)「加えたとき、直したとき」)。`implement` で、コミットがない手順が残っている場合は、行わずに、その旨を伝える。
-2. **当たる指示を、先に読む。** `spec`、`adr`、`design` は、`.claude/rules/` の、当たる指示。`implement` は、詳細設計、[ADR-0001](../../../../docs/adr/0001-server-implementation-and-layers.md)、[ADR-0006](../../../../docs/adr/0006-check-and-test-tools.md) と、それらを改めたADR、[アーキテクチャ概要](../../../../docs/architecture.md)「レビューで確かめる事項」。
+2. **当たる指示を、先に読む。** `spec`、`adr`、`design` は、`.claude/rules/` の、当たる指示。`implement` は、詳細設計、[ADR-0001](../../../../docs/adr/0001-server-implementation-and-layers.md)、[ADR-0006](../../../../docs/adr/0006-check-and-test-tools.md)、[ADR-0014](../../../../docs/adr/0014-conditional-write-placement.md) と、それらを改めたADR、[アーキテクチャ概要](../../../../docs/architecture.md)「レビューで確かめる事項」。
 3. **突き合わせて、確かめる。** `spec`、`adr`、`design` の観点は、当たる指示の全体(書くと定めたこと、書かないと定めたこと)と、その末尾の、レビューで確かめることである。本書では、繰り返さない。`implement` の観点は、表の通りである。
 
 | 工程 | 対象 | 突き合わせるもの | 観点 |
