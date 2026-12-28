@@ -1,9 +1,8 @@
 # ADR-0013 連絡先へ案内を送る手段
 
-- **状態**: frozen
+- **状態**: active
 - **作成日付**: 2026-12-28
 - **スライス**: 登録とログイン
-- **過去のADRとの関係**: [ADR-0007](0007-local-development-environment.md) を、補う(amended)
 
 ## 背景
 
