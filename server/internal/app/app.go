@@ -30,8 +30,6 @@ const purgeInterval = 10 * time.Minute
 //
 // 出力側のアダプターは、出力ポートの型で受ける。
 type Config struct {
-	// Users は、利用者が居るかを返す部品。
-	Users outport.Users
 	// Accounts は、利用者と、登録の申し込みを保管する部品。
 	Accounts outport.Accounts
 	// Sessions は、ログイン状態を保管する部品。
@@ -67,10 +65,13 @@ func New(cfg Config) (handler http.Handler, closeStreams func(), runPurge func(c
 	h := httpapi.New(httpapi.Config{
 		ApplyRegistration:    usecase.NewApplyRegistration(cfg.Accounts, cfg.Notifier, limiter, log, now, random, cfg.AppURL),
 		CompleteRegistration: usecase.NewCompleteRegistration(cfg.Accounts, hasher, limiter, log, now),
-		FindConversation:     usecase.NewFindConversation(cfg.Users, cfg.Messages),
-		SendMessage:          usecase.NewSendMessage(cfg.Users, cfg.Messages, delivery, now),
-		ReadHistory:          usecase.NewReadHistory(cfg.Users, cfg.Messages),
-		Subscribe:            usecase.NewSubscribe(cfg.Users, delivery),
+		Login:                usecase.NewLogin(cfg.Accounts, cfg.Sessions, hasher, limiter, delivery, log, now, random),
+		Logout:               usecase.NewLogout(cfg.Sessions, delivery, log, now),
+		CurrentUser:          usecase.NewCurrentUser(cfg.Sessions, cfg.Accounts, log, now),
+		FindConversation:     usecase.NewFindConversation(cfg.Sessions, cfg.Accounts, cfg.Messages, limiter, log, now),
+		SendMessage:          usecase.NewSendMessage(cfg.Sessions, cfg.Accounts, cfg.Messages, delivery, log, now),
+		ReadHistory:          usecase.NewReadHistory(cfg.Sessions, cfg.Messages, log, now),
+		Subscribe:            usecase.NewSubscribe(cfg.Sessions, delivery, log, now),
 		StaticDir:            cfg.StaticDir,
 		AllowedHost:          cfg.AllowedHost,
 		Log:                  cfg.Log,

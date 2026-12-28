@@ -48,7 +48,7 @@ func NewApplyRegistration(accounts outport.Accounts, notifier outport.Notifier, 
 //   - 申し込みは、案内を送る前に保管する。案内を送れなかった場合も、残る(以前の案内は、使えなくなっている)。
 func (u *ApplyRegistration) Execute(ctx context.Context, in inport.ApplyRegistrationInput) error {
 	now := u.now()
-	op := operation{log: u.log, name: "apply_registration", at: now, source: in.Source}
+	op := &operation{log: u.log, name: "apply_registration", at: now, source: in.Source}
 
 	if in.Contact == nil {
 		return reject(inport.ReasonInvalidInput)

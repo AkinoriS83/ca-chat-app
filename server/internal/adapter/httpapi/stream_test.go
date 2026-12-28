@@ -38,9 +38,9 @@ func dial(t *testing.T, srv *httptest.Server, target string, header http.Header)
 }
 
 // mustDial は、配信の接続を開き、登録された口を返す。
-func (f *fixture) mustDial(t *testing.T, srv *httptest.Server, actor string) (*websocket.Conn, inport.DeliverySink) {
+func (f *fixture) mustDial(t *testing.T, srv *httptest.Server, token string) (*websocket.Conn, inport.DeliverySink) {
 	t.Helper()
-	conn, _, err := dial(t, srv, "/api/stream?user="+actor, nil)
+	conn, _, err := dial(t, srv, "/api/stream", http.Header{"Cookie": {"__Host-chat-session=" + token}})
 	if err != nil {
 		t.Fatalf("配信の接続を、開けない: %v", err)
 	}
@@ -62,28 +62,31 @@ func readText(t *testing.T, conn *websocket.Conn) string {
 	return string(data)
 }
 
-func output(position int64, body string) inport.MessageOutput {
-	return inport.MessageOutput{
-		ConversationID: convID,
-		Position:       position,
-		Sender:         "bob",
-		SentAt:         time.Date(2026, 12, 27, 12, 30, 45, 120000000, time.UTC),
-		Body:           body,
+func output(position int64, body string) inport.DeliveryOutput {
+	return inport.DeliveryOutput{
+		Participants: [2]string{"alice", "bob"},
+		Message: inport.MessageOutput{
+			ConversationID: convID,
+			Position:       position,
+			Sender:         "bob",
+			SentAt:         time.Date(2026, 12, 27, 12, 30, 45, 120000000, time.UTC),
+			Body:           body,
+		},
 	}
 }
 
-// MSG-13: 配信の接続。名乗りは、問い合わせの引数から取り出す。口に渡されたメッセージを、1件ずつ、テキストで書き込む。
+// MSG-13: 配信の接続。資格は、Cookie から取り出す。口に渡された内容を、参加者とともに、1件ずつ、テキストで書き込む。
 func TestStreamDeliversMessages(t *testing.T) {
 	f := newFixture(t)
 	srv := f.serve(t)
 	conn, sink := f.mustDial(t, srv, "alice")
-	if in := f.subscribe.lastInput(); in != (inport.SubscribeInput{Actor: "alice"}) {
+	if in := f.subscribe.lastInput(); in != (inport.SubscribeInput{Caller: inport.Caller{Token: "alice", Source: "127.0.0.1"}}) {
 		t.Errorf("入力が違う: %+v", in)
 	}
 
 	sink.Deliver(output(1, "1件目\n<b>"))
 	sink.Deliver(output(2, "2件目"))
-	want := `{"conversationId":"` + convID + `","position":1,"senderId":"bob","sentAt":"2026-12-27T12:30:45.120Z","body":"1件目\n<b>"}`
+	want := `{"participantIds":["alice","bob"],"message":{"conversationId":"` + convID + `","position":1,"senderId":"bob","sentAt":"2026-12-27T12:30:45.120Z","body":"1件目\n<b>"}}`
 	if got := readText(t, conn); got != want {
 		t.Errorf("1件目が違う:\n got  %s\n want %s", got, want)
 	}
@@ -119,9 +122,9 @@ func itoa(n int64) string {
 // AUTH-03: 登録が拒否された場合は、接続を受け付けずに、拒否の応答を返す。
 func TestStreamRejectedBySubscribe(t *testing.T) {
 	f := newFixture(t)
-	f.subscribe.err = inport.Rejection{Reason: inport.ReasonUnknownUser}
+	f.subscribe.err = inport.Rejection{Reason: inport.ReasonLoginRequired}
 	srv := f.serve(t)
-	_, resp, err := dial(t, srv, "/api/stream?user=dave", nil)
+	_, resp, err := dial(t, srv, "/api/stream", nil)
 	if err == nil {
 		t.Fatal("接続が、成り立った")
 	}
@@ -129,7 +132,7 @@ func TestStreamRejectedBySubscribe(t *testing.T) {
 		t.Fatalf("応答が違う: %v %v", resp, err)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	if string(body) != `{"error":"unknown_user"}` {
+	if string(body) != `{"error":"login_required"}` {
 		t.Errorf("本体が違う: %s", body)
 	}
 }
@@ -178,8 +181,8 @@ func TestStreamClosesWhenHandlerCloses(t *testing.T) {
 	waitFor(t, f.subscribe.unsubscribed, "登録の解除")
 	for _, conn := range []*websocket.Conn{alice, bob} {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if _, _, err := conn.Read(ctx); err == nil {
-			t.Errorf("接続が、閉じていない")
+		if _, _, err := conn.Read(ctx); err == nil || websocket.CloseStatus(err) == statusSessionEnded {
+			t.Errorf("接続が、閉じていないか、ログイン状態の終わりの符号が付いている: %v", err)
 		}
 		cancel()
 	}
@@ -199,7 +202,7 @@ func handshakeHeaders(r *http.Request) *http.Request {
 func TestStreamHandshakeFailure(t *testing.T) {
 	t.Run("接続を切り替える要求でない", func(t *testing.T) {
 		f := newFixture(t)
-		rec := f.do(request("GET", "/api/stream?user=alice", ""))
+		rec := f.do(as(request("GET", "/api/stream", ""), "alice"))
 		wantError(t, rec, http.StatusBadRequest, "unreadable")
 		wantUnsubscribedOnce(t, f)
 		if got := f.log.String(); got != "" {
@@ -208,7 +211,7 @@ func TestStreamHandshakeFailure(t *testing.T) {
 	})
 	t.Run("版が違う", func(t *testing.T) {
 		f := newFixture(t)
-		r := handshakeHeaders(request("GET", "/api/stream?user=alice", ""))
+		r := handshakeHeaders(as(request("GET", "/api/stream", ""), "alice"))
 		r.Header.Set("Sec-WebSocket-Version", "12")
 		rec := f.do(r)
 		wantError(t, rec, http.StatusBadRequest, "unreadable")
@@ -221,7 +224,7 @@ func TestStreamHandshakeFailure(t *testing.T) {
 	// ハンドラーの判定は通るが、ライブラリの、別の出所の検査が拒否する要求(Origin が、Host と一致しない)。
 	t.Run("ライブラリの検査が、別の出所として拒否する", func(t *testing.T) {
 		f := newFixture(t)
-		r := handshakeHeaders(request("GET", "/api/stream?user=alice", ""))
+		r := handshakeHeaders(as(request("GET", "/api/stream", ""), "alice"))
 		r.Header.Set("Sec-Fetch-Site", "same-origin")
 		r.Header.Set("Origin", "http://evil.example")
 		wantError(t, f.do(r), http.StatusForbidden, "forbidden")
@@ -230,7 +233,7 @@ func TestStreamHandshakeFailure(t *testing.T) {
 	// 接続を引き取れない場合は、処理の失敗である。
 	t.Run("接続を引き取れない", func(t *testing.T) {
 		f := newFixture(t)
-		rec := f.do(handshakeHeaders(request("GET", "/api/stream?user=alice", "")))
+		rec := f.do(handshakeHeaders(as(request("GET", "/api/stream", ""), "alice")))
 		wantError(t, rec, http.StatusInternalServerError, "internal")
 		wantUnsubscribedOnce(t, f)
 		if got := f.log.String(); !strings.Contains(got, "配信の接続") {
@@ -310,7 +313,7 @@ func TestStreamOverflowClosesOnlyThatConnection(t *testing.T) {
 	if actor := waitFor(t, f.subscribe.unsubscribed, "登録の解除"); actor != "alice" {
 		t.Errorf("解除した登録が違う: %q", actor)
 	}
-	if got := f.log.String(); !strings.Contains(got, "あふれた") || strings.Contains(got, "😀") || strings.Contains(got, "alice") {
+	if got := f.log.String(); !strings.Contains(got, "あふれた") || strings.Contains(got, "😀") || strings.Contains(got, "alice") || !strings.Contains(got, "source=127.0.0.1") {
 		t.Errorf("記録が違う: %s", got)
 	}
 
@@ -319,8 +322,8 @@ func TestStreamOverflowClosesOnlyThatConnection(t *testing.T) {
 	defer cancel()
 	for {
 		if _, _, err := slow.Read(ctx); err != nil {
-			if ctx.Err() != nil {
-				t.Errorf("あふれた接続が、閉じていない")
+			if ctx.Err() != nil || websocket.CloseStatus(err) == statusSessionEnded {
+				t.Errorf("あふれた接続が、閉じていないか、ログイン状態の終わりの符号が付いている: %v", err)
 			}
 			break
 		}
@@ -330,5 +333,146 @@ func TestStreamOverflowClosesOnlyThatConnection(t *testing.T) {
 	otherSink.Deliver(output(1, "ほかの接続"))
 	if got := readText(t, other); !strings.Contains(got, "ほかの接続") {
 		t.Errorf("ほかの接続に、届かない: %s", got)
+	}
+}
+
+// readUntilClosed は、接続が閉じるまで読み、読めた数と、閉じた符号を返す。
+func readUntilClosed(t *testing.T, conn *websocket.Conn) (count int, code websocket.StatusCode) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for {
+		if _, _, err := conn.Read(ctx); err != nil {
+			if ctx.Err() != nil {
+				t.Fatalf("接続が、閉じない")
+			}
+			return count, websocket.CloseStatus(err)
+		}
+		count++
+	}
+}
+
+// AUTH-26: 終わりを伝えられると、符号 4001 を付けて閉じ、登録を解除する。ほかの接続は、続く。
+func TestStreamTerminate(t *testing.T) {
+	f := newFixture(t)
+	srv := f.serve(t)
+	conn, sink := f.mustDial(t, srv, "alice")
+	other, otherSink := f.mustDial(t, srv, "bob")
+
+	sink.Deliver(output(1, "終わりの前"))
+	readText(t, conn)
+	sink.Terminate()
+	sink.Terminate()
+	sink.Deliver(output(2, "終わりの後"))
+	if count, code := readUntilClosed(t, conn); count != 0 || code != 4001 {
+		t.Errorf("届いた数 %d、符号 %d", count, code)
+	}
+	if token := waitFor(t, f.subscribe.unsubscribed, "登録の解除"); token != "alice" {
+		t.Errorf("解除した登録が違う: %q", token)
+	}
+	otherSink.Deliver(output(1, "ほかの接続"))
+	readText(t, other)
+	if got := f.log.String(); got != "" {
+		t.Errorf("記録に書いた: %s", got)
+	}
+}
+
+// AUTH-26: 接続を受け付ける前に、終わりを伝えられていた場合も、符号を付けて閉じる。
+func TestStreamTerminatedBeforeAccept(t *testing.T) {
+	sink := newStreamSink()
+	sink.Terminate()
+	f := newFixture(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		f.handler.serveStream(r, conn, sink, time.Now().Add(time.Hour))
+	}))
+	t.Cleanup(srv.Close)
+	conn, _, err := websocket.Dial(t.Context(), srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count, code := readUntilClosed(t, conn); count != 0 || code != 4001 {
+		t.Errorf("届いた数 %d、符号 %d", count, code)
+	}
+}
+
+// AUTH-24、AUTH-26: 期限の時点に、メッセージが届かなくても、符号 4001 を付けて閉じる。過ぎた期限では、すぐに閉じる。
+func TestStreamClosesAtExpiry(t *testing.T) {
+	for name, left := range map[string]time.Duration{"期限まで待つ": 300 * time.Millisecond, "過ぎている": -time.Second} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.subscribe.expiresAt = time.Now().Add(left)
+			conn, _ := f.mustDial(t, f.serve(t), "alice")
+			_, code := readUntilClosed(t, conn)
+			if code != 4001 {
+				t.Errorf("符号が違う: %d", code)
+			}
+			if time.Now().Before(f.subscribe.expiresAt) {
+				t.Errorf("期限より前に、閉じた")
+			}
+			waitFor(t, f.subscribe.unsubscribed, "登録の解除")
+		})
+	}
+}
+
+// ADR-0011: 閉じる処理と、待ち行列の書き込みが重なっても、符号が、端末に届く。終わりを伝えられた場合と、期限の時点の、両方で確かめる。
+func TestStreamCloseCodeWhileWriting(t *testing.T) {
+	body := strings.Repeat("😀", 2000)
+	for name, byExpiry := range map[string]bool{"終わりを伝えられた": false, "期限の時点": true} {
+		t.Run(name, func(t *testing.T) {
+			for i := range 20 {
+				f := newFixture(t)
+				if byExpiry {
+					f.subscribe.expiresAt = time.Now().Add(time.Duration(20+i) * time.Millisecond)
+				}
+				conn, sink := f.mustDial(t, f.serve(t), "alice")
+				conn.SetReadLimit(-1)
+				stop, stopped := make(chan struct{}), make(chan struct{})
+				go func() {
+					defer close(stopped)
+					for n := int64(1); ; n++ {
+						select {
+						case <-stop:
+							return
+						default:
+							// あふれさせずに、書き込みを続けさせる。
+							if len(sink.(*streamSink).queue) < streamQueueSize/2 {
+								sink.Deliver(output(n, body))
+							}
+						}
+					}
+				}()
+				if !byExpiry {
+					go func() {
+						time.Sleep(time.Duration(i) * time.Millisecond)
+						sink.Terminate()
+					}()
+				}
+				count, code := readUntilClosed(t, conn)
+				close(stop)
+				<-stopped
+				if code != 4001 {
+					t.Fatalf("%d 回目: 符号が、届かない: %d(%d件の後)", i+1, code, count)
+				}
+			}
+		})
+	}
+}
+
+// AUTH-26: 終わりを伝えられた後は、待ち行列に残る内容も、書き込まない。書き込みの途中の1件だけは、届きうる。
+func TestStreamDropsQueueOnTerminate(t *testing.T) {
+	queue := make(chan inport.DeliveryOutput, 1)
+	queue <- output(1, "残っていた内容")
+	stop := make(chan struct{})
+	close(stop)
+	// 接続がなくても、書き込まないため、止まらない。
+	for range 100 {
+		writeDeliveries(context.Background(), nil, queue, stop)
+		if len(queue) == 0 {
+			queue <- output(1, "残っていた内容")
+		}
 	}
 }

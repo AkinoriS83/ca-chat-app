@@ -1,5 +1,5 @@
 // 起動点(組み立ての層)。起動時の指定を読み、保管先を開き、app をつないで、待ち受ける。
-// import してよいのは、app、保管のアダプター、案内を送るアダプター、固定ユーザーのアダプターである。判定と、要求の処理を、書かない。
+// import してよいのは、app、保管のアダプター、案内を送るアダプターである。判定と、要求の処理を、書かない。
 package main
 
 import (
@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/fixeduser"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/pgstore"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/smtpnotice"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/app"
@@ -65,7 +64,6 @@ func serve(ctx context.Context, opts options, log *slog.Logger, logw io.Writer) 
 	defer func() { _ = store.Close() }()
 
 	handler, closeStreams, runPurge := app.New(app.Config{
-		Users:       fixeduser.New(),
 		Accounts:    store,
 		Sessions:    store,
 		Messages:    store,

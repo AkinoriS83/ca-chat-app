@@ -12,12 +12,6 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
 )
 
-// Users は、利用者が居るかを返す。背後に、固定ユーザーがある(仮実装、AUTH-01)。
-type Users interface {
-	// Exists は、id の利用者が居るかを返す。空の識別子は、居ない。待たず、失敗しない。
-	Exists(id domain.UserID) bool
-}
-
 // MessageStore は、会話と、メッセージを保管する。
 type MessageStore interface {
 	// FindByPair は、2人の間に成立している会話を返す。成立していなければ、found が false になる。
@@ -47,21 +41,28 @@ type MessageStore interface {
 	History(ctx context.Context, id domain.ConversationID, before *domain.Position, limit int) (msgs []domain.Message, more bool, anchorFound bool, err error)
 }
 
-// MessageSink は、出力ポートが定義する、端末へ届ける口。ユースケースが実装する。
+// MessageSink は、出力ポートが定義する、端末へ届ける口。ユースケースが実装する。どの操作も、呼び出した側を、待たせない。
 type MessageSink interface {
-	// Deliver は、メッセージを、端末へ渡す。呼び出した側を、待たせない。
-	Deliver(msg domain.Message)
+	// Deliver は、会話(参加者を含む)と、メッセージを、端末へ渡す(MSG-13)。
+	Deliver(conv domain.Conversation, msg domain.Message)
+
+	// Terminate は、口が結び付いたログイン状態の、終わりを伝える(AUTH-26)。1つの口に、1度だけ呼ばれる。
+	Terminate()
 }
 
 // Delivery は、配信の宛先を保持し、届ける。
 type Delivery interface {
-	// Register は、口を、利用者に結び付ける。同じ利用者に、複数の口を、登録できる。
+	// Register は、口を、利用者と、ログイン状態に結び付ける。同じ利用者と、同じログイン状態に、複数の口を、登録できる。
 	// unregister は、その口だけを除く。何度呼んでもよい。
-	Register(user domain.UserID, sink MessageSink) (unregister func())
+	Register(user domain.UserID, session domain.SessionID, sink MessageSink) (unregister func())
 
-	// Deliver は、宛先の利用者に結び付いた、すべての口へ渡す。会話と、参加関係を、知らない。
+	// Deliver は、宛先の利用者に結び付いた、すべての口へ渡す。宛先が、会話の参加者であるかを、確かめない。
 	// 呼び出した側を、待たせない(口が、待たせない)。
-	Deliver(recipients []domain.UserID, msg domain.Message)
+	Deliver(recipients []domain.UserID, conv domain.Conversation, msg domain.Message)
+
+	// Terminate は、session に結び付いた口を、すべて除き、それぞれに、終わりを伝える(AUTH-26)。
+	// 以後、その口には、届けない。当たる口がない場合は、何もしない。呼び出した側を、待たせない。
+	Terminate(session domain.SessionID)
 }
 
 // Accounts は、利用者と、登録の申し込みを保管する。引数の連絡先と識別名は、検証を通った値である。

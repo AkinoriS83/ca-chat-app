@@ -3,6 +3,9 @@
 //
 // ハンドラーが判定するのは、別の出所からの要求かどうか(CMN-03)と、要求を読み取れるかどうか(CMN-10、MSG-01)に限る。
 // 読み取れた値は、形式を確かめずに、入力のデータ構造に詰めて、口を呼ぶ(ADR-0003)。
+// ログイン状態を示す資格も、同じである。形式と、有効かどうかを、判定しない(ADR-0010)。
+//
+// 処理の失敗は、ユースケースが記録する。ハンドラーが記録するのは、ハンドラーの中で起きた失敗だけである(CMN-12)。
 // インターフェイスを、このパッケージに定義しない(ADR-0001「帰結」の、飛ばしの経路)。
 package httpapi
 
@@ -19,6 +22,9 @@ import (
 type Config struct {
 	ApplyRegistration    inport.ApplyRegistration
 	CompleteRegistration inport.CompleteRegistration
+	Login                inport.Login
+	Logout               inport.Logout
+	CurrentUser          inport.CurrentUser
 	FindConversation     inport.FindConversation
 	SendMessage          inport.SendMessage
 	ReadHistory          inport.ReadHistory
@@ -53,10 +59,14 @@ func New(cfg Config) *Handler {
 	mux := http.NewServeMux()
 	mux.Handle("POST /api/registrations", h.api(h.applyRegistration))
 	mux.Handle("POST /api/users", h.api(h.completeRegistration))
+	mux.Handle("POST /api/session", h.api(h.login))
+	mux.Handle("DELETE /api/session", h.api(h.logout))
+	mux.Handle("GET /api/session", h.api(h.currentUser))
 	mux.Handle("GET /api/conversations", h.api(h.findConversation))
 	mux.Handle("POST /api/messages", h.api(h.sendMessage))
 	mux.Handle("GET /api/conversations/{conversationId}/messages", h.api(h.readHistory))
-	mux.Handle("GET /api/stream", h.api(h.stream))
+	// 配信の接続だけは、固定のヘッダーを要さない。ブラウザの WebSocket は、ヘッダーを加えられないためである。
+	mux.Handle("GET /api/stream", h.sameOriginOnly(h.stream))
 	// 上のほかの /api/ は、方式が違う要求を含めて、見つからないことを示す。
 	mux.Handle("/api/", h.api(h.unknownPath))
 	// 端末の配布物。仕様の「要求」に当たらず、送信元の情報の判定を、当てない(ADR-0003)。

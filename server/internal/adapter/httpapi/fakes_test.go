@@ -92,9 +92,50 @@ func (f *fakeCompleteRegistration) Execute(_ context.Context, in inport.Complete
 	return f.err
 }
 
-// fakeSubscribe は、配信を受け始める口の、偽の実装。渡された口を、sinks に流し、登録の解除を、unsubscribed に流す。
+type fakeLogin struct {
+	calls int
+	in    inport.LoginInput
+	out   inport.LoginOutput
+	err   error
+}
+
+func (f *fakeLogin) Execute(_ context.Context, in inport.LoginInput) (inport.LoginOutput, error) {
+	f.calls++
+	f.in = in
+	return f.out, f.err
+}
+
+type fakeLogout struct {
+	calls int
+	in    inport.LogoutInput
+	err   error
+}
+
+func (f *fakeLogout) Execute(_ context.Context, in inport.LogoutInput) error {
+	f.calls++
+	f.in = in
+	return f.err
+}
+
+type fakeCurrentUser struct {
+	calls int
+	in    inport.CurrentUserInput
+	out   inport.ProfileOutput
+	err   error
+}
+
+func (f *fakeCurrentUser) Execute(_ context.Context, in inport.CurrentUserInput) (inport.ProfileOutput, error) {
+	f.calls++
+	f.in = in
+	return f.out, f.err
+}
+
+// fakeSubscribe は、配信を受け始める口の、偽の実装。渡された口を、sinks に流し、登録の解除を、伴う資格とともに、
+// unsubscribed に流す。
 type fakeSubscribe struct {
-	err          error
+	err error
+	// expiresAt は、結果の期限。ゼロ値の場合は、1時間の後である。
+	expiresAt    time.Time
 	sinks        chan inport.DeliverySink
 	unsubscribed chan string
 
@@ -103,16 +144,20 @@ type fakeSubscribe struct {
 	in    inport.SubscribeInput
 }
 
-func (f *fakeSubscribe) Execute(_ context.Context, in inport.SubscribeInput, sink inport.DeliverySink) (func(), error) {
+func (f *fakeSubscribe) Execute(_ context.Context, in inport.SubscribeInput, sink inport.DeliverySink) (inport.SubscribeOutput, func(), error) {
 	f.mu.Lock()
 	f.calls++
 	f.in = in
 	f.mu.Unlock()
 	if f.err != nil {
-		return nil, f.err
+		return inport.SubscribeOutput{}, nil, f.err
 	}
 	f.sinks <- sink
-	return func() { f.unsubscribed <- in.Actor }, nil
+	expiresAt := f.expiresAt
+	if expiresAt.IsZero() {
+		expiresAt = time.Now().Add(time.Hour)
+	}
+	return inport.SubscribeOutput{ExpiresAt: expiresAt}, func() { f.unsubscribed <- in.Token }, nil
 }
 
 func (f *fakeSubscribe) callCount() int {
@@ -150,6 +195,9 @@ type fixture struct {
 	handler   *Handler
 	apply     *fakeApplyRegistration
 	complete  *fakeCompleteRegistration
+	login     *fakeLogin
+	logout    *fakeLogout
+	current   *fakeCurrentUser
 	find      *fakeFindConversation
 	send      *fakeSendMessage
 	history   *fakeReadHistory
@@ -165,6 +213,9 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{
 		apply:    &fakeApplyRegistration{},
 		complete: &fakeCompleteRegistration{},
+		login:    &fakeLogin{},
+		logout:   &fakeLogout{},
+		current:  &fakeCurrentUser{},
 		find:     &fakeFindConversation{},
 		send:     &fakeSendMessage{},
 		history:  &fakeReadHistory{},
@@ -177,6 +228,9 @@ func newFixture(t *testing.T) *fixture {
 	f.handler = New(Config{
 		ApplyRegistration:    f.apply,
 		CompleteRegistration: f.complete,
+		Login:                f.login,
+		Logout:               f.logout,
+		CurrentUser:          f.current,
 		FindConversation:     f.find,
 		SendMessage:          f.send,
 		ReadHistory:          f.history,
@@ -201,10 +255,10 @@ func writeFile(t *testing.T, name, content string) {
 
 // portCalls は、口が呼ばれた回数の合計を返す。
 func (f *fixture) portCalls() int {
-	return f.apply.calls + f.complete.calls + f.find.calls + f.send.calls + f.history.calls + f.subscribe.callCount()
+	return f.apply.calls + f.complete.calls + f.login.calls + f.logout.calls + f.current.calls + f.find.calls + f.send.calls + f.history.calls + f.subscribe.callCount()
 }
 
-// request は、要求を作る。宛てた名前は、受け付ける名前である。
+// request は、要求を作る。宛てた名前は、受け付ける名前であり、固定のヘッダーを添える。
 func request(method, target, body string) *http.Request {
 	var reader io.Reader
 	if body != "" {
@@ -212,14 +266,18 @@ func request(method, target, body string) *http.Request {
 	}
 	r := httptest.NewRequest(method, target, reader)
 	r.Host = testHost
+	r.Header.Set("X-Chat-Client", "1")
 	return r
 }
 
-// as は、名乗りを添える。
-func as(r *http.Request, actor string) *http.Request {
-	r.Header.Set(actorHeader, actor)
+// as は、ログイン状態を示す資格を添える。
+func as(r *http.Request, token string) *http.Request {
+	r.Header.Set("Cookie", "__Host-chat-session="+token)
 	return r
 }
+
+// callerOf は、as が添えた資格を持つ要求の、要求に伴うものを返す。
+func callerOf(token string) inport.Caller { return inport.Caller{Token: token, Source: testSource} }
 
 // do は、要求を、ハンドラーに渡して、応答を返す。
 func (f *fixture) do(r *http.Request) *httptest.ResponseRecorder {

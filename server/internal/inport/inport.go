@@ -19,6 +19,21 @@ type CompleteRegistration interface {
 	Execute(ctx context.Context, in CompleteRegistrationInput) error
 }
 
+// Login は、ログインする(AUTH-19)。
+type Login interface {
+	Execute(ctx context.Context, in LoginInput) (LoginOutput, error)
+}
+
+// Logout は、ログアウトする(AUTH-25)。
+type Logout interface {
+	Execute(ctx context.Context, in LogoutInput) error
+}
+
+// CurrentUser は、ログイン状態を確かめ、ログインしている利用者を返す(AUTH-23)。
+type CurrentUser interface {
+	Execute(ctx context.Context, in CurrentUserInput) (ProfileOutput, error)
+}
+
 // PurgeExpired は、有効期限を過ぎた申し込みと、ログイン状態、期間を過ぎた計数の記録を消す(AUTH-10)。時間で呼ばれる。
 type PurgeExpired interface {
 	Execute(ctx context.Context, in PurgeExpiredInput) error
@@ -41,17 +56,23 @@ type ReadHistory interface {
 
 // Subscribe は、配信を受け始める(MSG-13)。unsubscribe は、登録を解除する。何度呼んでもよい。
 type Subscribe interface {
-	Execute(ctx context.Context, in SubscribeInput, sink DeliverySink) (unsubscribe func(), err error)
+	Execute(ctx context.Context, in SubscribeInput, sink DeliverySink) (out SubscribeOutput, unsubscribe func(), err error)
 }
 
 // DeliverySink は、入力ポートが定義する、端末へ届ける口。ハンドラーが、配信の接続ごとに実装する。
+// どの操作も、呼び出した側を、待たせない。
 type DeliverySink interface {
-	// Deliver は、メッセージを、端末へ渡す。呼び出した側を、待たせない。
-	Deliver(out MessageOutput)
+	// Deliver は、届ける内容を、端末へ渡す。
+	Deliver(out DeliveryOutput)
+
+	// Terminate は、ログイン状態が無効になり、以後、届けないことを伝える(AUTH-26)。
+	Terminate()
 }
 
 // Caller は、要求に伴うもの。
 type Caller struct {
+	// Token は、ログイン状態を示す資格。ない場合は、空である。形式は、確かめていない(AUTH-03)。
+	Token string
 	// Source は、送信元。頻度の上限を数える単位と、記録に使う(CMN-11、CMN-12)。
 	Source string
 }
@@ -71,19 +92,48 @@ type CompleteRegistrationInput struct {
 	Secret       *string
 }
 
+// LoginInput は、Login の入力。nil は、項目がないことを表す。
+type LoginInput struct {
+	Caller
+	Contact *string
+	Secret  *string
+}
+
+// LoginOutput は、Login の結果。
+type LoginOutput struct {
+	// Token は、与えた、ログイン状態を示す資格。
+	Token string
+	// ExpiresAt は、ログイン状態の有効期限(AUTH-24)。
+	ExpiresAt time.Time
+	User      ProfileOutput
+}
+
+// ProfileOutput は、利用者のプロフィール。ID は、システムが決めた、利用者を識別する値である。
+type ProfileOutput struct {
+	ID          string
+	Handle      string
+	DisplayName string
+}
+
+// LogoutInput は、Logout の入力。
+type LogoutInput struct{ Caller }
+
+// CurrentUserInput は、CurrentUser の入力。
+type CurrentUserInput struct{ Caller }
+
 // PurgeExpiredInput は、PurgeExpired の入力。項目は、ない。
 type PurgeExpiredInput struct{}
 
-// 入力のデータ構造の Actor は、名乗られた利用者の識別子である(仮実装、AUTH-02)。名乗りがない場合は、空である。
-
 // FindConversationInput は、FindConversation の入力。
 type FindConversationInput struct {
-	Actor   string
+	Caller
+	// Partner は、相手の識別名。指定がない場合は、空である。
 	Partner string
 }
 
 // FindConversationOutput は、FindConversation の結果。
 type FindConversationOutput struct {
+	Partner     ProfileOutput
 	Established bool
 	// ConversationID は、Established が true の場合にだけ、入る。
 	ConversationID string
@@ -91,16 +141,17 @@ type FindConversationOutput struct {
 
 // SendMessageInput は、SendMessage の入力。nil は、指定がないことを表す(MSG-10)。
 type SendMessageInput struct {
-	Actor          string
+	Caller
 	ConversationID *string
-	Partner        *string
-	SendID         *string
-	Body           *string
+	// Partner は、相手の識別名。
+	Partner *string
+	SendID  *string
+	Body    *string
 }
 
 // ReadHistoryInput は、ReadHistory の入力。
 type ReadHistoryInput struct {
-	Actor          string
+	Caller
 	ConversationID string
 	// Before は、起点のメッセージの順序。nil は、指定がないことを表す。
 	Before *string
@@ -115,43 +166,55 @@ type ReadHistoryOutput struct {
 }
 
 // SubscribeInput は、Subscribe の入力。
-type SubscribeInput struct {
-	Actor string
+type SubscribeInput struct{ Caller }
+
+// SubscribeOutput は、Subscribe の結果。
+type SubscribeOutput struct {
+	// ExpiresAt は、ログイン状態の有効期限。この時点から、口には、何も届かない(AUTH-24、AUTH-26)。
+	ExpiresAt time.Time
+}
+
+// DeliveryOutput は、配信で、端末へ届ける内容(MSG-13)。
+type DeliveryOutput struct {
+	// Participants は、会話の参加者の、利用者を識別する値。
+	Participants [2]string
+	Message      MessageOutput
 }
 
 // MessageOutput は、端末へ渡すメッセージ。送信の完了、履歴、配信で使う(MSG-07、MSG-13、MSG-15)。
 type MessageOutput struct {
 	ConversationID string
 	Position       int64
-	Sender         string
-	SentAt         time.Time
-	Body           string
+	// Sender は、送信者の、利用者を識別する値。
+	Sender string
+	SentAt time.Time
+	Body   string
 }
 
 // Reason は、拒否の理由。
 type Reason int
 
-// 拒否の理由。同じ応答にすると、仕様が定めた拒否(AUTH-15、CNV-06、MSG-12、MSG-16。MSG-17 の2つの場合)は、理由を、1つにする。
+// 拒否の理由。同じ応答にすると、仕様が定めた拒否(AUTH-03、AUTH-15、AUTH-22、CNV-06、MSG-12、MSG-16。MSG-17 の2つの場合)は、理由を、1つにする。
 const (
 	// ReasonCrossOrigin は、別の出所からの要求である(CMN-03)。ハンドラーが作る。
 	ReasonCrossOrigin Reason = iota + 1
 	// ReasonUnreadable は、内容を読み取れない要求である(CMN-10)。ハンドラーが作る。
 	ReasonUnreadable
-	// ReasonUnknownUser は、利用者を確かめられない(AUTH-03)。
-	ReasonUnknownUser
+	// ReasonLoginRequired は、ログインが要る。有効なログイン状態を伴わない(AUTH-03)。
+	ReasonLoginRequired
 	// ReasonBodyInvalidChar は、本文に、使えない文字がある(MSG-09。MSG-01、MSG-03)。MSG-01 は、ハンドラーも作る。
 	ReasonBodyInvalidChar
 	// ReasonBodyTooLong は、本文が、長すぎる(MSG-09。MSG-02)。
 	ReasonBodyTooLong
 	// ReasonBodyEmpty は、本文が、空である(MSG-09。MSG-04)。
 	ReasonBodyEmpty
-	// ReasonInvalidInput は、入力が正しくない(AUTH-12、MSG-10、MSG-17)。
+	// ReasonInvalidInput は、入力が正しくない(AUTH-12、AUTH-20、MSG-10、MSG-17)。
 	ReasonInvalidInput
 	// ReasonPartnerIsSelf は、相手が、自分自身である(CNV-03、MSG-11)。
 	ReasonPartnerIsSelf
 	// ReasonNotFound は、見つからない(CNV-04、CNV-06、MSG-12、MSG-16)。
 	ReasonNotFound
-	// ReasonRateLimited は、頻度の上限を超えた(CMN-11。AUTH-13、AUTH-14)。
+	// ReasonRateLimited は、頻度の上限を超えた(CMN-11。AUTH-13、AUTH-14、CNV-07)。
 	ReasonRateLimited
 	// ReasonConfirmationInvalid は、確認のための資格が、無効である(AUTH-15)。
 	ReasonConfirmationInvalid
@@ -159,6 +222,10 @@ const (
 	ReasonProfileInvalid
 	// ReasonHandleTaken は、識別名が、利用者に使われている(AUTH-17)。
 	ReasonHandleTaken
+	// ReasonLoginBlocked は、連続した失敗によって、ログインが制限されている(AUTH-21)。
+	ReasonLoginBlocked
+	// ReasonLoginFailed は、連絡先か、秘密が、正しくない(AUTH-22)。
+	ReasonLoginFailed
 )
 
 // FieldReason は、項目ごとの、正しくない理由。ゼロ値は、その項目が、正しいことを表す。

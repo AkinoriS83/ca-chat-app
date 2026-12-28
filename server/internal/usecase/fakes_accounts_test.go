@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -117,6 +118,70 @@ func (f *fakeAccounts) CompleteRegistration(_ context.Context, token domain.Toke
 func (f *fakeAccounts) DeleteExpiredApplications(_ context.Context, now time.Time) error {
 	f.deletedAt = append(f.deletedAt, now)
 	return f.called("DeleteExpiredApplications")
+}
+
+// fakeSessions は、出力ポート Sessions の、偽の実装。
+type fakeSessions struct {
+	events *[]string
+	errs   map[string]error
+
+	mu        sync.Mutex
+	sessions  map[domain.TokenHash]domain.Session
+	created   int
+	deletedAt []time.Time
+}
+
+func (f *fakeSessions) called(name string) error {
+	*f.events = append(*f.events, name)
+	return f.errs[name]
+}
+
+func (f *fakeSessions) FindSession(_ context.Context, token domain.TokenHash) (domain.Session, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.called("FindSession"); err != nil {
+		return domain.Session{}, false, err
+	}
+	session, found := f.sessions[token]
+	return session, found, nil
+}
+
+func (f *fakeSessions) remove(id domain.SessionID) {
+	for hash, session := range f.sessions {
+		if session.ID == id {
+			delete(f.sessions, hash)
+		}
+	}
+}
+
+func (f *fakeSessions) ReplaceSession(_ context.Context, old *domain.SessionID, token domain.TokenHash, user domain.UserID, expiresAt time.Time) (domain.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.called("ReplaceSession"); err != nil {
+		return domain.Session{}, err
+	}
+	if old != nil {
+		f.remove(*old)
+	}
+	f.created++
+	session := domain.Session{ID: domain.RestoreSessionID("new-" + strconv.Itoa(f.created)), User: user, ExpiresAt: expiresAt}
+	f.sessions[token] = session
+	return session, nil
+}
+
+func (f *fakeSessions) DeleteSession(_ context.Context, id domain.SessionID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.called("DeleteSession"); err != nil {
+		return err
+	}
+	f.remove(id)
+	return nil
+}
+
+func (f *fakeSessions) DeleteExpiredSessions(_ context.Context, now time.Time) error {
+	f.deletedAt = append(f.deletedAt, now)
+	return f.called("DeleteExpiredSessions")
 }
 
 // fakeHasher は、出力ポート SecretHasher の、偽の実装。

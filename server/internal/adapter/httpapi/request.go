@@ -17,9 +17,6 @@ import (
 // 読み取れた要求の、形と値の誤り(MSG-10 など)は、判定せずに、口へ渡す(ADR-0003)。
 
 const (
-	// actorHeader は、操作する利用者の名乗りを添える、ヘッダーの名前(仮実装、AUTH-02)。
-	actorHeader = "X-Chat-User"
-
 	// maxBodyBytes は、要求の本体を読み取る大きさの上限(CMN-10)。
 	// 上限ちょうどの本文(2,000 個)を、すべて、基本多言語面の外の文字とし、すべて、エスケープの形で表した送信(24,142 バイト)を、
 	// 超える、切りのよい値である。
@@ -32,9 +29,16 @@ const (
 // sendMessageJSON は、送信の本体。値が null の項目と、ない項目は、nil になる。知らない項目は、読み飛ばす。
 type sendMessageJSON struct {
 	ConversationID *string `json:"conversationId"`
-	PartnerID      *string `json:"partnerId"`
-	SendID         *string `json:"sendId"`
-	Body           *string `json:"body"`
+	// Partner は、相手の識別名。
+	Partner *string `json:"partner"`
+	SendID  *string `json:"sendId"`
+	Body    *string `json:"body"`
+}
+
+// loginJSON は、ログインの本体。値が null の項目と、ない項目は、nil になる。
+type loginJSON struct {
+	Contact *string `json:"contact"`
+	Secret  *string `json:"secret"`
 }
 
 // applyRegistrationJSON は、登録の申し込みの本体。値が null の項目と、ない項目は、nil になる。
@@ -51,7 +55,9 @@ type completeRegistrationJSON struct {
 }
 
 // caller は、要求に伴うものを、取り出す。
-func caller(r *http.Request) inport.Caller { return inport.Caller{Source: source(r)} }
+func caller(r *http.Request) inport.Caller {
+	return inport.Caller{Token: sessionToken(r), Source: source(r)}
+}
 
 // source は、送信元を返す。要求を送ってきた接続の、相手のアドレスであり、ポートを含めない。
 // 転送の経路を示すヘッダーは、読まない。要求が、送信元を偽れるためである。

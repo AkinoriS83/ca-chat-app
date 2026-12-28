@@ -13,7 +13,9 @@ import (
 const (
 	codeForbidden           = "forbidden"
 	codeUnreadable          = "unreadable"
-	codeUnknownUser         = "unknown_user"
+	codeLoginRequired       = "login_required"
+	codeLoginBlocked        = "login_blocked"
+	codeLoginFailed         = "login_failed"
 	codeRateLimited         = "rate_limited"
 	codeBodyInvalidChar     = "body_invalid_char"
 	codeBodyTooLong         = "body_too_long"
@@ -58,13 +60,31 @@ type messageJSON struct {
 
 // conversationJSON は、会話を求める要求の応答。成立していない場合は、conversationId が null になる。
 type conversationJSON struct {
-	ConversationID *string `json:"conversationId"`
+	Partner        profileJSON `json:"partner"`
+	ConversationID *string     `json:"conversationId"`
+}
+
+// profileJSON は、利用者のプロフィール。
+type profileJSON struct {
+	ID          string `json:"id"`
+	Handle      string `json:"handle"`
+	DisplayName string `json:"displayName"`
+}
+
+// deliveryJSON は、配信で届ける内容(MSG-13)。
+type deliveryJSON struct {
+	ParticipantIDs [2]string   `json:"participantIds"`
+	Message        messageJSON `json:"message"`
 }
 
 // historyJSON は、履歴の応答。
 type historyJSON struct {
 	Messages []messageJSON `json:"messages"`
 	HasMore  bool          `json:"hasMore"`
+}
+
+func toProfileJSON(out inport.ProfileOutput) profileJSON {
+	return profileJSON{ID: out.ID, Handle: out.Handle, DisplayName: out.DisplayName}
 }
 
 func toMessageJSON(out inport.MessageOutput) messageJSON {
@@ -84,8 +104,12 @@ func rejectionResponse(reason inport.Reason) (status int, code string, ok bool) 
 		return http.StatusForbidden, codeForbidden, true
 	case inport.ReasonUnreadable:
 		return http.StatusBadRequest, codeUnreadable, true
-	case inport.ReasonUnknownUser:
-		return http.StatusUnauthorized, codeUnknownUser, true
+	case inport.ReasonLoginRequired:
+		return http.StatusUnauthorized, codeLoginRequired, true
+	case inport.ReasonLoginBlocked:
+		return http.StatusTooManyRequests, codeLoginBlocked, true
+	case inport.ReasonLoginFailed:
+		return http.StatusUnauthorized, codeLoginFailed, true
 	case inport.ReasonRateLimited:
 		return http.StatusTooManyRequests, codeRateLimited, true
 	case inport.ReasonBodyInvalidChar:
@@ -114,33 +138,35 @@ func rejectionResponse(reason inport.Reason) (status int, code string, ok bool) 
 // reject は、ハンドラーが、口を呼ばずに作る拒否に、応答する。
 // 作ってよい理由は、別の出所からの要求(CMN-03)と、読み取れない要求(CMN-10、MSG-01)に限る。
 func (h *Handler) reject(w http.ResponseWriter, reason inport.Reason) {
-	h.writeError(w, "", inport.Rejection{Reason: reason})
+	writeRejection(w, inport.Rejection{Reason: reason})
 }
 
-// writePortError は、処理の失敗を、ユースケースが記録する口が、返したエラーに、応答する。
-// 記録するのは、応答に直せない拒否だけである。
+// errUnknownReason は、口が、定めていない理由の拒否を返した。
+var errUnknownReason = errors.New("httpapi: 定めていない理由の拒否である")
+
+// writePortError は、口が返したエラーに、応答する。
+//
+// 拒否は、理由に対応する応答にする。ほかのエラーは、すべて、処理の失敗であり(CMN-07)、ユースケースが、記録している。
 func (h *Handler) writePortError(w http.ResponseWriter, r *http.Request, operation string, err error) {
 	var rejection inport.Rejection
-	if errors.As(err, &rejection) {
-		if writeRejection(w, rejection) {
-			return
-		}
-		h.log.Error("定めていない理由の拒否を、受けた", "operation", operation, "source", source(r))
+	if !errors.As(err, &rejection) {
+		writeErrorCode(w, http.StatusInternalServerError, codeInternal)
+		return
 	}
+	if !writeRejection(w, rejection) {
+		h.fail(w, r, operation, errUnknownReason)
+	}
+}
+
+// fail は、ハンドラーの中で起きた失敗を、記録して、応答する(CMN-07)。
+func (h *Handler) fail(w http.ResponseWriter, r *http.Request, operation string, err error) {
+	h.logFailure(r, operation, err)
 	writeErrorCode(w, http.StatusInternalServerError, codeInternal)
 }
 
-// writeError は、口が返したエラーに、応答する。
-//
-// 拒否は、理由に対応する応答にする。ほかのエラーは、すべて、処理の失敗であり(CMN-07)、エラーの文面を、記録に書く。
-// 要求の本体と、取り出した値は、記録に書かない(CMN-04)。
-func (h *Handler) writeError(w http.ResponseWriter, operation string, err error) {
-	var rejection inport.Rejection
-	if errors.As(err, &rejection) && writeRejection(w, rejection) {
-		return
-	}
-	h.log.Error("要求の処理に、失敗した", "operation", operation, "error", err.Error())
-	writeErrorCode(w, http.StatusInternalServerError, codeInternal)
+// logFailure は、ハンドラーの中で起きた失敗を、記録する。要求の本体と、取り出した値は、記録に書かない(CMN-04)。
+func (h *Handler) logFailure(r *http.Request, operation string, err error) {
+	h.log.Error("要求の処理に、失敗した", "operation", operation, "source", source(r), "error", err.Error())
 }
 
 // writeRejection は、拒否の理由に対応する応答を書く。定めていない理由の場合は、書かずに、false を返す。
@@ -189,10 +215,10 @@ func writeErrorJSON(w http.ResponseWriter, status int, out errorJSON) {
 }
 
 // writeJSON は、成功の応答を書く。
-func (h *Handler) writeJSON(w http.ResponseWriter, operation string, v any) {
+func (h *Handler) writeJSON(w http.ResponseWriter, r *http.Request, operation string, v any) {
 	data, err := json.Marshal(v)
 	if err != nil {
-		h.writeError(w, operation, err)
+		h.fail(w, r, operation, err)
 		return
 	}
 	writeBody(w, http.StatusOK, data)

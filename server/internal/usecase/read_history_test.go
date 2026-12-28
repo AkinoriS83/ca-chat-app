@@ -7,7 +7,12 @@ import (
 
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/inport"
+	"github.com/AkinoriS83/ca-chat-app/server/internal/outport"
 )
+
+func (f *fixture) readHistory(in inport.ReadHistoryInput) (inport.ReadHistoryOutput, error) {
+	return NewReadHistory(f.sessions, f.store, f.log, f.clock).Execute(context.Background(), in)
+}
 
 func historyMessages() []domain.Message {
 	conv := domain.RestoreConversationID(convAliceBob)
@@ -23,11 +28,11 @@ func TestReadHistory(t *testing.T) {
 	f := newFixture(t)
 	f.store.historyMsgs, f.store.historyMore = historyMessages(), true
 
-	out, err := NewReadHistory(f.users, f.store).Execute(context.Background(), inport.ReadHistoryInput{Actor: "bob", ConversationID: convAliceBob})
+	out, err := f.readHistory(inport.ReadHistoryInput{Caller: as(bob), ConversationID: convAliceBob})
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantEvents(t, f.events, "Find", "History")
+	wantEvents(t, f.events, "FindSession", "Find", "History")
 	if f.store.historyID.String() != convAliceBob || f.store.historyBefore != nil || f.store.historyLimit != 50 {
 		t.Fatalf("履歴の求め方が違う: id=%s before=%v limit=%d", f.store.historyID, f.store.historyBefore, f.store.historyLimit)
 	}
@@ -44,7 +49,7 @@ func TestReadHistory(t *testing.T) {
 // MSG-15: 続きは、起点の順序を指定して求める。
 func TestReadHistoryBefore(t *testing.T) {
 	f := newFixture(t)
-	out, err := NewReadHistory(f.users, f.store).Execute(context.Background(), inport.ReadHistoryInput{Actor: "alice", ConversationID: convAliceBob, Before: ptr("5")})
+	out, err := f.readHistory(inport.ReadHistoryInput{Caller: as(alice), ConversationID: convAliceBob, Before: ptr("5")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +62,7 @@ func TestReadHistoryBefore(t *testing.T) {
 	}
 }
 
-// MSG-16、MSG-17、AUTH-03 と、判定の順序。
+// MSG-16、MSG-17 と、判定の順序。参加関係による拒否だけを、記録する(CMN-12)。
 func TestReadHistoryRejections(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -66,25 +71,27 @@ func TestReadHistoryRejections(t *testing.T) {
 		reason      inport.Reason
 		events      []string
 	}{
-		{"AUTH-03 名乗りがない", inport.ReadHistoryInput{ConversationID: convAliceBob}, true, inport.ReasonUnknownUser, nil},
-		{"AUTH-03 当たらない利用者", inport.ReadHistoryInput{Actor: "dave", ConversationID: convAliceBob}, true, inport.ReasonUnknownUser, nil},
-		{"AUTH-03 は、MSG-16 より先", inport.ReadHistoryInput{Actor: "dave", ConversationID: "1"}, true, inport.ReasonUnknownUser, nil},
-		{"MSG-16 存在しない会話", inport.ReadHistoryInput{Actor: "alice", ConversationID: convUnknown}, true, inport.ReasonNotFound, []string{"Find"}},
-		{"MSG-16 参加していない会話", inport.ReadHistoryInput{Actor: "alice", ConversationID: convBobCarol}, true, inport.ReasonNotFound, []string{"Find"}},
-		{"MSG-16 形式が正しくない", inport.ReadHistoryInput{Actor: "alice", ConversationID: "1"}, true, inport.ReasonNotFound, nil},
-		{"MSG-16 は、MSG-17 より先", inport.ReadHistoryInput{Actor: "alice", ConversationID: convBobCarol, Before: ptr("x")}, true, inport.ReasonNotFound, []string{"Find"}},
-		{"MSG-17 起点の形式が正しくない", inport.ReadHistoryInput{Actor: "alice", ConversationID: convAliceBob, Before: ptr("x")}, true, inport.ReasonInvalidInput, []string{"Find"}},
-		{"MSG-17 起点が 0", inport.ReadHistoryInput{Actor: "alice", ConversationID: convAliceBob, Before: ptr("0")}, true, inport.ReasonInvalidInput, []string{"Find"}},
-		{"MSG-17 起点が空", inport.ReadHistoryInput{Actor: "alice", ConversationID: convAliceBob, Before: ptr("")}, true, inport.ReasonInvalidInput, []string{"Find"}},
-		{"MSG-17 起点が、その会話にない", inport.ReadHistoryInput{Actor: "alice", ConversationID: convAliceBob, Before: ptr("999")}, false, inport.ReasonInvalidInput, []string{"Find", "History"}},
+		{"MSG-16 存在しない会話", inport.ReadHistoryInput{Caller: as(alice), ConversationID: convUnknown}, true, inport.ReasonNotFound, []string{"Find"}},
+		{"MSG-16 参加していない会話", inport.ReadHistoryInput{Caller: as(alice), ConversationID: convBobCarol}, true, inport.ReasonNotFound, []string{"Find"}},
+		{"MSG-16 形式が正しくない", inport.ReadHistoryInput{Caller: as(alice), ConversationID: "1"}, true, inport.ReasonNotFound, nil},
+		{"MSG-16 は、MSG-17 より先", inport.ReadHistoryInput{Caller: as(alice), ConversationID: convBobCarol, Before: ptr("x")}, true, inport.ReasonNotFound, []string{"Find"}},
+		{"MSG-17 起点の形式が正しくない", inport.ReadHistoryInput{Caller: as(alice), ConversationID: convAliceBob, Before: ptr("x")}, true, inport.ReasonInvalidInput, []string{"Find"}},
+		{"MSG-17 起点が 0", inport.ReadHistoryInput{Caller: as(alice), ConversationID: convAliceBob, Before: ptr("0")}, true, inport.ReasonInvalidInput, []string{"Find"}},
+		{"MSG-17 起点が空", inport.ReadHistoryInput{Caller: as(alice), ConversationID: convAliceBob, Before: ptr("")}, true, inport.ReasonInvalidInput, []string{"Find"}},
+		{"MSG-17 起点が、その会話にない", inport.ReadHistoryInput{Caller: as(alice), ConversationID: convAliceBob, Before: ptr("999")}, false, inport.ReasonInvalidInput, []string{"Find", "History"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.store.historyAnchorFound = tt.anchorFound
-			_, err := NewReadHistory(f.users, f.store).Execute(context.Background(), tt.in)
+			_, err := f.readHistory(tt.in)
 			wantRejection(t, err, tt.reason)
-			wantEvents(t, f.events, tt.events...)
+			wantEvents(t, f.events, append([]string{"FindSession"}, tt.events...)...)
+			if tt.reason == inport.ReasonNotFound {
+				wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventConversationDenied, Operation: "read_history", Source: testSource, Actor: alice})
+			} else {
+				wantRecorded(t, f.log)
+			}
 		})
 	}
 }
@@ -94,13 +101,15 @@ func TestReadHistoryFailure(t *testing.T) {
 	t.Run("会話を引けない", func(t *testing.T) {
 		f := newFixture(t)
 		f.store.findErr = errInjected
-		_, err := NewReadHistory(f.users, f.store).Execute(context.Background(), inport.ReadHistoryInput{Actor: "alice", ConversationID: convAliceBob})
+		_, err := f.readHistory(inport.ReadHistoryInput{Caller: as(alice), ConversationID: convAliceBob})
 		wantFailure(t, err)
+		wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventFailure, Operation: "read_history", Source: testSource, Actor: alice})
 	})
 	t.Run("履歴を引けない", func(t *testing.T) {
 		f := newFixture(t)
 		f.store.historyErr = errInjected
-		_, err := NewReadHistory(f.users, f.store).Execute(context.Background(), inport.ReadHistoryInput{Actor: "alice", ConversationID: convAliceBob})
+		_, err := f.readHistory(inport.ReadHistoryInput{Caller: as(alice), ConversationID: convAliceBob})
 		wantFailure(t, err)
+		wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventFailure, Operation: "read_history", Source: testSource, Actor: alice})
 	})
 }

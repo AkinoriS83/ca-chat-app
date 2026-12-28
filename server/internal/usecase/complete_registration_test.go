@@ -41,7 +41,7 @@ func TestCompleteRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantEvents(t, f.events, "FindApplication", "FindByContact", "CompleteRegistration")
-	got := f.accounts.users[0]
+	got := f.accounts.users[len(f.accounts.users)-1]
 	if got.contact != "new@example.com" || got.user.Handle.String() != "new_user" || got.user.DisplayName.String() != " 新しい 利用者 " || got.secret != fakeHash(validSecret) {
 		t.Errorf("作った利用者が違う: %+v", got)
 	}
@@ -58,7 +58,7 @@ func TestCompleteRegistrationInvalidConfirmation(t *testing.T) {
 		"形式が正しくない":   func(_ *fixture, in *inport.CompleteRegistrationInput) { in.Confirmation = ptr("x") },
 		"当たる申し込みがない": func(_ *fixture, in *inport.CompleteRegistrationInput) { in.Confirmation = ptr(newToken(t, 9).Reveal()) },
 		"期限ちょうど":     func(f *fixture, _ *inport.CompleteRegistrationInput) { f.now = f.now.Add(24 * time.Hour) },
-		"連絡先が登録済み":   func(f *fixture, _ *inport.CompleteRegistrationInput) { f.addUser(t, "new@example.com", bob, "x") },
+		"連絡先が登録済み":   func(f *fixture, _ *inport.CompleteRegistrationInput) { f.addUser(t, "new@example.com", "id-new", "x") },
 	}
 	for name, change := range tests {
 		for _, valid := range []bool{true, false} {

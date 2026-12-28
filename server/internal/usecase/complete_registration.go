@@ -42,7 +42,7 @@ func NewCompleteRegistration(accounts outport.Accounts, hasher outport.SecretHas
 //   - 識別名が使われているかは、保管の操作の結果で決まる。先に引いても、書き込むまでの間に変わりうる。
 func (u *CompleteRegistration) Execute(ctx context.Context, in inport.CompleteRegistrationInput) error {
 	now := u.now()
-	op := operation{log: u.log, name: "complete_registration", at: now, source: in.Source}
+	op := &operation{log: u.log, name: "complete_registration", at: now, source: in.Source}
 
 	if !u.limiter.Allow(now, outport.Limit{Key: "complete:source:" + in.Source, Window: completeWindow, Max: completeMaxBySource}) {
 		op.record(outport.EventRateLimited)

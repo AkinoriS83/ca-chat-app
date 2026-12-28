@@ -19,7 +19,7 @@ func (h *Handler) applyRegistration(w http.ResponseWriter, r *http.Request) {
 		h.writePortError(w, r, operation, err)
 		return
 	}
-	h.writeJSON(w, operation, emptyJSON{})
+	h.writeJSON(w, r, operation, emptyJSON{})
 }
 
 // completeRegistration は、登録の完了を受ける(AUTH-11)。
@@ -41,5 +41,5 @@ func (h *Handler) completeRegistration(w http.ResponseWriter, r *http.Request) {
 		h.writePortError(w, r, operation, err)
 		return
 	}
-	h.writeJSON(w, operation, emptyJSON{})
+	h.writeJSON(w, r, operation, emptyJSON{})
 }

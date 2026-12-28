@@ -8,13 +8,16 @@ import (
 // apiRequests は、/api/ の要求の、それぞれ。状態を変えない要求と、配信の接続を含む。
 func apiRequests() map[string]func() *http.Request {
 	return map[string]func() *http.Request{
-		"登録の申し込み":  func() *http.Request { return request("POST", "/api/registrations", `{}`) },
-		"登録の完了":    func() *http.Request { return request("POST", "/api/users", `{}`) },
-		"会話を求める":   func() *http.Request { return as(request("GET", "/api/conversations?partner=bob", ""), "alice") },
-		"送信":       func() *http.Request { return as(request("POST", "/api/messages", `{"body":"a"}`), "alice") },
-		"履歴":       func() *http.Request { return as(request("GET", "/api/conversations/"+convID+"/messages", ""), "alice") },
-		"配信の接続":    func() *http.Request { return request("GET", "/api/stream?user=alice", "") },
-		"定めていない経路": func() *http.Request { return request("GET", "/api/unknown", "") },
+		"登録の申し込み":     func() *http.Request { return request("POST", "/api/registrations", `{}`) },
+		"登録の完了":       func() *http.Request { return request("POST", "/api/users", `{}`) },
+		"ログイン":        func() *http.Request { return request("POST", "/api/session", `{}`) },
+		"ログアウト":       func() *http.Request { return as(request("DELETE", "/api/session", ""), "alice") },
+		"ログイン状態を確かめる": func() *http.Request { return as(request("GET", "/api/session", ""), "alice") },
+		"会話を求める":      func() *http.Request { return as(request("GET", "/api/conversations?partner=bob", ""), "alice") },
+		"送信":          func() *http.Request { return as(request("POST", "/api/messages", `{"body":"a"}`), "alice") },
+		"履歴":          func() *http.Request { return as(request("GET", "/api/conversations/"+convID+"/messages", ""), "alice") },
+		"配信の接続":       func() *http.Request { return as(request("GET", "/api/stream", ""), "alice") },
+		"定めていない経路":    func() *http.Request { return request("GET", "/api/unknown", "") },
 	}
 }
 
@@ -117,7 +120,40 @@ func TestRejectsCrossOrigin(t *testing.T) {
 	}
 }
 
-// CMN-03: 同じ出所を示す要求と、送信元の情報がない要求(ブラウザでないものからの要求)は、通る。
+// CMN-03: 固定のヘッダーがない要求を、どの経路でも、同じ応答で拒否する。読み取りより先に判定する。値は、見ない。
+// 配信の接続だけは、ヘッダーを要さない。
+func TestRequiresClientHeader(t *testing.T) {
+	requests := apiRequests()
+	requests["読み取れない送信"] = func() *http.Request { return request("POST", "/api/messages", `{`) }
+	requests["読み取れない問い合わせ"] = func() *http.Request { return request("GET", "/api/conversations?partner=%zz", "") }
+	for name, newRequest := range requests {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			r := newRequest()
+			r.Header.Del("X-Chat-Client")
+			r.Header.Set("Sec-Fetch-Site", "same-origin")
+			rec := f.do(r)
+			if name == "配信の接続" {
+				if f.subscribe.callCount() != 1 {
+					t.Errorf("配信の接続が、ヘッダーなしで、通らない: %d", rec.Code)
+				}
+				return
+			}
+			wantError(t, rec, http.StatusForbidden, "forbidden")
+			if f.portCalls() != 0 {
+				t.Errorf("口を呼んだ")
+			}
+		})
+	}
+	f := newFixture(t)
+	r := as(request("GET", "/api/session", ""), "alice")
+	r.Header["X-Chat-Client"] = []string{""}
+	if rec := f.do(r); rec.Code != http.StatusOK {
+		t.Errorf("値が空のヘッダーの要求が、通らない: %d", rec.Code)
+	}
+}
+
+// CMN-03: 同じ出所を示す要求と、送信元の情報がない要求は、固定のヘッダーがあれば、通る。
 func TestAcceptsSameOrigin(t *testing.T) {
 	headers := []struct{ name, site, origin string }{
 		{name: "送信元の情報がない"},

@@ -18,7 +18,6 @@ components:
   pgstore:     { in: internal/adapter/pgstore }
   sqldb:       { in: internal/adapter/pgstore/sqldb/** }
   memdelivery: { in: internal/adapter/memdelivery/** }
-  fixeduser:   { in: internal/adapter/fixeduser/** }
   secrethash:  { in: internal/adapter/secrethash/** }
   smtpnotice:  { in: internal/adapter/smtpnotice/** }
   memlimit:    { in: internal/adapter/memlimit/** }
@@ -41,7 +40,6 @@ deps:
   pgstore:     { mayDependOn: [outport, domain, sqldb] }
   sqldb:       { canUse: [pgx] }
   memdelivery: { mayDependOn: [outport, domain] }
-  fixeduser:   { mayDependOn: [outport, domain] }
   secrethash:  { mayDependOn: [outport, domain], canUse: [argon2] }
   smtpnotice:  { mayDependOn: [outport, domain] }
   memlimit:    { mayDependOn: [outport, domain] }
@@ -49,7 +47,7 @@ deps:
   schedule:    { mayDependOn: [inport] }
   # 組み立ては、import してよいものを、列挙する。問い合わせを発行する口(sqldb)を、どれにも許さない。
   app:         { mayDependOn: [outport, usecase, httpapi, memdelivery, secrethash, memlimit, eventlog, schedule] }
-  main:        { mayDependOn: [app, pgstore, fixeduser, smtpnotice] }
+  main:        { mayDependOn: [app, pgstore, smtpnotice] }
   # websocket は、通しのテストが、配信の接続を開くために使う。テストのファイルだけに許す書き方がないため、
   # テストだけのパッケージに分けて、成果物の起動点(main)と、app には、許さない。
   apptest:     { mayDependOn: [app, pgstore, outport, domain], canUse: [websocket] }

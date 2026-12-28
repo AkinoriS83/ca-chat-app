@@ -7,7 +7,6 @@ package usecase
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/inport"
@@ -17,38 +16,85 @@ import (
 // reject は、拒否のエラーを作る。
 func reject(reason inport.Reason) error { return inport.Rejection{Reason: reason} }
 
-// failure は、処理の失敗のエラーを作る(CMN-07)。文面に、入力の値を含めない(CMN-04)。
-func failure(what string, err error) error {
-	return fmt.Errorf("usecase: %s: %w", what, err)
-}
-
-// resolveActor は、操作する利用者を確かめる(仮実装、AUTH-03)。どの操作も、ほかの判定より先に呼ぶ。
+// authenticate は、伴うログイン状態から、要求を行った利用者を決め、op に入れる(AUTH-02、AUTH-03)。
+// ログイン状態を要する、どの操作も、ほかの判定より先に呼ぶ。
 //
-// 名乗りがない要求と、居ない利用者を名乗る要求を、拒否する。秘密による照合は、行わない(AUTH-02)。
-func resolveActor(users outport.Users, actor string) (domain.UserID, error) {
-	id := domain.UserID(actor)
-	if actor == "" || !users.Exists(id) {
-		return "", reject(inport.ReasonUnknownUser)
+// 資格がない、形式が正しくない、当たるログイン状態がない、期限を過ぎた、のどの場合も、同じ理由で拒否する。
+func authenticate(ctx context.Context, sessions outport.Sessions, op *operation, rawToken string) (domain.Session, error) {
+	session, found, err := findSession(ctx, sessions, rawToken)
+	if err != nil {
+		return domain.Session{}, op.fail("ログイン状態を引けなかった", err)
 	}
-	return id, nil
+	if !found || session.ExpiredAt(op.at) {
+		return domain.Session{}, op.requireLogin()
+	}
+	op.actor = session.User
+	return session, nil
 }
 
-// findJoinedConversation は、識別子の会話を引き、actor が、参加者であることを確かめる(CNV-06)。
+// requireLogin は、ログイン状態による拒否を、記録して、返す(AUTH-03)。
+func (o *operation) requireLogin() error {
+	o.record(outport.EventLoginRequired)
+	return reject(inport.ReasonLoginRequired)
+}
+
+// findSession は、資格に当たるログイン状態を引く。資格がない場合と、形式が正しくない場合は、見つからない。期限は、比べない。
+func findSession(ctx context.Context, sessions outport.Sessions, rawToken string) (session domain.Session, found bool, err error) {
+	token, err := domain.ParseToken(rawToken)
+	if err != nil {
+		return domain.Session{}, false, nil
+	}
+	return sessions.FindSession(ctx, token.Hash())
+}
+
+// findPartner は、識別名から、相手を引く(CNV-02、MSG-05)。完全に一致する識別名だけが、当たる。
 //
-// 形式が正しくない、存在しない、参加者でない、のどの場合も、同じ理由で拒否する。
-func findJoinedConversation(ctx context.Context, store outport.MessageStore, actor domain.UserID, rawID string) (domain.Conversation, error) {
+// 識別名が、AUTH-05 に当たらない場合と、居ない場合は、見つからない(CNV-04、MSG-12)。自分自身は、相手にできない(CNV-03、MSG-11)。
+// 自分自身は、必ず居るため、引いた後に比べても、判定の順(CNV-03、CNV-04)と、結果は、同じである。
+func findPartner(ctx context.Context, accounts outport.Accounts, op *operation, rawHandle string) (domain.User, domain.Pair, error) {
+	handle, err := domain.NewHandle(rawHandle)
+	if err != nil {
+		return domain.User{}, domain.Pair{}, reject(inport.ReasonNotFound)
+	}
+	partner, found, err := accounts.FindByHandle(ctx, handle)
+	if err != nil {
+		return domain.User{}, domain.Pair{}, op.fail("相手を引けなかった", err)
+	}
+	if !found {
+		return domain.User{}, domain.Pair{}, reject(inport.ReasonNotFound)
+	}
+	pair, err := domain.NewPair(op.actor, partner.ID)
+	if err != nil {
+		return domain.User{}, domain.Pair{}, reject(inport.ReasonPartnerIsSelf)
+	}
+	return partner, pair, nil
+}
+
+// findJoinedConversation は、識別子の会話を引き、要求を行った利用者が、参加者であることを確かめる(CNV-06)。
+//
+// 形式が正しくない、存在しない、参加者でない、のどの場合も、記録して、同じ理由で拒否する。
+func findJoinedConversation(ctx context.Context, store outport.MessageStore, op *operation, rawID string) (domain.Conversation, error) {
+	denied := func() (domain.Conversation, error) {
+		op.record(outport.EventConversationDenied)
+		return domain.Conversation{}, reject(inport.ReasonNotFound)
+	}
 	id, err := domain.ParseConversationID(rawID)
 	if err != nil {
-		return domain.Conversation{}, reject(inport.ReasonNotFound)
+		return denied()
 	}
 	conv, found, err := store.Find(ctx, id)
 	if err != nil {
-		return domain.Conversation{}, failure("会話を引けなかった", err)
+		return domain.Conversation{}, op.fail("会話を引けなかった", err)
 	}
-	if !found || !conv.Pair.Includes(actor) {
-		return domain.Conversation{}, reject(inport.ReasonNotFound)
+	if !found || !conv.Pair.Includes(op.actor) {
+		return denied()
 	}
 	return conv, nil
+}
+
+// toProfile は、利用者を、端末へ渡すデータ構造に詰め替える。
+func toProfile(user domain.User) inport.ProfileOutput {
+	return inport.ProfileOutput{ID: string(user.ID), Handle: user.Handle.String(), DisplayName: user.DisplayName.String()}
 }
 
 // toOutput は、ドメインのメッセージを、端末へ渡すデータ構造に詰め替える。

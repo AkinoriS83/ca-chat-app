@@ -8,22 +8,23 @@ import (
 
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/inport"
+	"github.com/AkinoriS83/ca-chat-app/server/internal/outport"
 )
 
 func (f *fixture) sendMessage() *SendMessage {
-	return NewSendMessage(f.users, f.store, f.delivery, f.clock)
+	return NewSendMessage(f.sessions, f.accounts, f.store, f.delivery, f.log, f.clock)
 }
 
 // MSG-05、MSG-06: 相手を指定する形。保管の後に、会話の2人へ届ける(MSG-13)。
 func TestSendMessageToPartner(t *testing.T) {
 	f := newFixture(t)
 	out, err := f.sendMessage().Execute(context.Background(), inport.SendMessageInput{
-		Actor: "alice", Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr("  こんにちは\n"),
+		Caller: as(alice), Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr("  こんにちは\n"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantEvents(t, f.events, "Save", "Deliver")
+	wantEvents(t, f.events, "FindSession", "FindByHandle", "Save", "Deliver")
 	if f.store.savedPair != mustPair(t, alice, bob) {
 		t.Fatalf("保管の、2人の組が違う")
 	}
@@ -32,11 +33,15 @@ func TestSendMessageToPartner(t *testing.T) {
 		t.Fatalf("保管する内容が違う: %+v", draft)
 	}
 	wantRecipients(t, f.delivery.deliveredTo, alice, bob)
+	// MSG-13: 届ける内容に、会話の参加者が入る。
+	if want := (domain.Conversation{ID: domain.RestoreConversationID(convAliceBob), Pair: mustPair(t, alice, bob)}); f.delivery.deliveredConv != want {
+		t.Fatalf("届ける会話が違う: %+v", f.delivery.deliveredConv)
+	}
 	// 完了と、配信には、保管が返したメッセージを使う。
 	if want := toOutput(f.delivery.deliveredMsg); out != want {
 		t.Fatalf("完了と、配信の内容が違う: got %+v, want %+v", out, want)
 	}
-	if out.ConversationID != convAliceBob || out.Position != 1 || out.Sender != "alice" || out.Body != "  こんにちは\n" {
+	if out.ConversationID != convAliceBob || out.Position != 1 || out.Sender != string(alice) || out.Body != "  こんにちは\n" {
 		t.Fatalf("完了の内容が違う: %+v", out)
 	}
 }
@@ -45,12 +50,12 @@ func TestSendMessageToPartner(t *testing.T) {
 func TestSendMessageToConversation(t *testing.T) {
 	f := newFixture(t)
 	_, err := f.sendMessage().Execute(context.Background(), inport.SendMessageInput{
-		Actor: "carol", ConversationID: ptr(convBobCarol), SendID: ptr(sendID1), Body: ptr("a"),
+		Caller: as(carol), ConversationID: ptr(convBobCarol), SendID: ptr(sendID1), Body: ptr("a"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantEvents(t, f.events, "Find", "Save", "Deliver")
+	wantEvents(t, f.events, "FindSession", "Find", "Save", "Deliver")
 	if f.store.savedPair != mustPair(t, bob, carol) {
 		t.Fatalf("保管の、2人の組が違う")
 	}
@@ -64,7 +69,7 @@ func TestSendMessageToConversation(t *testing.T) {
 func TestSendMessageTakesTimeOnce(t *testing.T) {
 	f := newFixture(t)
 	out, err := f.sendMessage().Execute(context.Background(), inport.SendMessageInput{
-		Actor: "alice", Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr("a"),
+		Caller: as(alice), Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr("a"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -85,8 +90,8 @@ func TestSendMessageTakesTimeOnce(t *testing.T) {
 // MSG-07: 時刻は、拒否する要求でも、手順の最初に取る(判定に、時間が掛かっても、受け付けた時点になる)。
 func TestSendMessageTakesTimeBeforeChecks(t *testing.T) {
 	f := newFixture(t)
-	_, err := f.sendMessage().Execute(context.Background(), inport.SendMessageInput{Actor: "dave"})
-	wantRejection(t, err, inport.ReasonUnknownUser)
+	_, err := f.sendMessage().Execute(context.Background(), inport.SendMessageInput{})
+	wantRejection(t, err, inport.ReasonLoginRequired)
 	if f.nowCalls != 1 {
 		t.Fatalf("時刻を取った回数: got %d, want 1", f.nowCalls)
 	}
@@ -106,12 +111,12 @@ func TestSendMessageDuplicate(t *testing.T) {
 
 	// 会話、相手、本文が、先の要求と異なっていても、同じ送信として扱う。判定は、保管の操作が行う。
 	out, err := f.sendMessage().Execute(context.Background(), inport.SendMessageInput{
-		Actor: "bob", Partner: ptr("alice"), SendID: ptr(sendID1), Body: ptr("変えた本文"),
+		Caller: as(bob), Partner: ptr("alice"), SendID: ptr(sendID1), Body: ptr("変えた本文"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantEvents(t, f.events, "Save")
+	wantEvents(t, f.events, "FindSession", "FindByHandle", "Save")
 	if out != toOutput(first) {
 		t.Fatalf("最初に保管したメッセージを、返していない: %+v", out)
 	}
@@ -122,10 +127,11 @@ func TestSendMessageSaveFailure(t *testing.T) {
 	f := newFixture(t)
 	f.store.saveErr = errInjected
 	_, err := f.sendMessage().Execute(context.Background(), inport.SendMessageInput{
-		Actor: "alice", Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr("a"),
+		Caller: as(alice), Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr("a"),
 	})
 	wantFailure(t, err)
-	wantEvents(t, f.events, "Save")
+	wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventFailure, Operation: "send_message", Source: testSource, Actor: alice})
+	wantEvents(t, f.events, "FindSession", "FindByHandle", "Save")
 }
 
 // CMN-07: 会話を引けなかった場合も、処理の失敗を返す。
@@ -133,13 +139,14 @@ func TestSendMessageFindFailure(t *testing.T) {
 	f := newFixture(t)
 	f.store.findErr = errInjected
 	_, err := f.sendMessage().Execute(context.Background(), inport.SendMessageInput{
-		Actor: "alice", ConversationID: ptr(convAliceBob), SendID: ptr(sendID1), Body: ptr("a"),
+		Caller: as(alice), ConversationID: ptr(convAliceBob), SendID: ptr(sendID1), Body: ptr("a"),
 	})
 	wantFailure(t, err)
-	wantEvents(t, f.events, "Find")
+	wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventFailure, Operation: "send_message", Source: testSource, Actor: alice})
+	wantEvents(t, f.events, "FindSession", "Find")
 }
 
-// MSG-09〜12、AUTH-03 と、判定の順序。拒否した要求は、保管も、配信も、しない。
+// MSG-09〜12 と、判定の順序。拒否した要求は、保管も、配信も、しない。参加関係による拒否だけを、記録する(CMN-12)。
 func TestSendMessageRejections(t *testing.T) {
 	tooLong := strings.Repeat("a", 2001)
 	tests := []struct {
@@ -148,43 +155,44 @@ func TestSendMessageRejections(t *testing.T) {
 		reason inport.Reason
 		events []string
 	}{
-		// AUTH-03
-		{"AUTH-03 名乗りがない", inport.SendMessageInput{Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonUnknownUser, nil},
-		{"AUTH-03 当たらない利用者", inport.SendMessageInput{Actor: "dave", Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonUnknownUser, nil},
-		{"AUTH-03 は、MSG-09 より先", inport.SendMessageInput{Actor: "dave", Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr("")}, inport.ReasonUnknownUser, nil},
-		{"AUTH-03 は、MSG-10 より先", inport.SendMessageInput{Actor: "dave"}, inport.ReasonUnknownUser, nil},
 		// MSG-09
-		{"MSG-09 使えない文字(MSG-01)", inport.SendMessageInput{Actor: "alice", Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr("a\xff")}, inport.ReasonBodyInvalidChar, nil},
-		{"MSG-09 長すぎる(MSG-02)", inport.SendMessageInput{Actor: "alice", Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr(tooLong)}, inport.ReasonBodyTooLong, nil},
-		{"MSG-09 使えない文字(MSG-03)", inport.SendMessageInput{Actor: "alice", Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr("a\rb")}, inport.ReasonBodyInvalidChar, nil},
-		{"MSG-09 空(MSG-04)。長さが 0 の本文は、MSG-10 ではない", inport.SendMessageInput{Actor: "alice", Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr("")}, inport.ReasonBodyEmpty, nil},
-		{"MSG-09 は、MSG-10 より先", inport.SendMessageInput{Actor: "alice", Body: ptr(" ")}, inport.ReasonBodyEmpty, nil},
+		{"MSG-09 使えない文字(MSG-01)", inport.SendMessageInput{Caller: as(alice), Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr("a\xff")}, inport.ReasonBodyInvalidChar, nil},
+		{"MSG-09 長すぎる(MSG-02)", inport.SendMessageInput{Caller: as(alice), Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr(tooLong)}, inport.ReasonBodyTooLong, nil},
+		{"MSG-09 使えない文字(MSG-03)", inport.SendMessageInput{Caller: as(alice), Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr("a\rb")}, inport.ReasonBodyInvalidChar, nil},
+		{"MSG-09 空(MSG-04)。長さが 0 の本文は、MSG-10 ではない", inport.SendMessageInput{Caller: as(alice), Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr("")}, inport.ReasonBodyEmpty, nil},
+		{"MSG-09 は、MSG-10 より先", inport.SendMessageInput{Caller: as(alice), Body: ptr(" ")}, inport.ReasonBodyEmpty, nil},
 		// MSG-10
-		{"MSG-10 会話と相手の、両方", inport.SendMessageInput{Actor: "alice", ConversationID: ptr(convAliceBob), Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonInvalidInput, nil},
-		{"MSG-10 会話も相手も、ない", inport.SendMessageInput{Actor: "alice", SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonInvalidInput, nil},
-		{"MSG-10 本文がない", inport.SendMessageInput{Actor: "alice", Partner: ptr("bob"), SendID: ptr(sendID1)}, inport.ReasonInvalidInput, nil},
-		{"MSG-10 送信の識別子がない", inport.SendMessageInput{Actor: "alice", Partner: ptr("bob"), Body: ptr("a")}, inport.ReasonInvalidInput, nil},
-		{"MSG-10 送信の識別子の形式が正しくない", inport.SendMessageInput{Actor: "alice", Partner: ptr("bob"), SendID: ptr("1"), Body: ptr("a")}, inport.ReasonInvalidInput, nil},
-		{"MSG-10 送信の識別子が大文字", inport.SendMessageInput{Actor: "alice", Partner: ptr("bob"), SendID: ptr(strings.ToUpper(sendID1)), Body: ptr("a")}, inport.ReasonInvalidInput, nil},
-		{"MSG-10 は、MSG-11 より先", inport.SendMessageInput{Actor: "alice", Partner: ptr("alice"), Body: ptr("a")}, inport.ReasonInvalidInput, nil},
-		{"MSG-10 は、MSG-12 より先(会話)", inport.SendMessageInput{Actor: "alice", ConversationID: ptr(convUnknown), SendID: ptr("1"), Body: ptr("a")}, inport.ReasonInvalidInput, nil},
-		{"MSG-10 は、MSG-12 より先(相手)", inport.SendMessageInput{Actor: "alice", Partner: ptr("dave"), SendID: ptr("1"), Body: ptr("a")}, inport.ReasonInvalidInput, nil},
+		{"MSG-10 会話と相手の、両方", inport.SendMessageInput{Caller: as(alice), ConversationID: ptr(convAliceBob), Partner: ptr("bob"), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonInvalidInput, nil},
+		{"MSG-10 会話も相手も、ない", inport.SendMessageInput{Caller: as(alice), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonInvalidInput, nil},
+		{"MSG-10 本文がない", inport.SendMessageInput{Caller: as(alice), Partner: ptr("bob"), SendID: ptr(sendID1)}, inport.ReasonInvalidInput, nil},
+		{"MSG-10 送信の識別子がない", inport.SendMessageInput{Caller: as(alice), Partner: ptr("bob"), Body: ptr("a")}, inport.ReasonInvalidInput, nil},
+		{"MSG-10 送信の識別子の形式が正しくない", inport.SendMessageInput{Caller: as(alice), Partner: ptr("bob"), SendID: ptr("1"), Body: ptr("a")}, inport.ReasonInvalidInput, nil},
+		{"MSG-10 送信の識別子が大文字", inport.SendMessageInput{Caller: as(alice), Partner: ptr("bob"), SendID: ptr(strings.ToUpper(sendID1)), Body: ptr("a")}, inport.ReasonInvalidInput, nil},
+		{"MSG-10 は、MSG-11 より先", inport.SendMessageInput{Caller: as(alice), Partner: ptr("alice"), Body: ptr("a")}, inport.ReasonInvalidInput, nil},
+		{"MSG-10 は、MSG-12 より先(会話)", inport.SendMessageInput{Caller: as(alice), ConversationID: ptr(convUnknown), SendID: ptr("1"), Body: ptr("a")}, inport.ReasonInvalidInput, nil},
+		{"MSG-10 は、MSG-12 より先(相手)", inport.SendMessageInput{Caller: as(alice), Partner: ptr("dave"), SendID: ptr("1"), Body: ptr("a")}, inport.ReasonInvalidInput, nil},
 		// MSG-11
-		{"MSG-11 相手が、自分自身", inport.SendMessageInput{Actor: "alice", Partner: ptr("alice"), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonPartnerIsSelf, nil},
+		{"MSG-11 相手が、自分自身", inport.SendMessageInput{Caller: as(alice), Partner: ptr("alice"), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonPartnerIsSelf, []string{"FindByHandle"}},
 		// MSG-12
-		{"MSG-12 当たらない相手", inport.SendMessageInput{Actor: "alice", Partner: ptr("dave"), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonNotFound, nil},
-		{"MSG-12 空の相手", inport.SendMessageInput{Actor: "alice", Partner: ptr(""), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonNotFound, nil},
-		{"MSG-12 存在しない会話", inport.SendMessageInput{Actor: "alice", ConversationID: ptr(convUnknown), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonNotFound, []string{"Find"}},
-		{"MSG-12 参加していない会話", inport.SendMessageInput{Actor: "alice", ConversationID: ptr(convBobCarol), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonNotFound, []string{"Find"}},
-		{"MSG-12 会話の識別子の形式が正しくない", inport.SendMessageInput{Actor: "alice", ConversationID: ptr("1"), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonNotFound, nil},
-		{"MSG-12 空の、会話の識別子", inport.SendMessageInput{Actor: "alice", ConversationID: ptr(""), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonNotFound, nil},
+		{"MSG-12 当たらない相手", inport.SendMessageInput{Caller: as(alice), Partner: ptr("dave"), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonNotFound, []string{"FindByHandle"}},
+		{"MSG-12 相手を、利用者を識別する値で指定", inport.SendMessageInput{Caller: as(alice), Partner: ptr(string(bob)), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonNotFound, nil},
+		{"MSG-12 空の相手", inport.SendMessageInput{Caller: as(alice), Partner: ptr(""), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonNotFound, nil},
+		{"MSG-12 存在しない会話", inport.SendMessageInput{Caller: as(alice), ConversationID: ptr(convUnknown), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonNotFound, []string{"Find"}},
+		{"MSG-12 参加していない会話", inport.SendMessageInput{Caller: as(alice), ConversationID: ptr(convBobCarol), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonNotFound, []string{"Find"}},
+		{"MSG-12 会話の識別子の形式が正しくない", inport.SendMessageInput{Caller: as(alice), ConversationID: ptr("1"), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonNotFound, nil},
+		{"MSG-12 空の、会話の識別子", inport.SendMessageInput{Caller: as(alice), ConversationID: ptr(""), SendID: ptr(sendID1), Body: ptr("a")}, inport.ReasonNotFound, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
 			_, err := f.sendMessage().Execute(context.Background(), tt.in)
 			wantRejection(t, err, tt.reason)
-			wantEvents(t, f.events, tt.events...)
+			wantEvents(t, f.events, append([]string{"FindSession"}, tt.events...)...)
+			if tt.reason == inport.ReasonNotFound && tt.in.ConversationID != nil {
+				wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventConversationDenied, Operation: "send_message", Source: testSource, Actor: alice})
+			} else {
+				wantRecorded(t, f.log)
+			}
 		})
 	}
 }
@@ -193,10 +201,10 @@ func TestSendMessageRejections(t *testing.T) {
 func TestSendMessageNotFoundIsIndistinguishable(t *testing.T) {
 	var errs []error
 	for _, in := range []inport.SendMessageInput{
-		{Actor: "alice", ConversationID: ptr(convUnknown), SendID: ptr(sendID1), Body: ptr("a")},
-		{Actor: "alice", ConversationID: ptr(convBobCarol), SendID: ptr(sendID1), Body: ptr("a")},
-		{Actor: "alice", ConversationID: ptr("1"), SendID: ptr(sendID1), Body: ptr("a")},
-		{Actor: "alice", Partner: ptr("dave"), SendID: ptr(sendID1), Body: ptr("a")},
+		{Caller: as(alice), ConversationID: ptr(convUnknown), SendID: ptr(sendID1), Body: ptr("a")},
+		{Caller: as(alice), ConversationID: ptr(convBobCarol), SendID: ptr(sendID1), Body: ptr("a")},
+		{Caller: as(alice), ConversationID: ptr("1"), SendID: ptr(sendID1), Body: ptr("a")},
+		{Caller: as(alice), Partner: ptr("dave"), SendID: ptr(sendID1), Body: ptr("a")},
 	} {
 		f := newFixture(t)
 		_, err := f.sendMessage().Execute(context.Background(), in)

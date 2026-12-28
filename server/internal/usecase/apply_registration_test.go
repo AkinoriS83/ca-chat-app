@@ -24,7 +24,7 @@ func (f *fixture) addUser(t *testing.T, contact string, id domain.UserID, secret
 	f.accounts.users = append(f.accounts.users, account{
 		contact: contact,
 		user: domain.User{
-			ID: id, Handle: domain.RestoreHandle(string(id)), DisplayName: domain.RestoreDisplayName("表示名 " + string(id)),
+			ID: id, Handle: domain.RestoreHandle(handleOf(id)), DisplayName: domain.RestoreDisplayName("表示名 " + handleOf(id)),
 		},
 		secret: fakeHash(secret),
 	})
@@ -64,7 +64,6 @@ func TestApplyRegistration(t *testing.T) {
 // AUTH-08、AUTH-09: 登録済みの連絡先では、申し込みを作らず、登録済みの案内だけを送る。結果は、登録済みでない場合と、同じである。
 func TestApplyRegistrationAlreadyRegistered(t *testing.T) {
 	f := newFixture(t)
-	f.addUser(t, "alice@example.com", alice, "x")
 	if err := f.apply(testSource, ptr("ALICE@example.com")); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +138,7 @@ func TestApplyRegistrationLimitBySource(t *testing.T) {
 
 // AUTH-08、CMN-07: 案内を送れなかった場合を含む、処理の失敗。記録して、返す。
 func TestApplyRegistrationFailures(t *testing.T) {
-	registered := func(f *fixture) { f.addUser(t, "new@example.com", alice, "x") }
+	registered := func(f *fixture) { f.addUser(t, "new@example.com", "id-new", "x") }
 	for name, tt := range map[string]struct {
 		inject func(f *fixture)
 		events []string

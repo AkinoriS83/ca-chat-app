@@ -10,27 +10,29 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/inport"
 )
 
-// CNV-02: 会話を求める。名乗りは、ヘッダーから、相手は、問い合わせの引数から取り出す。
+// CNV-02: 会話を求める。資格は、Cookie から、相手は、問い合わせの引数から取り出す。
 func TestFindConversation(t *testing.T) {
 	f := newFixture(t)
-	f.find.out = inport.FindConversationOutput{Established: true, ConversationID: convID}
+	partner := inport.ProfileOutput{ID: "id-bob", Handle: "bob", DisplayName: "<b>ボブ"}
+	const partnerJSON = `{"id":"id-bob","handle":"bob","displayName":"<b>ボブ"}`
+	f.find.out = inport.FindConversationOutput{Partner: partner, Established: true, ConversationID: convID}
 	rec := f.do(as(request("GET", "/api/conversations?partner=bob", ""), "alice"))
-	wantJSON(t, rec, http.StatusOK, `{"conversationId":"`+convID+`"}`)
-	if f.find.in != (inport.FindConversationInput{Actor: "alice", Partner: "bob"}) {
+	wantJSON(t, rec, http.StatusOK, `{"partner":`+partnerJSON+`,"conversationId":"`+convID+`"}`)
+	if f.find.in != (inport.FindConversationInput{Caller: callerOf("alice"), Partner: "bob"}) {
 		t.Errorf("入力が違う: %+v", f.find.in)
 	}
 
 	// 成立していない場合は、null を返す(拒否ではない)。
-	f.find.out = inport.FindConversationOutput{}
+	f.find.out = inport.FindConversationOutput{Partner: partner}
 	rec = f.do(as(request("GET", "/api/conversations?partner=%E3%83%9C%E3%83%96", ""), "alice"))
-	wantJSON(t, rec, http.StatusOK, `{"conversationId":null}`)
+	wantJSON(t, rec, http.StatusOK, `{"partner":`+partnerJSON+`,"conversationId":null}`)
 	if f.find.in.Partner != "ボブ" {
 		t.Errorf("相手が違う: %q", f.find.in.Partner)
 	}
 
-	// 名乗りと、相手の指定がない要求も、判定せずに、口へ渡す。
+	// 資格と、相手の指定がない要求も、判定せずに、口へ渡す。
 	f.do(request("GET", "/api/conversations", ""))
-	if f.find.calls != 3 || f.find.in != (inport.FindConversationInput{}) {
+	if f.find.calls != 3 || f.find.in != (inport.FindConversationInput{Caller: callerOf("")}) {
 		t.Errorf("指定がない要求の入力が違う: %d回 %+v", f.find.calls, f.find.in)
 	}
 }
@@ -46,15 +48,15 @@ func TestSendMessage(t *testing.T) {
 		SentAt: time.Date(2026, 12, 27, 21, 30, 45, 120000000, time.FixedZone("JST", 9*60*60)),
 		Body:   "こんにちは\n<b>&\"😀",
 	}
-	body := `{"conversationId":"` + convID + `","partnerId":"bob","sendId":"` + sendID + `","body":"  こんにちは\n"}`
+	body := `{"conversationId":"` + convID + `","partner":"bob","sendId":"` + sendID + `","body":"  こんにちは\n"}`
 	rec := f.do(as(request("POST", "/api/messages", body), "alice"))
 	wantJSON(t, rec, http.StatusOK,
 		`{"conversationId":"`+convID+`","position":12,"senderId":"alice","sentAt":"2026-12-27T12:30:45.120Z","body":"こんにちは\n<b>&\"😀"}`)
-	if f.send.in.Actor != "alice" {
-		t.Errorf("名乗りが違う: %q", f.send.in.Actor)
+	if f.send.in.Caller != callerOf("alice") {
+		t.Errorf("要求に伴うものが違う: %+v", f.send.in.Caller)
 	}
 	wantPtr(t, "conversationId", f.send.in.ConversationID, ptr(convID))
-	wantPtr(t, "partnerId", f.send.in.Partner, ptr("bob"))
+	wantPtr(t, "partner", f.send.in.Partner, ptr("bob"))
 	wantPtr(t, "sendId", f.send.in.SendID, ptr(sendID))
 	wantPtr(t, "body", f.send.in.Body, ptr("  こんにちは\n"))
 
@@ -63,9 +65,9 @@ func TestSendMessage(t *testing.T) {
 		conversationID, partner, sendID, text *string
 	}{
 		{name: "項目がない", body: `{}`},
-		{name: "値が null", body: `{"conversationId":null,"partnerId":null,"sendId":null,"body":null}`},
+		{name: "値が null", body: `{"conversationId":null,"partner":null,"sendId":null,"body":null}`},
 		{name: "本体が null", body: `null`},
-		{name: "長さが 0 の値", body: `{"conversationId":"","partnerId":"","sendId":"","body":""}`,
+		{name: "長さが 0 の値", body: `{"conversationId":"","partner":"","sendId":"","body":""}`,
 			conversationID: ptr(""), partner: ptr(""), sendID: ptr(""), text: ptr("")},
 		{name: "形式が正しくない値", body: `{"conversationId":"x","sendId":"y","body":"\u0000"}`,
 			conversationID: ptr("x"), sendID: ptr("y"), text: ptr("\x00")},
@@ -81,7 +83,7 @@ func TestSendMessage(t *testing.T) {
 				t.Fatalf("口へ渡していない: 状態コード %d、呼び出し %d回", rec.Code, f.send.calls)
 			}
 			wantPtr(t, "conversationId", f.send.in.ConversationID, c.conversationID)
-			wantPtr(t, "partnerId", f.send.in.Partner, c.partner)
+			wantPtr(t, "partner", f.send.in.Partner, c.partner)
 			wantPtr(t, "sendId", f.send.in.SendID, c.sendID)
 			wantPtr(t, "body", f.send.in.Body, c.text)
 		})
@@ -114,7 +116,7 @@ func TestReadHistory(t *testing.T) {
 		`{"conversationId":"`+convID+`","position":1,"senderId":"alice","sentAt":"2026-12-27T12:00:00.005Z","body":"1件目"},`+
 		`{"conversationId":"`+convID+`","position":2,"senderId":"bob","sentAt":"2026-12-27T12:00:01.005Z","body":"2件目"}`+
 		`],"hasMore":true}`)
-	if f.history.in.Actor != "bob" || f.history.in.ConversationID != convID {
+	if f.history.in.Caller != callerOf("bob") || f.history.in.ConversationID != convID {
 		t.Errorf("入力が違う: %+v", f.history.in)
 	}
 	wantPtr(t, "before", f.history.in.Before, ptr("51"))
@@ -149,6 +151,10 @@ func TestUnknownAPIPath(t *testing.T) {
 		{"GET", "/api/conversations/" + convID + "/messages/1"},
 		{"POST", "/api/stream"},
 		{"GET", "/api/stream/x"},
+		{"GET", "/api/registrations"},
+		{"GET", "/api/users"},
+		{"PUT", "/api/session"},
+		{"GET", "/api/session/x"},
 	} {
 		rec := f.do(as(request(c.method, c.target, ""), "alice"))
 		t.Run(c.method+" "+c.target, func(t *testing.T) { wantError(t, rec, http.StatusNotFound, "not_found") })
@@ -167,7 +173,8 @@ func TestRejectionResponses(t *testing.T) {
 	}{
 		{inport.ReasonCrossOrigin, 403, "forbidden"},
 		{inport.ReasonUnreadable, 400, "unreadable"},
-		{inport.ReasonUnknownUser, 401, "unknown_user"},
+		{inport.ReasonLoginRequired, 401, "login_required"},
+		{inport.ReasonRateLimited, 429, "rate_limited"},
 		{inport.ReasonBodyInvalidChar, 422, "body_invalid_char"},
 		{inport.ReasonBodyTooLong, 422, "body_too_long"},
 		{inport.ReasonBodyEmpty, 422, "body_empty"},
@@ -184,7 +191,7 @@ func TestRejectionResponses(t *testing.T) {
 			wantError(t, f.do(as(request("GET", "/api/conversations?partner=bob", ""), "alice")), c.status, c.code)
 			wantError(t, f.do(as(request("POST", "/api/messages", `{}`), "alice")), c.status, c.code)
 			wantError(t, f.do(as(request("GET", "/api/conversations/"+convID+"/messages", ""), "alice")), c.status, c.code)
-			wantError(t, f.do(request("GET", "/api/stream?user=alice", "")), c.status, c.code)
+			wantError(t, f.do(as(request("GET", "/api/stream", ""), "alice")), c.status, c.code)
 			if got := f.log.String(); got != "" {
 				t.Errorf("拒否を、記録に書いた: %s", got)
 			}
@@ -192,31 +199,47 @@ func TestRejectionResponses(t *testing.T) {
 	}
 }
 
-// CMN-07、CMN-02、CMN-04: 処理の失敗は、符号だけの応答にし、エラーの文面を、記録に書く。
-// 要求の本体と、取り出した値は、記録に書かない。
+// CMN-07、CMN-02、CMN-12: 処理の失敗は、符号だけの応答にする。ユースケースが記録しているため、もう1度、記録しない。
 func TestFailureResponses(t *testing.T) {
-	const secret = "記録に書かない文字列"
-	for _, err := range []error{
-		errInjected,
-		fmt.Errorf("usecase: 保管できなかった: %w", errInjected),
-		// 定めていない理由の拒否は、処理の失敗として扱う。
-		inport.Rejection{Reason: 0},
-		inport.Rejection{Reason: 999},
-	} {
-		f := newFixture(t)
-		f.find.err, f.send.err, f.history.err, f.subscribe.err = err, err, err, err
-		wantError(t, f.do(as(request("GET", "/api/conversations?partner="+secret, ""), secret)), 500, "internal")
-		wantError(t, f.do(as(request("POST", "/api/messages", `{"body":"`+secret+`","sendId":"`+secret+`"}`), secret)), 500, "internal")
-		wantError(t, f.do(as(request("GET", "/api/conversations/"+secret+"/messages?before="+secret, ""), secret)), 500, "internal")
-		wantError(t, f.do(request("GET", "/api/stream?user="+secret, "")), 500, "internal")
+	f := newFixture(t)
+	err := fmt.Errorf("usecase: 保管できなかった: %w", errInjected)
+	f.find.err, f.send.err, f.history.err, f.subscribe.err = err, err, err, err
+	for _, r := range conversationRequests("bob") {
+		wantError(t, f.do(r), http.StatusInternalServerError, "internal")
+	}
+	if got := f.log.String(); got != "" {
+		t.Errorf("ユースケースが記録した失敗を、もう1度、記録に書いた: %s", got)
+	}
+}
 
+// CMN-12、CMN-04: 定めていない理由の拒否は、ハンドラーの中で起きた失敗であり、送信元とともに、記録に書く。
+// 要求の本体と、取り出した値は、書かない。
+func TestUnknownReasonIsFailure(t *testing.T) {
+	const secret = "secretvalue"
+	for _, reason := range []inport.Reason{0, 999} {
+		f := newFixture(t)
+		err := inport.Rejection{Reason: reason}
+		f.find.err, f.send.err, f.history.err, f.subscribe.err = err, err, err, err
+		for _, r := range conversationRequests(secret) {
+			wantError(t, f.do(r), http.StatusInternalServerError, "internal")
+		}
 		log := f.log.String()
-		if got := strings.Count(log, err.Error()); got != 4 {
-			t.Errorf("エラーの文面を、記録に書いた回数が違う: got %d, want 4\n%s", got, log)
+		if strings.Count(log, "\n") != 4 || strings.Count(log, "source="+testSource) != 4 {
+			t.Errorf("記録が違う:\n%s", log)
 		}
 		if strings.Contains(log, secret) {
 			t.Errorf("要求の本体か、取り出した値を、記録に書いた:\n%s", log)
 		}
+	}
+}
+
+// conversationRequests は、会話に関わる要求の、それぞれ。どの項目にも、value を入れる。
+func conversationRequests(value string) []*http.Request {
+	return []*http.Request{
+		as(request("GET", "/api/conversations?partner="+value, ""), value),
+		as(request("POST", "/api/messages", `{"body":"`+value+`","sendId":"`+value+`"}`), value),
+		as(request("GET", "/api/conversations/"+value+"/messages?before="+value, ""), value),
+		as(request("GET", "/api/stream?x="+value, ""), value),
 	}
 }
 

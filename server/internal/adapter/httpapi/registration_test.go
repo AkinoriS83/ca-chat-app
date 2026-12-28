@@ -63,8 +63,8 @@ func TestCompleteRegistration(t *testing.T) {
 }
 
 // CMN-10: 読み取れない本体。正しくない文字の並びは、どの項目でも、読み取れない要求である。
-func TestUnreadableRegistration(t *testing.T) {
-	for _, target := range []string{"/api/registrations", "/api/users"} {
+func TestUnreadableBody(t *testing.T) {
+	for _, target := range []string{"/api/registrations", "/api/users", "/api/session"} {
 		for name, body := range map[string]string{
 			"本体がない":           ``,
 			"途中で終わる":          `{"contact":"a"`,

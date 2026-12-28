@@ -31,12 +31,12 @@ func jsonBody(t *testing.T, fields map[string]string) string {
 
 func (e *env) apply(contact string) response {
 	e.t.Helper()
-	return e.do("POST", "/api/registrations", "", jsonBody(e.t, map[string]string{"contact": contact}))
+	return e.do("POST", "/api/registrations", nobody, jsonBody(e.t, map[string]string{"contact": contact}))
 }
 
 func (e *env) complete(confirmation, handle, name, secret string) response {
 	e.t.Helper()
-	return e.do("POST", "/api/users", "", jsonBody(e.t, map[string]string{
+	return e.do("POST", "/api/users", nobody, jsonBody(e.t, map[string]string{
 		"confirmation": confirmation, "handle": handle, "displayName": name, "secret": secret,
 	}))
 }
@@ -89,6 +89,10 @@ func TestRegistration(t *testing.T) {
 	}
 	if user.Handle.String() != handle || user.DisplayName.String() != "<b>名前</b>" {
 		t.Errorf("利用者が違う")
+	}
+	// 登録の完了によっては、ログイン状態を与えない。
+	if _, header := e.send("POST", "/api/users", nobody, `{}`, http.Header{"X-Chat-Client": {"1"}}); len(header.Values("Set-Cookie")) != 0 {
+		t.Errorf("登録の完了の要求で、Cookie を設定した")
 	}
 	// AUTH-18: 保管する値に、秘密が、そのままの形でない。
 	if s := stored.String(); strings.Contains(s, testSecret) || !strings.HasPrefix(s, "$argon2id$") {
@@ -150,7 +154,7 @@ func TestConfirmationInvalidResponsesAreIdentical(t *testing.T) {
 		"連絡先が、登録済み": jsonBody(t, map[string]string{"confirmation": registered}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			wantError(t, e.do("POST", "/api/users", "", body), http.StatusUnprocessableEntity, "confirmation_invalid")
+			wantError(t, e.do("POST", "/api/users", nobody, body), http.StatusUnprocessableEntity, "confirmation_invalid")
 		})
 	}
 }
@@ -214,10 +218,10 @@ func TestRegistrationLimits(t *testing.T) {
 	confirmation := strings.TrimPrefix(e.notifier.last(t, contact).link, "http://localhost:8080/#confirm=")
 
 	for range 19 {
-		wantError(t, e.do("POST", "/api/users", "", `{}`), http.StatusUnprocessableEntity, "confirmation_invalid")
+		wantError(t, e.do("POST", "/api/users", nobody, `{}`), http.StatusUnprocessableEntity, "confirmation_invalid")
 	}
 	wantOK(t, e.complete(confirmation, newHandle(t), "名前", testSecret), `{}`)
-	wantError(t, e.do("POST", "/api/users", "", `{}`), http.StatusTooManyRequests, "rate_limited")
+	wantError(t, e.do("POST", "/api/users", nobody, `{}`), http.StatusTooManyRequests, "rate_limited")
 
 	log := e.log.String()
 	if strings.Count(log, "msg=rate_limited") != 2 || strings.Count(log, "\n") != 2 || strings.Count(log, "source=127.0.0.1") != 2 {
