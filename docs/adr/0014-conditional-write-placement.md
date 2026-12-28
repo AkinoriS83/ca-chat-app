@@ -1,6 +1,6 @@
 # ADR-0014 判定と書き込みを、ともに行う操作の置き場所
 
-- **状態**: active
+- **状態**: frozen
 - **作成日付**: 2026-12-28
 - **スライス**: 登録とログイン
 - **過去のADRとの関係**: [ADR-0001](0001-server-implementation-and-layers.md) を、補う(amended)
