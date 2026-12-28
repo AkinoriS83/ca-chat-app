@@ -94,6 +94,15 @@ func (d *DB) Query(ctx context.Context, each func(scan func(dest ...any) error) 
 	return rows.Err()
 }
 
+// Exec は、1つの文を実行し、変わった行の数を返す。文は、それだけで確定する。
+func (d *DB) Exec(ctx context.Context, query statement, args ...any) (affected int64, err error) {
+	res, err := d.db.ExecContext(ctx, string(query), args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // InTx は、fn を、1つのトランザクションの中で呼ぶ。
 //
 // fn が、エラーを返した場合は、取り消して、そのエラーを、そのまま返す。返さなかった場合は、コミットする。
