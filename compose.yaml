@@ -117,6 +117,22 @@ services:
       timeout: 5s
       retries: 60
 
+  # E2Eテストのための、案内の受け口(ADR-0013)。mail と、同じ版とする。中継と、転送の指定を、加えない。
+  # 動作検証の受け口(mail)を、使わない。make e2e が、終わった後に、止めて、消す。
+  mail-test:
+    profiles: ["check"]
+    image: axllent/mailpit:v1.35.1
+    command:
+      - "--smtp"
+      - "0.0.0.0:1025"
+      - "--listen"
+      - "0.0.0.0:8025"
+      # 新しい版の確認(外部との通信)を止める。
+      - "--disable-version-check"
+      # E2Eテストが、案内を読む時に宛てる名前。
+      - "--allowed-hosts"
+      - "mail-test"
+
   # サーバーの、自動テスト。C言語のコンパイラを含む(-race のため)。
   go:
     profiles: ["check"]
@@ -182,7 +198,7 @@ services:
     command: ["sh", "/scripts/check-external-refs.sh", "/app/dist"]
 
   # E2Eテスト。1つのコンテナの中で、サーバーと、ブラウザを動かす。ポートを、端末に公開しない(ADR-0007)。
-  # 保管先は、テストのための PostgreSQL である。
+  # 保管先は、テストのための PostgreSQL、案内の送り先は、テストのための受け口である。
   e2e:
     profiles: ["check"]
     build:
@@ -193,10 +209,15 @@ services:
     environment:
       CHAT_TEST_PG_URL: postgres://chat@postgres-test:5432/chat_test
       CHAT_TEST_PG_PASSWORD_FILE: /run/secrets/pg_password
+      # 案内を送る先と、届いた案内を、HTTP で読む先。
+      CHAT_TEST_SMTP_ADDR: mail-test:1025
+      CHAT_TEST_MAIL_API: http://mail-test:8025
     secrets:
       - pg_password
     depends_on:
       postgres-test:
+        condition: service_healthy
+      mail-test:
         condition: service_healthy
 
 volumes:

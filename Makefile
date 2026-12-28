@@ -10,6 +10,8 @@ ONCE    := $(COMPOSE) --profile check run --rm
 BUILD   := $(COMPOSE) --profile check build
 # テストのための PostgreSQL を、止めて、消す。
 RM_PG   := $(COMPOSE) --profile check rm --stop --force --volumes postgres-test
+# E2Eテストのための PostgreSQL と、案内の受け口を、止めて、消す。
+RM_E2E  := $(RM_PG) mail-test
 
 # ターゲットは、すべて、ファイルを作らない。ビルドの省略は、Docker のキャッシュに任せる。
 .PHONY: check secrets lockfiles server-lint client-lint server-test client-test build external-refs e2e
@@ -62,9 +64,9 @@ build:
 external-refs: build
 	$(ONCE) external-refs
 
-# E2Eテスト。テストのための PostgreSQL を、起動し直してから、実行する。E2Eテストは、固定ユーザーを使い、
-# 保管データを消さないため、前の実行の保管データが残っていると、失敗するためである。
+# E2Eテスト。テストのための PostgreSQL と、案内の受け口を、起動し直してから、実行する。E2Eテストは、決まった連絡先と
+# 識別名で登録し、保管データを消さないため、前の実行の保管データが残っていると、失敗するためである。
 # 終わった後に、成否に依らず、止めて、消す。
 e2e: build
-	$(RM_PG)
-	$(ONCE) e2e; status=$$?; $(RM_PG); exit $$status
+	$(RM_E2E)
+	$(ONCE) e2e; status=$$?; $(RM_E2E); exit $$status
