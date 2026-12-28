@@ -1,0 +1,529 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  confirmationFrom,
+  createApp,
+  type App,
+  type HomeScreen,
+  type RegisterScreen,
+  type SignInScreen,
+} from './app';
+import { alice, bob, carol, CONV, delivery, FakeTransport, last, message, ok, rejected, sendIds, settle } from './testing';
+
+// 画面とログイン状態を扱う、状態と手順のテスト。通信を、偽の実装に替え、時計を進める(ADR-0006「テストの割り当て」)。
+
+let transport: FakeTransport;
+let app: App;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  transport = new FakeTransport();
+  app = createApp({ transport, newSendId: sendIds() });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+function signIn(): SignInScreen {
+  const screen = app.getScreen();
+  if (screen.kind !== 'signIn') throw new Error(`ログインと、登録の申し込みの画面でない: ${screen.kind}`);
+  return screen;
+}
+
+function register(): RegisterScreen {
+  const screen = app.getScreen();
+  if (screen.kind !== 'register') throw new Error(`登録を続ける画面でない: ${screen.kind}`);
+  return screen;
+}
+
+function home(): HomeScreen {
+  const screen = app.getScreen();
+  if (screen.kind !== 'home') throw new Error(`ログイン済みの画面でない: ${screen.kind}`);
+  return screen;
+}
+
+// ログイン状態がない端末で、アプリを開いた状態にする。
+async function openSignedOut(): Promise<void> {
+  app.open();
+  last(transport.currentUsers).response.reply(rejected('login_required'));
+  await settle();
+}
+
+// Alice のログイン状態がある端末で、アプリを開いた状態にする。
+async function openAsAlice(): Promise<void> {
+  app.open();
+  last(transport.currentUsers).response.reply(ok(alice));
+  await settle();
+  last(transport.streams).opened.reply(ok(null));
+  await settle();
+}
+
+// Bob との会話を開き、本文を入力した状態にする。
+async function openBobWithDraft(): Promise<void> {
+  const { chat } = home();
+  chat.setHandle('bob');
+  chat.find();
+  last(transport.finds).response.reply(ok({ partner: bob, conversationId: CONV }));
+  await settle();
+  chat.openConversation();
+  last(transport.histories).response.reply(ok({ messages: [message(1)], hasMore: false }));
+  await settle();
+  chat.setDraft('入力中の本文');
+}
+
+describe('断片から、確認のための資格を取り出す(ADR-0012)', () => {
+  it.each([
+    ['#confirm=abc', 'abc'],
+    // 形式は、確かめない。
+    ['#confirm=ABC=%20', 'ABC=%20'],
+    ['#confirm=', null],
+    ['#confirm', null],
+    ['#other=abc', null],
+    ['#', null],
+    ['', null],
+  ])('%s は、%s', (fragment, expected) => {
+    expect(confirmationFrom(fragment)).toBe(expected);
+  });
+});
+
+describe('アプリを開く(AUTH-23)', () => {
+  it('ログイン状態があれば、配信の接続が成り立った時点で、ログイン済みの画面を示す', async () => {
+    app.open();
+    expect(app.getScreen()).toEqual({ kind: 'checking' });
+    expect(transport.streams).toHaveLength(0);
+
+    last(transport.currentUsers).response.reply(ok(alice));
+    await settle();
+    expect(app.getScreen()).toEqual({ kind: 'checking' });
+    expect(transport.streams).toHaveLength(1);
+
+    last(transport.streams).opened.reply(ok(null));
+    await settle();
+    expect(home()).toMatchObject({ me: alice, loggingOut: false, notice: null });
+  });
+
+  it('ログイン状態がなければ、ログインと、登録の申し込みの画面を、理由を添えずに示す', async () => {
+    await openSignedOut();
+    expect(signIn()).toMatchObject({ reason: null, login: { contact: '', secret: '', notice: null } });
+    expect(transport.streams).toHaveLength(0);
+  });
+
+  it.each([
+    ['失敗', { kind: 'failed' } as const],
+    ['到達できない', { kind: 'unreachable' } as const],
+    ['ほかの拒否', rejected('forbidden')],
+  ])('確かめられなかった場合(%s)は、そのことを示し、やり直せる', async (_label, result) => {
+    app.open();
+    last(transport.currentUsers).response.reply(result);
+    await settle();
+    expect(app.getScreen()).toEqual({ kind: 'incomplete' });
+
+    await openAsAlice();
+    expect(home().me).toEqual(alice);
+  });
+
+  it('10秒のうちに、応答が届かない場合も、同じである。後に届いた応答で、表示を変えない(CMN-08)', async () => {
+    app.open();
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(app.getScreen()).toEqual({ kind: 'checking' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(app.getScreen()).toEqual({ kind: 'incomplete' });
+
+    last(transport.currentUsers).response.reply(ok(alice));
+    await settle();
+    expect(app.getScreen()).toEqual({ kind: 'incomplete' });
+    expect(transport.streams).toHaveLength(0);
+  });
+
+  it('配信の接続が成り立たない場合は、接続を閉じ、そのことを示す', async () => {
+    app.open();
+    last(transport.currentUsers).response.reply(ok(alice));
+    await settle();
+    last(transport.streams).opened.reply({ kind: 'unreachable' });
+    await settle();
+    expect(app.getScreen()).toEqual({ kind: 'incomplete' });
+    expect(last(transport.streams).closed).toBe(true);
+  });
+
+  it('10秒のうちに成り立たなかった接続を、閉じる。その後に成り立っても、表示を変えない(CMN-08)', async () => {
+    app.open();
+    last(transport.currentUsers).response.reply(ok(alice));
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(last(transport.streams).closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(app.getScreen()).toEqual({ kind: 'incomplete' });
+    expect(last(transport.streams).closed).toBe(true);
+
+    last(transport.streams).opened.reply(ok(null));
+    await settle();
+    expect(app.getScreen()).toEqual({ kind: 'incomplete' });
+  });
+});
+
+describe('登録の申し込み(AUTH-08)', () => {
+  it('申し込むと、案内を送ったことを示す。応答を待つ間は、次の申し込みと、書き換えを、受け付けない', async () => {
+    await openSignedOut();
+    // 連絡先は、送る前に、検証も、書き換えもしない。
+    app.setApplicationContact(' A@example.com');
+    app.apply();
+    app.apply();
+    app.setApplicationContact('b@example.com');
+    expect(transport.applications).toHaveLength(1);
+    expect(last(transport.applications).contact).toBe(' A@example.com');
+    expect(signIn().application).toMatchObject({ contact: ' A@example.com', busy: true, accepted: false });
+
+    last(transport.applications).response.reply(ok(null));
+    await settle();
+    expect(signIn().application).toMatchObject({ busy: false, accepted: true, notice: null });
+  });
+
+  it.each([
+    [rejected('invalid_input'), 'contactInvalid'],
+    [rejected('rate_limited'), 'tryLater'],
+    [rejected('unreadable'), 'incomplete'],
+    [{ kind: 'failed' } as const, 'incomplete'],
+    [{ kind: 'unreachable' } as const, 'incomplete'],
+  ])('完了しなかった場合は、理由を示す(%#)', async (result, notice) => {
+    await openSignedOut();
+    app.setApplicationContact('a');
+    app.apply();
+    last(transport.applications).response.reply(result);
+    await settle();
+    expect(signIn().application).toEqual({ contact: 'a', busy: false, accepted: false, notice });
+    expect(signIn().login.notice).toBeNull();
+  });
+});
+
+describe('登録の完了(AUTH-11)', () => {
+  const input = { handle: 'alice', displayName: 'Alice', secret: 'alice-secret-value' };
+
+  it('行き先から開くと、ログイン状態を確かめずに、登録を続ける画面を示し、完了すると、ログインを求める', async () => {
+    app.openConfirmation('token-1');
+    expect(transport.currentUsers).toHaveLength(0);
+    expect(register()).toMatchObject({ busy: false, invalid: false, notice: null, errors: {} });
+
+    app.setRegistration(input);
+    app.completeRegistration();
+    app.completeRegistration();
+    expect(transport.registrations).toHaveLength(1);
+    expect(last(transport.registrations)).toMatchObject({ confirmation: 'token-1', input });
+
+    last(transport.registrations).response.reply(ok(null));
+    await settle();
+    expect(signIn()).toMatchObject({ reason: 'registered', login: { contact: '', secret: '' } });
+    // ログイン状態は、与えられない。
+    expect(transport.currentUsers).toHaveLength(0);
+    expect(transport.streams).toHaveLength(0);
+  });
+
+  it('資格を、画面に示す状態に、含めない', () => {
+    app.openConfirmation('token-1');
+    expect(JSON.stringify(app.getScreen())).not.toContain('token-1');
+  });
+
+  it('正しくない項目を、理由とともに示し、識別名と表示名を保つ。同じ資格で、やり直せる(AUTH-16)', async () => {
+    app.openConfirmation('token-1');
+    app.setRegistration({ ...input, handle: 'Ab', displayName: '' });
+    app.completeRegistration();
+    const fields = { handle: 'too_short', displayName: 'empty', secret: 'too_long' } as const;
+    last(transport.registrations).response.reply({ kind: 'rejected', code: 'profile_invalid', fields });
+    await settle();
+    expect(register()).toMatchObject({
+      input: { handle: 'Ab', displayName: '', secret: '' },
+      busy: false,
+      invalid: false,
+      notice: null,
+      errors: fields,
+    });
+
+    app.setRegistration(input);
+    app.completeRegistration();
+    expect(register().errors).toEqual({});
+    expect(last(transport.registrations)).toMatchObject({ confirmation: 'token-1', input });
+  });
+
+  it.each([
+    [rejected('handle_taken'), 'handleTaken'],
+    [rejected('rate_limited'), 'tryLater'],
+    // 項目ごとの理由を、読めなかった場合。
+    [rejected('profile_invalid'), 'incomplete'],
+    [{ kind: 'failed' } as const, 'incomplete'],
+    [{ kind: 'unreachable' } as const, 'incomplete'],
+  ])('完了しなかった場合は、理由を示し、識別名と表示名を保ち、秘密を空にする(%#)', async (result, notice) => {
+    app.openConfirmation('token-1');
+    app.setRegistration(input);
+    app.completeRegistration();
+    last(transport.registrations).response.reply(result);
+    await settle();
+    expect(register()).toMatchObject({ input: { ...input, secret: '' }, invalid: false, notice, errors: {} });
+  });
+
+  it('案内が無効である場合は、そのことを示し、以後、入力を受け付けない(AUTH-15)', async () => {
+    app.openConfirmation('token-1');
+    app.setRegistration(input);
+    app.completeRegistration();
+    last(transport.registrations).response.reply(rejected('confirmation_invalid'));
+    await settle();
+    expect(register()).toMatchObject({
+      input: { ...input, secret: '' },
+      invalid: true,
+      notice: 'confirmationInvalid',
+    });
+
+    app.setRegistration({ handle: 'other' });
+    app.completeRegistration();
+    expect(register().input.handle).toBe('alice');
+    expect(transport.registrations).toHaveLength(1);
+
+    // 別の案内の行き先を開けば、入力できる。
+    app.openConfirmation('token-2');
+    expect(register()).toMatchObject({ input: { handle: '', displayName: '', secret: '' }, invalid: false, notice: null });
+  });
+
+  it('応答を待つ間に、別の行き先を開くと、前の結果を捨てる', async () => {
+    app.openConfirmation('token-1');
+    app.setRegistration(input);
+    app.completeRegistration();
+    app.openConfirmation('token-2');
+    last(transport.registrations).response.reply(ok(null));
+    await settle();
+    expect(register().input.handle).toBe('');
+  });
+
+  it('ログイン済みの画面で、行き先を開くと、接続を閉じて、登録を続ける画面に替える。ログアウトは、しない', async () => {
+    await openAsAlice();
+    await openBobWithDraft();
+    app.openConfirmation('token-1');
+    expect(register().input.handle).toBe('');
+    expect(last(transport.streams).closed).toBe(true);
+    expect(transport.logouts).toHaveLength(0);
+
+    // 閉じた接続から、終わりが伝わっても、替わらない。
+    last(transport.streams).endSession();
+    expect(app.getScreen().kind).toBe('register');
+  });
+
+  it('確かめている間に、行き先を開くと、確かめた結果を捨てる', async () => {
+    app.open();
+    app.openConfirmation('token-1');
+    last(transport.currentUsers).response.reply(ok(alice));
+    await settle();
+    expect(app.getScreen().kind).toBe('register');
+    expect(transport.streams).toHaveLength(0);
+  });
+});
+
+describe('ログイン(AUTH-19)', () => {
+  it('成功すると、配信の接続を開いて、ログイン済みの画面を示す', async () => {
+    await openSignedOut();
+    app.setLogin({ contact: 'A@example.com' });
+    app.setLogin({ secret: ' secret ' });
+    app.login();
+    app.login();
+    expect(transport.logins).toHaveLength(1);
+    expect(last(transport.logins)).toMatchObject({ contact: 'A@example.com', secret: ' secret ' });
+
+    last(transport.logins).response.reply(ok(alice));
+    await settle();
+    expect(app.getScreen()).toEqual({ kind: 'checking' });
+    last(transport.streams).opened.reply(ok(null));
+    await settle();
+    expect(home().me).toEqual(alice);
+    // ログイン状態を、確かめ直さない。
+    expect(transport.currentUsers).toHaveLength(1);
+  });
+
+  it.each([
+    [rejected('invalid_input'), 'loginRejected'],
+    [rejected('login_blocked'), 'tryLater'],
+    [rejected('login_failed'), 'loginFailed'],
+    [rejected('unreadable'), 'incomplete'],
+    [{ kind: 'failed' } as const, 'incomplete'],
+    [{ kind: 'unreachable' } as const, 'incomplete'],
+  ])('完了しなかった場合は、理由を示し、連絡先を保ち、秘密を空にする(%#)', async (result, notice) => {
+    await openSignedOut();
+    app.setLogin({ contact: 'a@example.com', secret: 'secret' });
+    app.login();
+    last(transport.logins).response.reply(result);
+    await settle();
+    expect(signIn().login).toEqual({ contact: 'a@example.com', secret: '', busy: false, notice });
+    expect(signIn().application.notice).toBeNull();
+  });
+
+  it('ログインの後の、配信の接続が、完了しなかった場合は、アプリを開く手順を、やり直せる', async () => {
+    await openSignedOut();
+    app.login();
+    last(transport.logins).response.reply(ok(alice));
+    await settle();
+    last(transport.streams).opened.reply({ kind: 'unreachable' });
+    await settle();
+    expect(app.getScreen()).toEqual({ kind: 'incomplete' });
+
+    app.open();
+    expect(transport.currentUsers).toHaveLength(2);
+  });
+});
+
+describe('ログイン状態が無効になった時(AUTH-26)', () => {
+  it('配信の接続から、終わりが伝わると、ログインを求める表示に替え、前の利用者の情報と、入力中の本文を捨てる', async () => {
+    await openAsAlice();
+    await openBobWithDraft();
+    const { chat } = home();
+
+    last(transport.streams).endSession();
+    expect(signIn()).toMatchObject({ reason: 'loginRequired', login: { contact: '', secret: '' } });
+    expect(last(transport.streams).closed).toBe(true);
+    expect(chat.getState()).toEqual({
+      handle: '',
+      finding: false,
+      findNotice: null,
+      partner: null,
+      conversation: null,
+    });
+  });
+
+  it('送信が、AUTH-03 で拒否された場合も、同じである。入力された本文を、保たない', async () => {
+    await openAsAlice();
+    await openBobWithDraft();
+    const { chat } = home();
+    chat.send();
+    last(transport.sends).response.reply(rejected('login_required'));
+    await settle();
+    expect(signIn().reason).toBe('loginRequired');
+    expect(last(transport.streams).closed).toBe(true);
+    expect(chat.getState().conversation).toBeNull();
+  });
+
+  it.each(['find', 'history', 'older'] as const)('ほかの要求(%s)が拒否された場合も、同じである', async (operation) => {
+    await openAsAlice();
+    const { chat } = home();
+    chat.find();
+    if (operation !== 'find') {
+      last(transport.finds).response.reply(ok({ partner: bob, conversationId: CONV }));
+      await settle();
+      chat.openConversation();
+    }
+    if (operation === 'older') {
+      last(transport.histories).response.reply(ok({ messages: [message(51)], hasMore: true }));
+      await settle();
+      chat.loadOlder();
+    }
+    const response = operation === 'find' ? last(transport.finds).response : last(transport.histories).response;
+    response.reply(rejected('login_required'));
+    await settle();
+    expect(signIn().reason).toBe('loginRequired');
+  });
+
+  // 成功の結果も、AUTH-03 の拒否も、捨てる。拒否で、次のログインの画面を、替えない。
+  it.each([
+    ['成功', ok({ partner: bob, conversationId: CONV })],
+    ['AUTH-03 の拒否', rejected('login_required')],
+  ])('応答を待っていた要求の結果(%s)と、後から届いた内容を捨て、次のログインの画面に、持ち越さない', async (_, stale) => {
+    await openAsAlice();
+    const old = home().chat;
+    old.find();
+    const stream = last(transport.streams);
+    stream.endSession();
+
+    app.login();
+    last(transport.logins).response.reply(ok(carol));
+    await settle();
+    last(transport.streams).opened.reply(ok(null));
+    await settle();
+
+    last(transport.finds).response.reply(stale);
+    stream.deliver(delivery(message(1)));
+    stream.endSession();
+    await settle();
+    expect(home().me).toEqual(carol);
+    expect(home().chat.getState()).toMatchObject({ partner: null, conversation: null });
+    expect(old.getState().partner).toBeNull();
+  });
+
+  it('ログイン済みでない画面では、終わりが伝わっても、替わらない', async () => {
+    await openAsAlice();
+    const stream = last(transport.streams);
+    app.logout();
+    last(transport.logouts).response.reply(ok(null));
+    await settle();
+    app.setLogin({ contact: 'a@example.com' });
+
+    stream.endSession();
+    await settle();
+    expect(signIn()).toMatchObject({ reason: null, login: { contact: 'a@example.com' } });
+  });
+});
+
+describe('ログアウト(AUTH-25)', () => {
+  it.each([
+    ['成功', ok(null)],
+    ['ログイン状態が、既に無効である', rejected('login_required')],
+  ])('%s の場合は、情報を捨てて、ログインと、登録の申し込みの画面を、理由を添えずに示す', async (_label, result) => {
+    await openAsAlice();
+    await openBobWithDraft();
+    const { chat } = home();
+    app.logout();
+    app.logout();
+    expect(transport.logouts).toHaveLength(1);
+    expect(home().loggingOut).toBe(true);
+
+    last(transport.logouts).response.reply(result);
+    await settle();
+    expect(signIn().reason).toBeNull();
+    expect(last(transport.streams).closed).toBe(true);
+    expect(chat.getState().conversation).toBeNull();
+  });
+
+  it('応答より先に、終わりが伝わっても、ログインが必要であることを、示さない', async () => {
+    await openAsAlice();
+    const { chat } = home();
+    chat.find();
+    app.logout();
+    last(transport.streams).endSession();
+    last(transport.finds).response.reply(rejected('login_required'));
+    await settle();
+    expect(home().loggingOut).toBe(true);
+
+    last(transport.logouts).response.reply(ok(null));
+    await settle();
+    expect(signIn().reason).toBeNull();
+  });
+
+  it.each([
+    ['失敗', { kind: 'failed' } as const],
+    ['到達できない', { kind: 'unreachable' } as const],
+  ])('完了しなかった場合(%s)は、ログイン済みの画面のまま、そのことを示し、やり直せる', async (_label, result) => {
+    await openAsAlice();
+    app.logout();
+    last(transport.logouts).response.reply(result);
+    await settle();
+    expect(home()).toMatchObject({ me: alice, loggingOut: false, notice: 'incomplete' });
+    expect(last(transport.streams).closed).toBe(false);
+
+    app.logout();
+    expect(home()).toMatchObject({ loggingOut: true, notice: null });
+    expect(transport.logouts).toHaveLength(2);
+  });
+
+  it('応答が届かなくても、終わりが伝わっていれば、前の利用者の情報を、示し続けない(AUTH-26)', async () => {
+    await openAsAlice();
+    app.logout();
+    last(transport.streams).endSession();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(signIn().reason).toBeNull();
+  });
+});
+
+describe('画面の知らせ', () => {
+  it('画面が変わるたびに、知らせる。やめた後は、知らせない', async () => {
+    const seen: string[] = [];
+    const unsubscribe = app.subscribe((screen) => seen.push(screen.kind));
+    await openAsAlice();
+    expect(seen).toEqual(['checking', 'checking', 'home']);
+
+    unsubscribe();
+    app.logout();
+    expect(seen).toHaveLength(3);
+  });
+});

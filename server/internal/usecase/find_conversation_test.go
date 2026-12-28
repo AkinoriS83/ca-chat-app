@@ -3,63 +3,109 @@ package usecase
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/AkinoriS83/ca-chat-app/server/internal/inport"
+	"github.com/AkinoriS83/ca-chat-app/server/internal/outport"
 )
 
-// CNV-02: 成立している会話は、識別子を返す。成立していないことは、拒否ではない。
-func TestFindConversation(t *testing.T) {
-	t.Run("成立している", func(t *testing.T) {
-		f := newFixture(t)
-		out, err := NewFindConversation(f.users, f.store).Execute(context.Background(), inport.FindConversationInput{Actor: "bob", Partner: "alice"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !out.Established || out.ConversationID != convAliceBob {
-			t.Fatalf("got %+v", out)
-		}
-	})
-	t.Run("成立していない", func(t *testing.T) {
-		f := newFixture(t)
-		out, err := NewFindConversation(f.users, f.store).Execute(context.Background(), inport.FindConversationInput{Actor: "alice", Partner: "carol"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if out.Established || out.ConversationID != "" {
-			t.Fatalf("got %+v", out)
-		}
-	})
+func (f *fixture) find(caller inport.Caller, partner string) (inport.FindConversationOutput, error) {
+	return NewFindConversation(f.sessions, f.accounts, f.store, f.limiter, f.log, f.clock).
+		Execute(context.Background(), inport.FindConversationInput{Caller: caller, Partner: partner})
 }
 
-// CNV-03、CNV-04、AUTH-03 と、判定の順序。
-func TestFindConversationRejections(t *testing.T) {
-	tests := []struct {
-		name   string
-		in     inport.FindConversationInput
-		reason inport.Reason
-	}{
-		{"AUTH-03 名乗りがない", inport.FindConversationInput{Actor: "", Partner: "bob"}, inport.ReasonUnknownUser},
-		{"AUTH-03 当たらない利用者", inport.FindConversationInput{Actor: "dave", Partner: "bob"}, inport.ReasonUnknownUser},
-		{"AUTH-03 は、相手の判定より先(当たらない利用者が、自分自身を指定)", inport.FindConversationInput{Actor: "dave", Partner: "dave"}, inport.ReasonUnknownUser},
-		{"AUTH-03 は、相手の判定より先(名乗りも、相手もない)", inport.FindConversationInput{}, inport.ReasonUnknownUser},
-		{"CNV-03 自分自身", inport.FindConversationInput{Actor: "alice", Partner: "alice"}, inport.ReasonPartnerIsSelf},
-		{"CNV-04 当たらない相手", inport.FindConversationInput{Actor: "alice", Partner: "dave"}, inport.ReasonNotFound},
-		{"CNV-04 指定がない相手", inport.FindConversationInput{Actor: "alice", Partner: ""}, inport.ReasonNotFound},
+// CNV-02: 相手のプロフィールと、成立している会話の識別子を返す。成立していないことは、拒否ではない。
+func TestFindConversation(t *testing.T) {
+	f := newFixture(t)
+	out, err := f.find(as(bob), "alice")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	want := inport.FindConversationOutput{
+		Partner:     inport.ProfileOutput{ID: string(alice), Handle: "alice", DisplayName: "表示名 alice"},
+		Established: true, ConversationID: convAliceBob,
+	}
+	if out != want {
+		t.Errorf("got %+v, want %+v", out, want)
+	}
+	wantEvents(t, f.events, "FindSession", "FindByHandle", "FindByPair")
+
+	out, err = f.find(as(alice), "carol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = inport.FindConversationOutput{Partner: inport.ProfileOutput{ID: string(carol), Handle: "carol", DisplayName: "表示名 carol"}}
+	if out != want {
+		t.Errorf("got %+v, want %+v", out, want)
+	}
+	wantRecorded(t, f.log)
+}
+
+// CNV-03、CNV-04。
+func TestFindConversationRejections(t *testing.T) {
+	for name, tt := range map[string]struct {
+		partner string
+		reason  inport.Reason
+	}{
+		"CNV-03 自分自身":      {"alice", inport.ReasonPartnerIsSelf},
+		"CNV-04 居ない識別名":    {"dave", inport.ReasonNotFound},
+		"CNV-04 指定がない":     {"", inport.ReasonNotFound},
+		"CNV-04 形式が正しくない":  {"Bob", inport.ReasonNotFound},
+		"CNV-04 識別名の一部":    {"car", inport.ReasonNotFound},
+		"CNV-04 利用者を識別する値": {string(bob), inport.ReasonNotFound},
+		"CNV-04 自分を識別する値":  {string(alice), inport.ReasonNotFound},
+		"CNV-04 相手の連絡先":    {"bob@example.com", inport.ReasonNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
-			_, err := NewFindConversation(f.users, f.store).Execute(context.Background(), tt.in)
-			wantRejection(t, err, tt.reason)
-			wantEvents(t, f.events)
+			_, err := f.find(as(alice), tt.partner)
+			if err != error(inport.Rejection{Reason: tt.reason}) {
+				t.Errorf("拒否が違う: %#v", err)
+			}
+			wantRecorded(t, f.log)
 		})
+	}
+}
+
+// CNV-07: 利用者ごとに、1時間に30回まで。後の判定で拒否した要求も、数える。CNV-03、CNV-04 より先に判定する。
+func TestFindConversationLimit(t *testing.T) {
+	f := newFixture(t)
+	for user := range f.sessions.sessions {
+		session := f.sessions.sessions[user]
+		session.ExpiresAt = f.now.Add(24 * time.Hour)
+		f.sessions.sessions[user] = session
+	}
+	first := f.now
+	for i := range 30 {
+		if _, err := f.find(as(alice), "alice"); err != error(inport.Rejection{Reason: inport.ReasonPartnerIsSelf}) {
+			t.Fatalf("%d 回目: %v", i+1, err)
+		}
+	}
+	f.now = first.Add(time.Hour - time.Nanosecond)
+	_, err := f.find(as(alice), "alice")
+	wantRejection(t, err, inport.ReasonRateLimited)
+	wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventRateLimited, Operation: "find_conversation", Source: testSource, Actor: alice})
+	if _, err := f.find(as(bob), "alice"); err != nil {
+		t.Errorf("ほかの利用者を、拒否した: %v", err)
+	}
+	f.now = first.Add(time.Hour)
+	if _, err := f.find(as(alice), "bob"); err != nil {
+		t.Errorf("1時間が過ぎた後も、拒否した: %v", err)
 	}
 }
 
 // CMN-07: 保管先の失敗は、拒否ではなく、処理の失敗として返す。
 func TestFindConversationFailure(t *testing.T) {
-	f := newFixture(t)
-	f.store.findErr = errInjected
-	_, err := NewFindConversation(f.users, f.store).Execute(context.Background(), inport.FindConversationInput{Actor: "alice", Partner: "bob"})
-	wantFailure(t, err)
+	for name, inject := range map[string]func(f *fixture){
+		"相手を引けない": func(f *fixture) { f.accounts.errs["FindByHandle"] = errInjected },
+		"会話を引けない": func(f *fixture) { f.store.findErr = errInjected },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			inject(f)
+			_, err := f.find(as(alice), "bob")
+			wantFailure(t, err)
+			wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventFailure, Operation: "find_conversation", Source: testSource, Actor: alice})
+		})
+	}
 }

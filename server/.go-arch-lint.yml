@@ -1,6 +1,6 @@
 # 構造の検査の設定(ADR-0006)。層と、import してよいものは、ADR-0001「決定」の表に従う。
 # パッケージを加えるときは、ここで、層を割り当てる。割り当てのないパッケージは、違反になる。
-# 標準ライブラリの制限(net/http、database/sql)は、この道具では書けないため、.golangci.yml の depguard に書く。
+# 標準ライブラリの制限(net/http、net/smtp、database/sql)は、この道具では書けないため、.golangci.yml の depguard に書く。
 # 層を加える・変えるときは、両方を直す。
 # 注入の検査(deepScan)は、既定のまま、有効である。無効にしない。
 # テストは、対象と同じパッケージ(package x)に書く。外部のテストのパッケージ(package x_test)は、部品の、自分自身への依存として、止められる。deps に、自分自身は、挙げない。
@@ -18,7 +18,11 @@ components:
   pgstore:     { in: internal/adapter/pgstore }
   sqldb:       { in: internal/adapter/pgstore/sqldb/** }
   memdelivery: { in: internal/adapter/memdelivery/** }
-  fixeduser:   { in: internal/adapter/fixeduser/** }
+  secrethash:  { in: internal/adapter/secrethash/** }
+  smtpnotice:  { in: internal/adapter/smtpnotice/** }
+  memlimit:    { in: internal/adapter/memlimit/** }
+  eventlog:    { in: internal/adapter/eventlog/** }
+  schedule:    { in: internal/adapter/schedule/** }
   app:         { in: internal/app/** }
   main:        { in: cmd/server/** }
   apptest:     { in: internal/apptest/** }
@@ -26,6 +30,8 @@ components:
 vendors:
   websocket: { in: [github.com/coder/websocket, github.com/coder/websocket/**] }
   pgx:       { in: [github.com/jackc/pgx/v5, github.com/jackc/pgx/v5/**] }
+  # golang.org/x/crypto のうち、使えるのは、argon2 だけである(ADR-0009)。
+  argon2:    { in: [golang.org/x/crypto/argon2, golang.org/x/crypto/argon2/**] }
 deps:
   # domain と inport は、何も import しない(挙げない)。
   outport:     { mayDependOn: [domain] }
@@ -34,10 +40,14 @@ deps:
   pgstore:     { mayDependOn: [outport, domain, sqldb] }
   sqldb:       { canUse: [pgx] }
   memdelivery: { mayDependOn: [outport, domain] }
-  fixeduser:   { mayDependOn: [outport, domain] }
+  secrethash:  { mayDependOn: [outport, domain], canUse: [argon2] }
+  smtpnotice:  { mayDependOn: [outport, domain] }
+  memlimit:    { mayDependOn: [outport, domain] }
+  eventlog:    { mayDependOn: [outport, domain] }
+  schedule:    { mayDependOn: [inport] }
   # 組み立ては、import してよいものを、列挙する。問い合わせを発行する口(sqldb)を、どれにも許さない。
-  app:         { mayDependOn: [outport, usecase, httpapi, memdelivery] }
-  main:        { mayDependOn: [app, pgstore, fixeduser] }
+  app:         { mayDependOn: [outport, usecase, httpapi, memdelivery, secrethash, memlimit, eventlog, schedule] }
+  main:        { mayDependOn: [app, pgstore, smtpnotice] }
   # websocket は、通しのテストが、配信の接続を開くために使う。テストのファイルだけに許す書き方がないため、
   # テストだけのパッケージに分けて、成果物の起動点(main)と、app には、許さない。
   apptest:     { mayDependOn: [app, pgstore, outport, domain], canUse: [websocket] }

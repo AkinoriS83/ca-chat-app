@@ -1,27 +1,84 @@
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
 
 // 2つのブラウザ(状態を共有しない、別のブラウザコンテキスト)の間の、1つの流れ(ADR-0006「テストの割り当て」)。
-// 利用者と相手を選び、最初のメッセージの送信から、即時の表示までを通す。
+// それぞれが、登録し、ログインし、相手を特定して、最初のメッセージの送信から、即時の表示までを通す。
 
-// アプリを開き、利用者を選ぶ(AUTH-01、AUTH-02)。
-async function openAs(browser: Browser, name: string): Promise<Page> {
+interface Person {
+  contact: string;
+  handle: string;
+  displayName: string;
+  secret: string;
+}
+
+const alice: Person = {
+  contact: 'alice@example.com',
+  handle: 'alice',
+  displayName: 'Alice',
+  secret: 'e2e alice の、合言葉です',
+};
+const bob: Person = {
+  contact: 'bob@example.com',
+  handle: 'bob_2',
+  displayName: 'Bob <b>太字</b>',
+  secret: 'e2e bob の、合言葉です。',
+};
+
+// 連絡先に届いた案内を、テストのための受け口から読み、行き先を返す(AUTH-09)。
+async function readConfirmationLink(request: APIRequestContext, contact: string): Promise<string> {
+  const api = `${process.env.CHAT_TEST_MAIL_API}/api/v1`;
+  const found = await request.get(`${api}/search`, { params: { query: `to:"${contact}"` } });
+  expect(found.ok()).toBe(true);
+  const { messages } = (await found.json()) as { messages: { ID: string; Subject: string }[] };
+  expect(messages.map((mail) => mail.Subject)).toEqual(['登録の手続きのご案内']);
+
+  const mail = await request.get(`${api}/message/${messages[0]?.ID}`);
+  expect(mail.ok()).toBe(true);
+  const { Text: text } = (await mail.json()) as { Text: string };
+  const link = /^http:\/\/localhost:8080\/#confirm=\S+$/m.exec(text)?.[0];
+  if (link === undefined) throw new Error('案内に、行き先がない');
+  return link;
+}
+
+// 登録を申し込み、案内の行き先を開いて、登録を完了し、ログインする(AUTH-08、AUTH-11、AUTH-19)。
+async function registerAndLogin(browser: Browser, request: APIRequestContext, person: Person): Promise<Page> {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto('/');
-  const users = page.getByRole('region', { name: '利用者を選んでください' }).getByRole('button');
-  await expect(users).toHaveText(['Alice', 'Bob', 'Carol']);
-  await users.filter({ hasText: name }).click();
-  await expect(page.getByText(`${name} として操作しています`)).toBeVisible();
+
+  const application = page.getByRole('region', { name: '登録の申し込み' });
+  await application.getByLabel('メールアドレス').fill(person.contact);
+  await application.getByRole('button', { name: '登録を申し込む' }).click();
+  // 案内を送ったことは、受け口が、メールを受け付けた後に、示される。
+  await expect(application.getByRole('status')).toHaveText(/^案内を送りました。/);
+
+  await page.goto(await readConfirmationLink(request, person.contact));
+  const registration = page.getByRole('region', { name: '登録を続ける' });
+  // 資格は、アドレスに、残らない(ADR-0012)。
+  await expect(registration).toBeVisible();
+  expect(new URL(page.url()).hash).toBe('');
+  await registration.getByLabel(/^識別名/).fill(person.handle);
+  await registration.getByLabel(/^表示名/).fill(person.displayName);
+  await registration.getByLabel(/^パスワード/).fill(person.secret);
+  await registration.getByRole('button', { name: '登録する' }).click();
+  await expect(page.getByText('登録が完了しました。ログインしてください。')).toBeVisible();
+
+  const login = page.getByRole('region', { name: 'ログイン' });
+  await login.getByLabel('メールアドレス').fill(person.contact);
+  await login.getByLabel('パスワード').fill(person.secret);
+  await login.getByRole('button', { name: 'ログイン' }).click();
+  await expect(
+    page.getByText(`${person.displayName}(@${person.handle})としてログインしています`, { exact: true }),
+  ).toBeVisible();
   return page;
 }
 
-function partners(page: Page): Locator {
-  return page.getByRole('region', { name: '相手を選んでください' }).getByRole('button');
-}
-
-// 相手を選んで、会話を開く(CNV-01)。
-async function openConversation(page: Page, partner: string): Promise<void> {
-  await partners(page).filter({ hasText: partner }).click();
+// 相手を、識別名で特定して、会話を開く(CNV-01)。
+async function openConversation(page: Page, partner: Person): Promise<void> {
+  await page.getByLabel('相手の識別名').fill(partner.handle);
+  await page.getByRole('button', { name: '探す' }).click();
+  // 表示名は、文字として示される(AUTH-27)。
+  await expect(page.getByText(`${partner.displayName}(@${partner.handle})`, { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '会話を開く' }).click();
 }
 
 function messages(page: Page): Locator {
@@ -34,9 +91,9 @@ async function send(page: Page, body: string): Promise<void> {
 }
 
 // 会話の中のメッセージが、expected の通りに(順序を含めて)示されることを確かめる。
-async function expectMessages(page: Page, expected: { sender: string; body: string }[]): Promise<void> {
+async function expectMessages(page: Page, expected: { sender: Person; body: string }[]): Promise<void> {
   await expect(messages(page)).toHaveCount(expected.length);
-  await expect(messages(page).locator('.sender')).toHaveText(expected.map((message) => message.sender));
+  await expect(messages(page).locator('.sender')).toHaveText(expected.map((message) => message.sender.displayName));
   await expect(messages(page).locator('.body')).toHaveText(expected.map((message) => message.body));
   // 送信の日時は、日付と、分までの時刻で示す(MSG-18)。
   for (const time of await messages(page).locator('time').all()) {
@@ -44,31 +101,30 @@ async function expectMessages(page: Page, expected: { sender: string; body: stri
   }
 }
 
-test('2つのブラウザの間で、最初のメッセージの送信から、即時の表示までを通す', async ({ browser }) => {
-  const alice = await openAs(browser, 'Alice');
-  const bob = await openAs(browser, 'Bob');
-
-  // 選べる相手は、自分を除く固定ユーザーである(CNV-01)。
-  await expect(partners(alice)).toHaveText(['Bob', 'Carol']);
-  await expect(partners(bob)).toHaveText(['Alice', 'Carol']);
+test('2つのブラウザで、登録し、ログインし、相手を特定して、最初のメッセージが、即時に示される', async ({
+  browser,
+  request,
+}) => {
+  const alicePage = await registerAndLogin(browser, request, alice);
+  const bobPage = await registerAndLogin(browser, request, bob);
 
   // 成立していない会話は、メッセージのない会話として示される(CNV-02)。
-  await openConversation(alice, 'Bob');
-  await expect(alice.getByText('メッセージは、まだありません')).toBeVisible();
-  await openConversation(bob, 'Alice');
-  await expect(bob.getByText('メッセージは、まだありません')).toBeVisible();
+  await openConversation(alicePage, bob);
+  await expect(alicePage.getByText('メッセージは、まだありません')).toBeVisible();
+  await openConversation(bobPage, alice);
+  await expect(bobPage.getByText('メッセージは、まだありません')).toBeVisible();
 
   // Alice が、最初のメッセージを送る。送信した端末に示され、入力欄が空になる(MSG-07)。
-  await send(alice, 'こんにちは');
-  const first = [{ sender: 'Alice', body: 'こんにちは' }];
-  await expectMessages(alice, first);
-  await expect(alice.getByRole('textbox', { name: '本文' })).toHaveValue('');
+  await send(alicePage, 'こんにちは');
+  const first = [{ sender: alice, body: 'こんにちは' }];
+  await expectMessages(alicePage, first);
+  await expect(alicePage.getByRole('textbox', { name: '本文' })).toHaveValue('');
   // 成立していない会話を開いていた Bob に、操作をしなくても、示される(MSG-13、MSG-14)。
-  await expectMessages(bob, first);
+  await expectMessages(bobPage, first);
 
   // Bob が、返信する。双方に、同じ順序で示される(MSG-18)。
-  await send(bob, 'こんばんは');
-  const second = [...first, { sender: 'Bob', body: 'こんばんは' }];
-  await expectMessages(bob, second);
-  await expectMessages(alice, second);
+  await send(bobPage, 'こんばんは');
+  const second = [...first, { sender: bob, body: 'こんばんは' }];
+  await expectMessages(bobPage, second);
+  await expectMessages(alicePage, second);
 });

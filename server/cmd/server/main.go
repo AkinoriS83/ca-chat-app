@@ -1,5 +1,5 @@
 // 起動点(組み立ての層)。起動時の指定を読み、保管先を開き、app をつないで、待ち受ける。
-// import してよいのは、app、保管のアダプター、固定ユーザーのアダプターである。判定と、要求の処理を、書かない。
+// import してよいのは、app、保管のアダプター、案内を送るアダプターである。判定と、要求の処理を、書かない。
 package main
 
 import (
@@ -15,8 +15,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/fixeduser"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/pgstore"
+	"github.com/AkinoriS83/ca-chat-app/server/internal/adapter/smtpnotice"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/app"
 )
 
@@ -63,13 +63,28 @@ func serve(ctx context.Context, opts options, log *slog.Logger, logw io.Writer) 
 	}
 	defer func() { _ = store.Close() }()
 
-	handler, closeStreams := app.New(app.Config{
-		Users:       fixeduser.New(),
+	handler, closeStreams, runPurge := app.New(app.Config{
+		Accounts:    store,
+		Sessions:    store,
 		Messages:    store,
+		Notifier:    smtpnotice.New(opts.smtpAddr, opts.mailFrom),
+		AppURL:      opts.appURL,
 		StaticDir:   opts.static,
 		AllowedHost: opts.allowedHost,
 		Log:         logw,
 	})
+	// 期限を過ぎたものを、時間で消す。どの終わり方でも、終わるのを待ってから、保管先を閉じる。
+	purgeCtx, stopPurge := context.WithCancel(ctx)
+	purged := make(chan struct{})
+	go func() {
+		defer close(purged)
+		runPurge(purgeCtx)
+	}()
+	defer func() {
+		stopPurge()
+		<-purged
+	}()
+
 	server := &http.Server{Addr: opts.addr, Handler: handler, ReadHeaderTimeout: readHeaderTimeout}
 
 	failed := make(chan error, 1)

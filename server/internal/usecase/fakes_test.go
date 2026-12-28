@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,9 +14,10 @@ import (
 
 // テストで使う、利用者と、会話。
 const (
-	alice domain.UserID = "alice"
-	bob   domain.UserID = "bob"
-	carol domain.UserID = "carol"
+	// 利用者を識別する値。識別名(alice など)とは、異なる。
+	alice domain.UserID = "id-alice"
+	bob   domain.UserID = "id-bob"
+	carol domain.UserID = "id-carol"
 
 	convAliceBob = "11111111-1111-4111-8111-111111111111"
 	convBobCarol = "22222222-2222-4222-8222-222222222222"
@@ -24,11 +26,6 @@ const (
 )
 
 var errInjected = errors.New("注入した失敗")
-
-// fakeUsers は、出力ポート Users の、偽の実装。
-type fakeUsers map[domain.UserID]bool
-
-func (f fakeUsers) Exists(id domain.UserID) bool { return f[id] }
 
 // fakeStore は、出力ポート MessageStore の、偽の実装。呼ばれた操作と、引数を覚える。
 type fakeStore struct {
@@ -106,31 +103,52 @@ func (f *fakeStore) History(_ context.Context, id domain.ConversationID, before 
 type fakeDelivery struct {
 	events *[]string
 
-	deliveredTo  []domain.UserID
-	deliveredMsg domain.Message
+	deliveredTo   []domain.UserID
+	deliveredConv domain.Conversation
+	deliveredMsg  domain.Message
 
-	registeredUser  domain.UserID
-	registeredSink  outport.MessageSink
-	unregisterCalls int
+	registeredUser    domain.UserID
+	registeredSession domain.SessionID
+	registeredSink    outport.MessageSink
+	unregisterCalls   int
+	// onRegister は、登録の時に呼ぶ。nil でもよい。
+	onRegister func()
+
+	terminated []domain.SessionID
 }
 
-func (f *fakeDelivery) Register(user domain.UserID, sink outport.MessageSink) func() {
+func (f *fakeDelivery) Register(user domain.UserID, session domain.SessionID, sink outport.MessageSink) func() {
 	*f.events = append(*f.events, "Register")
-	f.registeredUser, f.registeredSink = user, sink
+	f.registeredUser, f.registeredSession, f.registeredSink = user, session, sink
+	if f.onRegister != nil {
+		f.onRegister()
+	}
 	return func() { f.unregisterCalls++ }
 }
 
-func (f *fakeDelivery) Deliver(recipients []domain.UserID, msg domain.Message) {
+func (f *fakeDelivery) Deliver(recipients []domain.UserID, conv domain.Conversation, msg domain.Message) {
 	*f.events = append(*f.events, "Deliver")
-	f.deliveredTo, f.deliveredMsg = recipients, msg
+	f.deliveredTo, f.deliveredConv, f.deliveredMsg = recipients, conv, msg
 }
 
-// fixture は、偽の実装の組。alice と bob の会話と、bob と carol の会話が、成立している。
+func (f *fakeDelivery) Terminate(session domain.SessionID) {
+	*f.events = append(*f.events, "Terminate")
+	f.terminated = append(f.terminated, session)
+}
+
+// fixture は、偽の実装の組。alice、bob、carol が、登録し、ログインしている(as)。
+// alice と bob の会話と、bob と carol の会話が、成立している。
 type fixture struct {
 	events   []string
-	users    fakeUsers
 	store    *fakeStore
 	delivery *fakeDelivery
+	accounts *fakeAccounts
+	sessions *fakeSessions
+	hasher   *fakeHasher
+	notifier *fakeNotifier
+	limiter  *fakeLimiter
+	log      *fakeLog
+	random   *fakeRandom
 	nowCalls int
 	now      time.Time
 }
@@ -138,7 +156,6 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{
-		users: fakeUsers{alice: true, bob: true, carol: true},
 		// ミリ秒より細かい値と、協定世界時でない基準を持つ時刻。
 		now: time.Date(2026, 12, 27, 21, 30, 45, 123456789, time.FixedZone("JST", 9*60*60)),
 	}
@@ -152,6 +169,17 @@ func newFixture(t *testing.T) *fixture {
 		historyAnchorFound: true,
 	}
 	f.delivery = &fakeDelivery{events: &f.events}
+	f.accounts = &fakeAccounts{events: &f.events, errs: map[string]error{}, applications: map[domain.TokenHash]domain.Application{}}
+	f.sessions = &fakeSessions{events: &f.events, errs: map[string]error{}, sessions: map[domain.TokenHash]domain.Session{}}
+	for _, user := range []domain.UserID{alice, bob, carol} {
+		f.addUser(t, handleOf(user)+"@example.com", user, validSecret)
+		f.sessions.sessions[tokenOf(user).Hash()] = domain.Session{ID: sessionOf(user), User: user, ExpiresAt: f.now.Add(time.Hour)}
+	}
+	f.hasher = &fakeHasher{}
+	f.notifier = &fakeNotifier{events: &f.events}
+	f.limiter = &fakeLimiter{requests: map[string][]time.Time{}, attempts: map[string][]time.Time{}}
+	f.log = &fakeLog{}
+	f.random = &fakeRandom{}
 	return f
 }
 
@@ -167,6 +195,29 @@ func mustPair(t *testing.T, a, b domain.UserID) domain.Pair {
 		t.Fatal(err)
 	}
 	return pair
+}
+
+// handleOf は、利用者の識別名を返す。
+func handleOf(user domain.UserID) string { return strings.TrimPrefix(string(user), "id-") }
+
+// tokenOf は、fixture が、利用者に与えた、ログイン状態を示す資格を返す。
+func tokenOf(user domain.UserID) domain.Token {
+	seed := map[domain.UserID]byte{alice: 101, bob: 102, carol: 103}[user]
+	token, err := domain.NewToken(&fakeRandom{next: seed})
+	if err != nil {
+		panic(err)
+	}
+	return token
+}
+
+// sessionOf は、fixture が、利用者に与えた、ログイン状態の識別子を返す。
+func sessionOf(user domain.UserID) domain.SessionID {
+	return domain.RestoreSessionID("session-" + handleOf(user))
+}
+
+// as は、利用者の要求に伴うものを返す。
+func as(user domain.UserID) inport.Caller {
+	return inport.Caller{Token: tokenOf(user).Reveal(), Source: testSource}
 }
 
 func ptr(s string) *string { return &s }
@@ -185,6 +236,7 @@ func wantRejection(t *testing.T, err error, reason inport.Reason) {
 	for _, domainErr := range []error{
 		domain.ErrSelfPair, domain.ErrConversationIDInvalid, domain.ErrSendIDInvalid, domain.ErrPositionInvalid,
 		domain.ErrBodyInvalidChar, domain.ErrBodyTooLong, domain.ErrBodyEmpty,
+		domain.ErrTokenInvalid, domain.ErrContactInvalid, domain.ErrHandleTooShort, domain.ErrHandleTooLong, domain.ErrHandleInvalidChar,
 	} {
 		if errors.Is(err, domainErr) {
 			t.Fatalf("ドメインのエラーの値を、返している: %v", domainErr)

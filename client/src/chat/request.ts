@@ -25,9 +25,19 @@ export function withTimeout<T>(request: Promise<Result<T>>): Promise<Outcome<T>>
   });
 }
 
+// isLoginRequired は、ログイン状態を確かめられないことによる拒否(AUTH-03)かを返す。
+export function isLoginRequired(outcome: Outcome<unknown>): boolean {
+  return outcome.kind === 'rejected' && outcome.code === 'login_required';
+}
+
 // Notice は、完了しなかった操作について、画面が示すこと。文言は、表示(ui/)が持つ。
 export type Notice =
-  | 'unknownUser'
+  | 'contactInvalid'
+  | 'loginRejected'
+  | 'loginFailed'
+  | 'tryLater'
+  | 'confirmationInvalid'
+  | 'handleTaken'
   | 'partnerIsSelf'
   | 'partnerNotFound'
   | 'conversationNotFound'
@@ -39,15 +49,22 @@ export type Notice =
   | 'incomplete';
 
 // Operation は、利用者の操作から送る要求の種類。
-export type Operation = 'find' | 'send' | 'history';
+export type Operation = 'apply' | 'register' | 'login' | 'logout' | 'find' | 'send' | 'history';
 
 // noticeFor は、成功でない結果から、示すことを決める。
 // 定めのない符号、失敗、応答を待つ時間、到達できない場合は、操作を完了できなかったことを示す(CMN-07〜10)。
 export function noticeFor(operation: Operation, outcome: Outcome<unknown>): Notice {
   if (outcome.kind !== 'rejected') return 'incomplete';
   switch (outcome.code) {
-    case 'unknown_user':
-      return 'unknownUser';
+    case 'rate_limited':
+    case 'login_blocked':
+      return 'tryLater';
+    case 'login_failed':
+      return 'loginFailed';
+    case 'confirmation_invalid':
+      return 'confirmationInvalid';
+    case 'handle_taken':
+      return 'handleTaken';
     case 'partner_is_self':
       return 'partnerIsSelf';
     case 'not_found':
@@ -59,9 +76,23 @@ export function noticeFor(operation: Operation, outcome: Outcome<unknown>): Noti
     case 'body_empty':
       return 'bodyEmpty';
     case 'invalid_input':
-      if (operation === 'send') return 'sendRejected';
-      if (operation === 'history') return 'historyRejected';
+      return invalidInputNotice(operation);
+    default:
       return 'incomplete';
+  }
+}
+
+// invalidInputNotice は、入力が正しくないことを示す拒否について、操作ごとに、示すことを決める。
+function invalidInputNotice(operation: Operation): Notice {
+  switch (operation) {
+    case 'apply':
+      return 'contactInvalid';
+    case 'login':
+      return 'loginRejected';
+    case 'send':
+      return 'sendRejected';
+    case 'history':
+      return 'historyRejected';
     default:
       return 'incomplete';
   }

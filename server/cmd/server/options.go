@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 )
 
 // options は、起動時の指定。
@@ -19,6 +20,12 @@ type options struct {
 	static string
 	// allowedHost は、受け付ける名前(CMN-03)。ポートを、含めない。
 	allowedHost string
+	// smtpAddr は、案内の送り先の、名前とポート。
+	smtpAddr string
+	// mailFrom は、案内の、差出人のアドレス。
+	mailFrom string
+	// appURL は、アプリを開くアドレス。案内の行き先の先頭になる。
+	appURL string
 }
 
 // defaultAddr は、待ち受けるアドレスの既定。開発者の端末の、自分自身を指すアドレスである(SEC-2)。
@@ -34,6 +41,9 @@ func parseOptions(args []string, usage io.Writer) (options, error) {
 	flags.StringVar(&opts.pgPasswordFile, "pg-password-file", "", "パスワードのファイルの場所(必ず指定する)")
 	flags.StringVar(&opts.static, "static", "", "端末の配布物の置き場所(必ず指定する)")
 	flags.StringVar(&opts.allowedHost, "allowed-host", "", "受け付ける名前。ポートを、含めない(必ず指定する)")
+	flags.StringVar(&opts.smtpAddr, "smtp-addr", "", "案内の送り先の、名前とポート(必ず指定する)")
+	flags.StringVar(&opts.mailFrom, "mail-from", "", "案内の、差出人のアドレス(必ず指定する)")
+	flags.StringVar(&opts.appURL, "app-url", "", "アプリを開くアドレス。http:// か https:// で始まり、断片と、問い合わせを、含まない(必ず指定する)")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -52,6 +62,14 @@ func parseOptions(args []string, usage io.Writer) (options, error) {
 		err = errors.New("-static を、指定していない")
 	case opts.allowedHost == "":
 		err = errors.New("-allowed-host を、指定していない")
+	case opts.smtpAddr == "":
+		err = errors.New("-smtp-addr を、指定していない")
+	case opts.mailFrom == "":
+		err = errors.New("-mail-from を、指定していない")
+	case opts.appURL == "":
+		err = errors.New("-app-url を、指定していない")
+	case !validAppURL(opts.appURL):
+		err = errors.New("-app-url が、http:// か https:// で始まらないか、断片か、問い合わせを含む")
 	}
 	if err != nil {
 		_, _ = fmt.Fprintln(usage, err)
@@ -59,4 +77,9 @@ func parseOptions(args []string, usage io.Writer) (options, error) {
 		return options{}, err
 	}
 	return opts, nil
+}
+
+// validAppURL は、確認のための資格を、断片として、後ろに付けられる形であるかを返す。
+func validAppURL(raw string) bool {
+	return (strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://")) && !strings.ContainsAny(raw, "#?")
 }

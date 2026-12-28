@@ -183,3 +183,21 @@ func TestOpenErrorsHideSecrets(t *testing.T) {
 		t.Errorf("エラーの文面に、パスワードが含まれている: %v", err)
 	}
 }
+
+// Exec は、1つの文を実行して確定し、変わった行の数を返す。制約に当たって入らなかった書き込みは、0 になる。
+func TestExec(t *testing.T) {
+	d := openTestDB(t)
+	const insert = `INSERT INTO sqldb_test_items (name) VALUES ($1) ON CONFLICT DO NOTHING`
+	for i, want := range []int64{1, 0} {
+		if n, err := d.Exec(ctx, insert, "a"); err != nil || n != want {
+			t.Errorf("%d 回目: 変わった行の数が違う: got %d, want %d (%v)", i+1, n, want, err)
+		}
+	}
+	var got []string
+	if err := d.Query(ctx, scanNames(&got), `SELECT name FROM sqldb_test_items`); err != nil || len(got) != 1 {
+		t.Errorf("確定していない: %v %v", got, err)
+	}
+	if _, err := d.Exec(ctx, `INSERT INTO sqldb_test_items (name) VALUES (NULL)`); err == nil {
+		t.Error("失敗した文が、エラーにならない")
+	}
+}

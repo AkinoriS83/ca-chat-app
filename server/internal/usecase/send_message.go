@@ -12,40 +12,43 @@ import (
 
 // SendMessage は、メッセージを送信する(MSG-05)。inport.SendMessage を実装する。
 type SendMessage struct {
-	users    outport.Users
+	sessions outport.Sessions
+	accounts outport.Accounts
 	store    outport.MessageStore
 	delivery outport.Delivery
+	log      outport.EventLog
 	now      func() time.Time
 }
 
 var _ inport.SendMessage = (*SendMessage)(nil)
 
 // NewSendMessage は、SendMessage を作る。now は、現在の時刻を返す関数である。
-func NewSendMessage(users outport.Users, store outport.MessageStore, delivery outport.Delivery, now func() time.Time) *SendMessage {
-	return &SendMessage{users: users, store: store, delivery: delivery, now: now}
+func NewSendMessage(sessions outport.Sessions, accounts outport.Accounts, store outport.MessageStore, delivery outport.Delivery, log outport.EventLog, now func() time.Time) *SendMessage {
+	return &SendMessage{sessions: sessions, accounts: accounts, store: store, delivery: delivery, log: log, now: now}
 }
 
 // Execute は、メッセージを保管し、会話の参加者へ届けて、保管したメッセージを返す。
 //
 //   - 送信の日時は、手順の最初に、1度だけ取り、ミリ秒までに切り捨てる(MSG-07)。保管した値と、端末へ渡す値を、同じにするためである。
-//   - 判定の順は、利用者(AUTH-03)、本文(MSG-09)、送信の形(MSG-10)、相手(MSG-11、MSG-12)または会話(MSG-12)である。
+//   - 判定の順は、ログイン状態(AUTH-03)、本文(MSG-09)、送信の形(MSG-10)、相手(MSG-11、MSG-12)または会話(MSG-12)である。
 //   - 保管に失敗した場合は、届けずに、処理の失敗を返す(CMN-07、MSG-13)。
 //   - 届けるのは、新たに保管した場合だけである。同じ送信として扱った場合(MSG-08)は、届けずに、
 //     最初に保管したメッセージを返す。
 //   - 届ける処理は、送信の完了を、待たせない(口が、待たせない)。
 func (u *SendMessage) Execute(ctx context.Context, in inport.SendMessageInput) (inport.MessageOutput, error) {
-	sentAt := u.now().UTC().Truncate(time.Millisecond)
+	now := u.now()
+	sentAt := now.UTC().Truncate(time.Millisecond)
+	op := &operation{log: u.log, name: "send_message", at: now, source: in.Source}
 
-	actor, err := resolveActor(u.users, in.Actor)
-	if err != nil {
+	if _, err := authenticate(ctx, u.sessions, op, in.Token); err != nil {
 		return inport.MessageOutput{}, err
 	}
 
 	// MSG-09: 本文があれば、検証する。本文がないことは、送信の形の誤り(MSG-10)である。
 	var body domain.Body
 	if in.Body != nil {
-		body, err = domain.NewBody(*in.Body)
-		if err != nil {
+		var err error
+		if body, err = domain.NewBody(*in.Body); err != nil {
 			return inport.MessageOutput{}, reject(bodyReason(err))
 		}
 	}
@@ -62,30 +65,26 @@ func (u *SendMessage) Execute(ctx context.Context, in inport.SendMessageInput) (
 	var pair domain.Pair
 	if in.Partner != nil {
 		// 相手を指定する形(MSG-06)。
-		partner := domain.UserID(*in.Partner)
-		pair, err = domain.NewPair(actor, partner)
-		if err != nil {
-			return inport.MessageOutput{}, reject(inport.ReasonPartnerIsSelf)
-		}
-		if !u.users.Exists(partner) {
-			return inport.MessageOutput{}, reject(inport.ReasonNotFound)
+		if _, pair, err = findPartner(ctx, u.accounts, op, *in.Partner); err != nil {
+			return inport.MessageOutput{}, err
 		}
 	} else {
 		// 会話を指定する形。会話は、消えないため、引いてから保管するまでの間に、判定は、変わらない。
-		conv, err := findJoinedConversation(ctx, u.store, actor, *in.ConversationID)
+		conv, err := findJoinedConversation(ctx, u.store, op, *in.ConversationID)
 		if err != nil {
 			return inport.MessageOutput{}, err
 		}
 		pair = conv.Pair
 	}
 
-	msg, created, err := u.store.Save(ctx, pair, domain.Draft{Sender: actor, SendID: sendID, Body: body, SentAt: sentAt})
+	msg, created, err := u.store.Save(ctx, pair, domain.Draft{Sender: op.actor, SendID: sendID, Body: body, SentAt: sentAt})
 	if err != nil {
-		return inport.MessageOutput{}, failure("メッセージを保管できなかった", err)
+		return inport.MessageOutput{}, op.fail("メッセージを保管できなかった", err)
 	}
 	if created {
 		// 宛先は、届ける時点の、会話の参加者である(MSG-13)。送信者を含む。
-		u.delivery.Deliver([]domain.UserID{pair.Low(), pair.High()}, msg)
+		conv := domain.Conversation{ID: msg.Conversation, Pair: pair}
+		u.delivery.Deliver([]domain.UserID{pair.Low(), pair.High()}, conv, msg)
 	}
 	return toOutput(msg), nil
 }

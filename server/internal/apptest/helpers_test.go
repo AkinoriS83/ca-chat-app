@@ -27,16 +27,54 @@ import (
 // ハンドラーから保管までを、成果物と同じつなぎ方(app.New)で通す。
 //
 // 保管は、テストのための PostgreSQL(compose.yaml の postgres-test)である。保管データは、消さない。
-// テストごとに、実行ごとに異なる、利用者の識別子を使い、ほかのテストが書いた保管データに、依らない。
-// 出力ポート Users は、テストが渡した識別子だけが居るとする、偽の実装に替える。
-// 固定ユーザーを通る確認は、固定ユーザーのアダプターのテストと、E2Eテストで行う。
+// 利用者は、テストごとに、要求で登録し、ログインする。連絡先と、識別名は、実行ごとに異なる値とし、ほかのテストが書いた
+// 保管データに、依らない。案内を送る出力ポート Notifier だけを、偽の実装に替え、行き先を、そこから読む。
+// 頻度の上限と、連続した失敗の計数は、サーバーごと(テストごと)に、分かれる。
 
-// fakeUsers は、出力ポート Users の、偽の実装。渡した識別子だけが、居る。空の識別子と、渡していない識別子は、居ない。
-type fakeUsers map[domain.UserID]bool
+// fakeNotifier は、出力ポート Notifier の、偽の実装。送られた案内を、連絡先ごとに覚える。
+type fakeNotifier struct {
+	mu   sync.Mutex
+	sent map[string][]notice
+	err  error
+}
 
-var _ outport.Users = fakeUsers{}
+var _ outport.Notifier = (*fakeNotifier)(nil)
 
-func (f fakeUsers) Exists(id domain.UserID) bool { return f[id] }
+// notice は、送られた案内。登録済みの案内では、行き先が、空である。
+type notice struct {
+	link      string
+	expiresAt time.Time
+}
+
+func (f *fakeNotifier) add(to domain.Contact, n notice) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.sent[to.String()] = append(f.sent[to.String()], n)
+	return nil
+}
+
+func (f *fakeNotifier) SendConfirmation(_ context.Context, _ time.Time, to domain.Contact, link string, expiresAt time.Time) error {
+	return f.add(to, notice{link: link, expiresAt: expiresAt})
+}
+
+func (f *fakeNotifier) SendAlreadyRegistered(_ context.Context, _ time.Time, to domain.Contact) error {
+	return f.add(to, notice{})
+}
+
+// last は、連絡先に送られた、最後の案内を返す。
+func (f *fakeNotifier) last(t *testing.T, contact string) notice {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sent := f.sent[contact]
+	if len(sent) == 0 {
+		t.Fatalf("案内が、送られていない")
+	}
+	return sent[len(sent)-1]
+}
 
 // syncBuffer は、同時に書き込める、記録の書き込み先。
 type syncBuffer struct {
@@ -50,6 +88,12 @@ func (s *syncBuffer) Write(p []byte) (int, error) {
 	return s.buf.Write(p)
 }
 
+func (s *syncBuffer) reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.buf.Reset()
+}
+
 func (s *syncBuffer) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -58,15 +102,41 @@ func (s *syncBuffer) String() string {
 
 // env は、テストごとの、サーバーと、利用者。
 type env struct {
-	t     *testing.T
-	srv   *httptest.Server
-	store *pgstore.Store
-	log   *syncBuffer
+	t        *testing.T
+	srv      *httptest.Server
+	store    *pgstore.Store
+	notifier *fakeNotifier
+	log      *syncBuffer
 
-	// alice、bob、carol は、居る利用者。stranger は、居ない利用者。どれも、実行ごとに異なる。
-	alice, bob, carol, stranger string
+	// alice、bob、carol は、登録し、ログインしている利用者(newChatEnv)。
+	alice, bob, carol user
 }
 
+// user は、登録した利用者と、その端末が持つ資格。ゼロ値は、ログイン状態を伴わない要求を表す。
+type user struct {
+	id, handle, name, contact string
+	// token は、ログイン状態を示す資格。
+	token string
+}
+
+// nobody は、ログイン状態を伴わない。
+var nobody user
+
+// with は、同じ利用者の、別の資格を持つ端末を返す。
+func (u user) with(token string) user {
+	u.token = token
+	return u
+}
+
+// newChatEnv は、alice、bob、carol が、登録し、ログインしているサーバーを用意する。
+func newChatEnv(t *testing.T) *env {
+	t.Helper()
+	e := newEnv(t)
+	e.alice, e.bob, e.carol = e.join("alice"), e.join("bob"), e.join("carol")
+	return e
+}
+
+// newEnv は、利用者の居ないサーバーを用意する。
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	pgURL := os.Getenv("CHAT_TEST_PG_URL")
@@ -84,14 +154,16 @@ func newEnv(t *testing.T) *env {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	suffix := "-" + randomHex(t, 8)
 	e := &env{
-		t: t, store: store, log: &syncBuffer{},
-		alice: "alice" + suffix, bob: "bob" + suffix, carol: "carol" + suffix, stranger: "stranger" + suffix,
+		t: t, store: store, notifier: &fakeNotifier{sent: map[string][]notice{}}, log: &syncBuffer{},
 	}
-	handler, closeStreams := app.New(app.Config{
-		Users:       fakeUsers{domain.UserID(e.alice): true, domain.UserID(e.bob): true, domain.UserID(e.carol): true},
+	// 時間で消す部品は、動かさない。
+	handler, closeStreams, _ := app.New(app.Config{
+		Accounts:    store,
+		Sessions:    store,
 		Messages:    store,
+		Notifier:    e.notifier,
+		AppURL:      "http://localhost:8080/",
 		StaticDir:   t.TempDir(),
 		AllowedHost: "127.0.0.1",
 		Log:         e.log,
@@ -125,6 +197,12 @@ type response struct {
 	body   string
 }
 
+// delivery は、配信で届く内容。
+type delivery struct {
+	ParticipantIDs []string `json:"participantIds"`
+	Message        message  `json:"message"`
+}
+
 // message は、端末へ渡されるメッセージ。送信の完了、履歴、配信で、同じ形である。
 type message struct {
 	ConversationID string `json:"conversationId"`
@@ -134,8 +212,17 @@ type message struct {
 	Body           string `json:"body"`
 }
 
-// do は、要求を送る。actor が空でなければ、名乗りを添える。
-func (e *env) do(method, target, actor, body string) response {
+// do は、要求を送る。端末と同じく、固定のヘッダーと、資格(あれば)を添える。
+func (e *env) do(method, target string, actor user, body string) response {
+	e.t.Helper()
+	resp, _ := e.send(method, target, actor, body, http.Header{"X-Chat-Client": {"1"}})
+	return resp
+}
+
+// send は、header を添えて、要求を送り、応答と、そのヘッダーを返す。
+//
+// 資格は、Cookie のヘッダーとして、直接添える。1つのテストで、複数の端末の資格と、無効になった資格を、使い分けるためである。
+func (e *env) send(method, target string, actor user, body string, header http.Header) (response, http.Header) {
 	e.t.Helper()
 	var reader io.Reader
 	if body != "" {
@@ -145,8 +232,9 @@ func (e *env) do(method, target, actor, body string) response {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	if actor != "" {
-		req.Header.Set("X-Chat-User", actor)
+	req.Header = header.Clone()
+	if actor.token != "" {
+		req.Header.Set("Cookie", sessionCookie+"="+actor.token)
 	}
 	resp, err := e.srv.Client().Do(req)
 	if err != nil {
@@ -157,14 +245,14 @@ func (e *env) do(method, target, actor, body string) response {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	return response{status: resp.StatusCode, body: string(data)}
+	return response{status: resp.StatusCode, body: string(data)}, resp.Header
 }
 
 // sendBody は、送信の本体を作る。値が空の項目は、含めない。
 func sendBody(t *testing.T, conversationID, partner, sendID, body string) string {
 	t.Helper()
 	fields := map[string]string{}
-	for name, value := range map[string]string{"conversationId": conversationID, "partnerId": partner, "sendId": sendID} {
+	for name, value := range map[string]string{"conversationId": conversationID, "partner": partner, "sendId": sendID} {
 		if value != "" {
 			fields[name] = value
 		}
@@ -177,26 +265,26 @@ func sendBody(t *testing.T, conversationID, partner, sendID, body string) string
 	return string(data)
 }
 
-// sendTo は、相手を指定する形で、送信する。
-func (e *env) sendTo(actor, partner, sendID, body string) response {
+// sendTo は、相手を、識別名で指定する形で、送信する。
+func (e *env) sendTo(actor user, partner, sendID, body string) response {
 	e.t.Helper()
 	return e.do("POST", "/api/messages", actor, sendBody(e.t, "", partner, sendID, body))
 }
 
 // sendIn は、会話を指定する形で、送信する。
-func (e *env) sendIn(actor, conversationID, sendID, body string) response {
+func (e *env) sendIn(actor user, conversationID, sendID, body string) response {
 	e.t.Helper()
 	return e.do("POST", "/api/messages", actor, sendBody(e.t, conversationID, "", sendID, body))
 }
 
 // mustSendTo は、相手を指定する形の送信が、完了することを確かめて、メッセージを返す。
-func (e *env) mustSendTo(actor, partner, body string) message {
+func (e *env) mustSendTo(actor user, partner, body string) message {
 	e.t.Helper()
 	return mustMessage(e.t, e.sendTo(actor, partner, newUUID(e.t), body))
 }
 
 // mustSendIn は、会話を指定する形の送信が、完了することを確かめて、メッセージを返す。
-func (e *env) mustSendIn(actor, conversationID, body string) message {
+func (e *env) mustSendIn(actor user, conversationID, body string) message {
 	e.t.Helper()
 	return mustMessage(e.t, e.sendIn(actor, conversationID, newUUID(e.t), body))
 }
@@ -213,8 +301,8 @@ func mustMessage(t *testing.T, resp response) message {
 	return msg
 }
 
-// findConversation は、相手との会話を求めて、会話の識別子を返す。成立していない場合は、空である。
-func (e *env) findConversation(actor, partner string) string {
+// findConversation は、識別名で指定した相手との会話を求めて、会話の識別子を返す。成立していない場合は、空である。
+func (e *env) findConversation(actor user, partner string) string {
 	e.t.Helper()
 	resp := e.do("GET", "/api/conversations?partner="+url.QueryEscape(partner), actor, "")
 	if resp.status != http.StatusOK {
@@ -233,7 +321,7 @@ func (e *env) findConversation(actor, partner string) string {
 }
 
 // history は、履歴を求める。before が空でなければ、起点として添える。
-func (e *env) history(actor, conversationID, before string) (msgs []message, hasMore bool) {
+func (e *env) history(actor user, conversationID, before string) (msgs []message, hasMore bool) {
 	e.t.Helper()
 	target := "/api/conversations/" + conversationID + "/messages"
 	if before != "" {
@@ -254,11 +342,14 @@ func (e *env) history(actor, conversationID, before string) (msgs []message, has
 }
 
 // stream は、配信の接続を開く。接続が成り立った時点で、サーバーは、宛先として登録している。
-func (e *env) stream(actor string) *websocket.Conn {
+// ブラウザと同じく、固定のヘッダーを添えない。
+func (e *env) stream(actor user) *websocket.Conn {
 	e.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, e.srv.URL+"/api/stream?user="+url.QueryEscape(actor), nil)
+	conn, _, err := websocket.Dial(ctx, e.srv.URL+"/api/stream", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Cookie": {sessionCookie + "=" + actor.token}},
+	})
 	if err != nil {
 		e.t.Fatalf("配信の接続を、開けない: %v", err)
 	}
@@ -266,8 +357,14 @@ func (e *env) stream(actor string) *websocket.Conn {
 	return conn
 }
 
-// receive は、配信の接続から、メッセージを、1件読む。
+// receive は、配信の接続から、1件読んで、メッセージを返す。
 func receive(t *testing.T, conn *websocket.Conn) message {
+	t.Helper()
+	return receiveDelivery(t, conn).Message
+}
+
+// receiveDelivery は、配信の接続から、届いた内容を、1件読む。
+func receiveDelivery(t *testing.T, conn *websocket.Conn) delivery {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -278,11 +375,21 @@ func receive(t *testing.T, conn *websocket.Conn) message {
 	if typ != websocket.MessageText {
 		t.Fatalf("テキストでない: %v", typ)
 	}
-	var msg message
-	if err := json.Unmarshal(data, &msg); err != nil {
+	var out delivery
+	if err := json.Unmarshal(data, &out); err != nil {
 		t.Fatalf("配信を、読めない: %v: %s", err, data)
 	}
-	return msg
+	return out
+}
+
+// wantSessionEnded は、何も届かずに、ログイン状態の終わりの符号(4001)で、配信の接続が閉じることを確かめる(AUTH-26)。
+func wantSessionEnded(t *testing.T, conn *websocket.Conn) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, data, err := conn.Read(ctx); err == nil || websocket.CloseStatus(err) != 4001 {
+		t.Errorf("符号 4001 で、閉じていない: %v %s", err, data)
+	}
 }
 
 // wantError は、拒否と失敗の応答が、状態コードと、符号だけであることを確かめる(CMN-02)。

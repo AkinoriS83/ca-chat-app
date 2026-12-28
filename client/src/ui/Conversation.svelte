@@ -1,16 +1,15 @@
 <script lang="ts">
   // 開いている会話。遡るボタン、メッセージの並び、入力欄と送信ボタン、完了しなかったことの表示からなる。
   import type { Chat, ConversationState } from '../chat/chat';
-  import type { User } from '../chat/users';
+  import type { Profile } from '../chat/types';
   import { formatSentAt } from './datetime';
   import { noticeText, texts } from './texts';
 
-  let { chat, conversation, users }: { chat: Chat; conversation: ConversationState; users: readonly User[] } =
-    $props();
+  let { chat, conversation, me }: { chat: Chat; conversation: ConversationState; me: Profile } = $props();
 
-  // 送信者の表示名(MSG-18)。
+  // 送信者の表示名(MSG-18)。参加者は、自分と、相手の2人である。
   function senderName(senderId: string): string {
-    return users.find((user) => user.id === senderId)?.name ?? senderId;
+    return senderId === me.id ? me.displayName : conversation.partner.displayName;
   }
 
   function submit(event: SubmitEvent): void {

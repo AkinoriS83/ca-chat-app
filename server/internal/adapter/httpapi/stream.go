@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -17,6 +18,10 @@ import (
 // (本文が、すべて上限の場合に、約 0.5 メガバイト。計測は、していない)。
 const streamQueueSize = 64
 
+// statusSessionEnded は、ログイン状態が無効になった接続を、閉じる時の符号。端末は、この符号だけで、ログインを求める表示に
+// 替わる(AUTH-26)。ほかの理由で閉じる時に、使わない。
+const statusSessionEnded websocket.StatusCode = 4001
+
 // stream は、配信の接続を受ける(MSG-13)。
 //
 // 順は、別の出所の判定、読み取り、登録(Subscribe)、接続の受け付けである。登録の後に、接続を受け付けるのは、
@@ -24,18 +29,15 @@ const streamQueueSize = 64
 // 登録の後は、どの終わり方でも(接続の受け付けに失敗した場合を含む)、登録を解除する。
 func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 	const operation = "配信の接続"
-	query, ok := readQuery(r)
-	// 配信の接続だけ、名乗りを、問い合わせの引数で受ける。ブラウザの WebSocket は、ヘッダーを加えられないためである。
-	actor := query.Get("user")
-	if !ok || !validText(actor) {
+	if _, ok := readQuery(r); !ok {
 		h.reject(w, inport.ReasonUnreadable)
 		return
 	}
 
 	sink := newStreamSink()
-	unsubscribe, err := h.cfg.Subscribe.Execute(r.Context(), inport.SubscribeInput{Actor: actor}, sink)
+	out, unsubscribe, err := h.cfg.Subscribe.Execute(r.Context(), inport.SubscribeInput{Caller: caller(r)}, sink)
 	if err != nil {
-		h.writeError(w, operation, err)
+		h.writePortError(w, r, operation, err)
 		return
 	}
 	defer unsubscribe()
@@ -44,22 +46,22 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 	handshake := &handshakeWriter{w: w, header: make(http.Header)}
 	conn, err := websocket.Accept(handshake, r, nil)
 	if err != nil {
-		h.rejectHandshake(w, operation, handshake, err)
+		h.rejectHandshake(w, r, operation, handshake, err)
 		return
 	}
 	// 終わり方に依らず、接続を閉じる。
 	defer func() { _ = conn.CloseNow() }()
 
-	h.serveStream(conn, sink)
+	h.serveStream(r, conn, sink, out.ExpiresAt)
 }
 
 // rejectHandshake は、接続の受け付けに失敗した要求に、応答する。ライブラリが書こうとした応答は、使わない
 // (応答の本体に、符号のほかを含めないためである。CMN-02)。
-func (h *Handler) rejectHandshake(w http.ResponseWriter, operation string, handshake *handshakeWriter, err error) {
+func (h *Handler) rejectHandshake(w http.ResponseWriter, r *http.Request, operation string, handshake *handshakeWriter, err error) {
 	switch {
 	case handshake.upgraded:
 		// 接続を切り替える応答を、書いた後の失敗である。応答は、書き直せない。
-		h.log.Error("要求の処理に、失敗した", "operation", operation, "error", err.Error())
+		h.logFailure(r, operation, err)
 	case handshake.status == http.StatusForbidden:
 		// ライブラリの検査が、別の出所からの要求として、拒否した(CMN-03)。
 		h.reject(w, inport.ReasonCrossOrigin)
@@ -67,29 +69,39 @@ func (h *Handler) rejectHandshake(w http.ResponseWriter, operation string, hands
 		// 接続を切り替える要求の形が、崩れている(CMN-10)。
 		h.reject(w, inport.ReasonUnreadable)
 	default:
-		h.writeError(w, operation, err)
+		h.fail(w, r, operation, err)
 	}
 }
 
-// serveStream は、待ち行列のメッセージを、接続へ書き込む。次のいずれかで、戻る。
-// 接続が閉じた。書き込みに失敗した。待ち行列があふれた。サーバーが停止する。
-func (h *Handler) serveStream(conn *websocket.Conn, sink *streamSink) {
+// serveStream は、待ち行列の内容を、接続へ書き込む。次のいずれかで、接続を閉じて、戻る。
+//
+//   - ログイン状態の終わりを、伝えられた。または、expiresAt の時点になった。符号を付けて閉じる(AUTH-26)。
+//     時計と比べるのは、閉じる時点を待つためだけである。期限を過ぎた後に届けないことは、ユースケースが守る(ADR-0011)。
+//   - 接続が閉じた。書き込みに失敗した。待ち行列があふれた。サーバーが停止する。符号を付けない。
+func (h *Handler) serveStream(r *http.Request, conn *websocket.Conn, sink *streamSink, expiresAt time.Time) {
 	// このスライスでは、接続を、サーバーから端末への向きにだけ使う。端末からのメッセージは、読まない。
 	// 接続が閉じると、ctx が終わる。要求の ctx は、接続を受け付けた後には、使わない。
 	ctx, cancel := context.WithCancel(conn.CloseRead(context.Background()))
 	defer cancel()
+	expired := time.NewTimer(time.Until(expiresAt))
+	defer expired.Stop()
 
+	stop := make(chan struct{})
 	written := make(chan struct{})
 	go func() {
 		defer close(written)
-		writeMessages(ctx, conn, sink.queue)
+		writeDeliveries(ctx, conn, sink.queue, stop)
 	}()
 
 	select {
 	case <-written:
+	case <-sink.terminated:
+		endSession(conn, stop)
+	case <-expired.C:
+		endSession(conn, stop)
 	case <-sink.overflow:
 		// 書き込みが進まない接続である。この端末への配信を、やめる(ADR-0005)。
-		h.log.Warn("配信の待ち行列が、あふれたため、接続を閉じる")
+		h.log.Warn("配信の待ち行列が、あふれたため、接続を閉じる", "source", source(r))
 	case <-h.done:
 	}
 	// 書き込みの途中であっても、やめさせる。
@@ -98,14 +110,31 @@ func (h *Handler) serveStream(conn *websocket.Conn, sink *streamSink) {
 	<-written
 }
 
-// writeMessages は、待ち行列のメッセージを、1件ずつ、テキストで書き込む。ctx が終わるか、書き込みに失敗すると、戻る。
-func writeMessages(ctx context.Context, conn *websocket.Conn, queue <-chan inport.MessageOutput) {
+// endSession は、待ち行列の残りを書き込ませずに、符号を付けて、接続を閉じる。
+//
+// 書き込みの途中の1件は、終わるのを待つ。途中でやめさせると、符号を送る前に、接続が切れるためである。
+// 書き込みが進まない場合と、端末が応じない場合は、ライブラリが、それぞれ5秒でやめて、接続を切る。
+func endSession(conn *websocket.Conn, stop chan<- struct{}) {
+	close(stop)
+	_ = conn.Close(statusSessionEnded, "")
+}
+
+// writeDeliveries は、待ち行列の内容を、1件ずつ、テキストで書き込む。stop が閉じるか、ctx が終わるか、書き込みに失敗すると、戻る。
+func writeDeliveries(ctx context.Context, conn *websocket.Conn, queue <-chan inport.DeliveryOutput, stop <-chan struct{}) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-stop:
+			return
 		case out := <-queue:
-			data, err := json.Marshal(toMessageJSON(out))
+			// 両方が揃っていた場合に、終わりを優先する。
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			data, err := json.Marshal(deliveryJSON{ParticipantIDs: out.Participants, Message: toMessageJSON(out.Message)})
 			if err != nil {
 				return
 			}
@@ -119,38 +148,54 @@ func writeMessages(ctx context.Context, conn *websocket.Conn, queue <-chan inpor
 // streamSink は、inport.DeliverySink を実装する。配信の接続ごとに、1つ作る。
 //
 // 接続への書き込みを待つ仕組み(待ち行列)を持ち、呼び出した側を、待たせない。待ち行列が、いっぱいの場合は、
-// そのメッセージと、以後のメッセージを捨てて、あふれたことを知らせる。接続は、閉じられる。
+// その内容と、以後の内容を捨てて、あふれたことを知らせる。接続は、閉じられる。
 type streamSink struct {
-	queue chan inport.MessageOutput
+	queue chan inport.DeliveryOutput
 	// overflow は、待ち行列が、あふれた時に、閉じる。
 	overflow chan struct{}
+	// terminated は、ログイン状態の終わりを、伝えられた時に、閉じる。
+	terminated chan struct{}
 
-	mu         sync.Mutex
-	overflowed bool
+	mu sync.Mutex
+	// ended は、あふれたか、終わりを伝えられたことを示す。以後の内容を、捨てる。
+	ended bool
 }
 
 var _ inport.DeliverySink = (*streamSink)(nil)
 
 func newStreamSink() *streamSink {
 	return &streamSink{
-		queue:    make(chan inport.MessageOutput, streamQueueSize),
-		overflow: make(chan struct{}),
+		queue:      make(chan inport.DeliveryOutput, streamQueueSize),
+		overflow:   make(chan struct{}),
+		terminated: make(chan struct{}),
 	}
 }
 
-// Deliver は、メッセージを、待ち行列に入れる。待たない。
-func (s *streamSink) Deliver(out inport.MessageOutput) {
+// Deliver は、届ける内容を、待ち行列に入れる。待たない。
+func (s *streamSink) Deliver(out inport.DeliveryOutput) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.overflowed {
+	if s.ended {
 		return
 	}
 	select {
 	case s.queue <- out:
 	default:
-		s.overflowed = true
+		s.ended = true
 		close(s.overflow)
 	}
+}
+
+// Terminate は、ログイン状態の終わりを、接続を扱う処理に知らせる。待たない。
+func (s *streamSink) Terminate() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// 先に、あふれていた場合は、接続は、既に閉じられる。
+	if s.ended {
+		return
+	}
+	s.ended = true
+	close(s.terminated)
 }
 
 // handshakeWriter は、接続の受け付けの間、ライブラリに渡す、応答の書き込み先。

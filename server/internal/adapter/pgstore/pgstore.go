@@ -1,10 +1,13 @@
-// Package pgstore は、会話とメッセージを、PostgreSQL に保管する(出力側のアダプター)。
+// Package pgstore は、会話とメッセージ、利用者と登録の申し込み、ログイン状態を、PostgreSQL に保管する(出力側のアダプター)。
 // import してよいのは、出力ポート、ドメイン、問い合わせを発行する口(sqldb)である。
 //
 // SQL と、保管先に固有の記述は、このパッケージの外に、出さない(ADR-0004)。文は、定数で書き、値は、すべて、
 // プレースホルダーで渡す。定数の文の中に、値を書かない。
 // ドメインの型について使うのは、値の取り出しと、再現のための関数(Restore…)だけである。規則による判定は、行わない。
-// エラーの文面に、入力の値を含めない(CMN-04)。
+// エラーの文面に、入力の値を含めない(CMN-04)。重複を許さない制約に当たりうる書き込みは、エラーにならない文で書く。
+// 制約のエラーの文面は、キーの値(連絡先など)を含みうるためである。
+//
+// 会話とメッセージは、このファイルに、利用者と申し込みは、accounts.go に、ログイン状態は、sessions.go に置く。
 package pgstore
 
 import (
@@ -91,7 +94,7 @@ ORDER BY position DESC LIMIT $3`
 // errDuplicateSend は、同じ送信のメッセージを、既に保管していたことを、トランザクションの外へ伝える。
 var errDuplicateSend = errors.New("pgstore: 同じ送信のメッセージを、既に保管している")
 
-// Store は、outport.MessageStore を実装する。
+// Store は、outport.MessageStore、outport.Accounts、outport.Sessions を実装する。
 type Store struct {
 	db *sqldb.DB
 }
@@ -125,7 +128,22 @@ func createTables(ctx context.Context, db *sqldb.DB) error {
 		if _, err := tx.Exec(ctx, createConversations); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, createMessages)
+		if _, err := tx.Exec(ctx, createMessages); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, createUsers); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, createApplications); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, createApplicationsIndex); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, createSessions); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, createSessionsIndex)
 		return err
 	})
 }

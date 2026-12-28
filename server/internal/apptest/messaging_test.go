@@ -2,6 +2,7 @@ package apptest
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -15,22 +16,22 @@ const sentAtLayout = "2006-01-02T15:04:05.000Z"
 
 // CNV-02、CNV-05、MSG-05〜07、MSG-15: 最初のメッセージで、会話が成立する。送信の2つの形と、完了の応答、履歴。
 func TestSendAndReadHistory(t *testing.T) {
-	e := newEnv(t)
+	e := newChatEnv(t)
 
 	// 会話を求めただけでは、成立しない。
-	if id := e.findConversation(e.alice, e.bob); id != "" {
+	if id := e.findConversation(e.alice, e.bob.handle); id != "" {
 		t.Fatalf("送信の前に、会話が成立している: %s", id)
 	}
-	if id := e.findConversation(e.alice, e.bob); id != "" {
+	if id := e.findConversation(e.alice, e.bob.handle); id != "" {
 		t.Fatalf("会話を求めただけで、成立した: %s", id)
 	}
 
 	// 相手を指定する形。本文は、受け取った通りに保管する(揃えない)。
 	const body = "  こんにちは\n\t😀  \n"
 	before := time.Now().UTC().Truncate(time.Millisecond)
-	first := e.mustSendTo(e.alice, e.bob, body)
+	first := e.mustSendTo(e.alice, e.bob.handle, body)
 	after := time.Now().UTC()
-	if first.Position != 1 || first.SenderID != e.alice || first.Body != body {
+	if first.Position != 1 || first.SenderID != e.alice.id || first.Body != body {
 		t.Errorf("完了の応答が違う: %+v", first)
 	}
 	// 送信の日時は、システムが、要求を受け付けた時点である。
@@ -43,31 +44,31 @@ func TestSendAndReadHistory(t *testing.T) {
 	}
 
 	// 成立した会話は、どちらの参加者からも、同じ識別子で求められる。
-	conv := e.findConversation(e.alice, e.bob)
+	conv := e.findConversation(e.alice, e.bob.handle)
 	if conv == "" || conv != first.ConversationID {
 		t.Fatalf("会話の識別子が違う: %q、完了の応答は %q", conv, first.ConversationID)
 	}
-	if got := e.findConversation(e.bob, e.alice); got != conv {
+	if got := e.findConversation(e.bob, e.alice.handle); got != conv {
 		t.Errorf("相手から求めた会話が違う: %q", got)
 	}
 	// ほかの相手との会話は、成立していない。
-	if got := e.findConversation(e.alice, e.carol); got != "" {
+	if got := e.findConversation(e.alice, e.carol.handle); got != "" {
 		t.Errorf("送っていない相手との会話が、成立している: %q", got)
 	}
 
 	// 会話を指定する形。
 	second := e.mustSendIn(e.bob, conv, "返信")
-	if second.ConversationID != conv || second.Position != 2 || second.SenderID != e.bob {
+	if second.ConversationID != conv || second.Position != 2 || second.SenderID != e.bob.id {
 		t.Errorf("会話を指定する送信の応答が違う: %+v", second)
 	}
 	// MSG-06: 成立している相手への、相手を指定する送信は、その会話へのメッセージとして扱う。
-	third := e.mustSendTo(e.bob, e.alice, "相手を指定した、2通目")
+	third := e.mustSendTo(e.bob, e.alice.handle, "相手を指定した、2通目")
 	if third.ConversationID != conv || third.Position != 3 {
 		t.Errorf("成立している相手への送信の応答が違う: %+v", third)
 	}
 
 	// 履歴は、順序の昇順であり、完了の応答と、同じ内容である。
-	for _, actor := range []string{e.alice, e.bob} {
+	for _, actor := range []user{e.alice, e.bob} {
 		msgs, hasMore := e.history(actor, conv, "")
 		wantPositions(t, msgs, 1, 3)
 		if hasMore {
@@ -83,21 +84,25 @@ func TestSendAndReadHistory(t *testing.T) {
 
 // MSG-13: 保管したメッセージを、会話の2人の、すべての接続に届ける。送信者の、別の接続を含む。参加者でない利用者の接続には、届けない。
 func TestDeliveryRecipients(t *testing.T) {
-	e := newEnv(t)
+	e := newChatEnv(t)
 	alice1, alice2 := e.stream(e.alice), e.stream(e.alice)
 	bob := e.stream(e.bob)
 	carol := e.stream(e.carol)
 
-	sent := e.mustSendTo(e.alice, e.bob, "alice から bob へ")
+	sent := e.mustSendTo(e.alice, e.bob.handle, "alice から bob へ")
 	for name, conn := range map[string]*websocket.Conn{"送信者の接続": alice1, "送信者の、別の接続": alice2, "相手の接続": bob} {
-		// 届ける内容は、完了の応答と、同じである。
-		if got := receive(t, conn); got != sent {
-			t.Errorf("%sに届いた内容が違う: got %+v, want %+v", name, got, sent)
+		// 届ける内容は、参加者の2人と、完了の応答と同じメッセージである。
+		got := receiveDelivery(t, conn)
+		if got.Message != sent {
+			t.Errorf("%sに届いた内容が違う: got %+v, want %+v", name, got.Message, sent)
+		}
+		if ids := got.ParticipantIDs; len(ids) != 2 || !slices.Contains(ids, e.alice.id) || !slices.Contains(ids, e.bob.id) {
+			t.Errorf("%sに届いた参加者が違う: %v", name, ids)
 		}
 	}
 
 	// 参加者でない carol には、届いていない。carol が次に受け取るのは、carol が参加する会話のメッセージである。
-	toCarol := e.mustSendTo(e.bob, e.carol, "bob から carol へ")
+	toCarol := e.mustSendTo(e.bob, e.carol.handle, "bob から carol へ")
 	if got := receive(t, carol); got != toCarol {
 		t.Errorf("参加者でない利用者の接続に、届いた: %+v", got)
 	}
@@ -116,11 +121,11 @@ func TestDeliveryRecipients(t *testing.T) {
 // MSG-08: 同じ送信者の、同じ送信の識別子の送信は、新たに保管も配信もせず、既に保管したメッセージについて、完了を示す。
 // 会話、相手、本文が異なっても、同じ送信として扱う。
 func TestSameSend(t *testing.T) {
-	e := newEnv(t)
+	e := newChatEnv(t)
 	alice := e.stream(e.alice)
 	sendID := newUUID(t)
 
-	first := e.sendTo(e.alice, e.bob, sendID, "最初の本文")
+	first := e.sendTo(e.alice, e.bob.handle, sendID, "最初の本文")
 	sent := mustMessage(t, first)
 	if got := receive(t, alice); got != sent {
 		t.Fatalf("配信の内容が違う: %+v", got)
@@ -128,23 +133,23 @@ func TestSameSend(t *testing.T) {
 
 	// 同じ本文。変えた本文。会話を指定する形。別の相手。どれも、最初のメッセージの完了を、同じ応答で示す。
 	for name, resp := range map[string]response{
-		"同じ本文の送り直し": e.sendTo(e.alice, e.bob, sendID, "最初の本文"),
-		"本文を変えた送信":  e.sendTo(e.alice, e.bob, sendID, "変えた本文"),
+		"同じ本文の送り直し": e.sendTo(e.alice, e.bob.handle, sendID, "最初の本文"),
+		"本文を変えた送信":  e.sendTo(e.alice, e.bob.handle, sendID, "変えた本文"),
 		"会話を指定する形":  e.sendIn(e.alice, sent.ConversationID, sendID, "変えた本文"),
-		"別の相手への送信":  e.sendTo(e.alice, e.carol, sendID, "別の相手"),
+		"別の相手への送信":  e.sendTo(e.alice, e.carol.handle, sendID, "別の相手"),
 	} {
 		if resp != first {
 			t.Errorf("%sの応答が、最初の完了と違う: %d %s", name, resp.status, resp.body)
 		}
 	}
 	// 別の相手との会話は、成立していない(CNV-05)。
-	if got := e.findConversation(e.alice, e.carol); got != "" {
+	if got := e.findConversation(e.alice, e.carol.handle); got != "" {
 		t.Errorf("同じ送信を、別の相手に送って、会話が成立した: %q", got)
 	}
 
 	// 同じ送信者の、新しい送信の識別子は、別の送信である。送信者が異なれば、同じ送信の識別子でも、別の送信である。
-	second := e.mustSendTo(e.alice, e.bob, "2通目")
-	byBob := mustMessage(t, e.sendTo(e.bob, e.alice, sendID, "bob の送信"))
+	second := e.mustSendTo(e.alice, e.bob.handle, "2通目")
+	byBob := mustMessage(t, e.sendTo(e.bob, e.alice.handle, sendID, "bob の送信"))
 	if second.Position != 2 || byBob.Position != 3 {
 		t.Errorf("別の送信の順序が違う: %d、%d", second.Position, byBob.Position)
 	}
@@ -161,7 +166,7 @@ func TestSameSend(t *testing.T) {
 
 // MSG-08: 同じ送信の識別子を持つ要求が、同時に届いても、保管するメッセージは、1つであり、配信も、1回である。
 func TestConcurrentSameSend(t *testing.T) {
-	e := newEnv(t)
+	e := newChatEnv(t)
 	bob := e.stream(e.bob)
 	sendID := newUUID(t)
 
@@ -172,7 +177,7 @@ func TestConcurrentSameSend(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			responses[i] = e.sendTo(e.alice, e.bob, sendID, "同時の、同じ送信")
+			responses[i] = e.sendTo(e.alice, e.bob.handle, sendID, "同時の、同じ送信")
 		}()
 	}
 	wg.Wait()
@@ -189,7 +194,7 @@ func TestConcurrentSameSend(t *testing.T) {
 	if got := receive(t, bob); got != sent {
 		t.Errorf("配信の内容が違う: %+v", got)
 	}
-	next := e.mustSendTo(e.alice, e.bob, "次の送信")
+	next := e.mustSendTo(e.alice, e.bob.handle, "次の送信")
 	if got := receive(t, bob); got != next {
 		t.Errorf("同じ送信を、2回以上、配信した: %+v", got)
 	}
@@ -197,12 +202,12 @@ func TestConcurrentSameSend(t *testing.T) {
 
 // CNV-05: 双方が、同時に、最初のメッセージを送ると、1つの会話が成立し、両方のメッセージが、その会話に入る。
 func TestConcurrentFirstMessages(t *testing.T) {
-	e := newEnv(t)
+	e := newChatEnv(t)
 	var fromAlice, fromBob response
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); fromAlice = e.sendTo(e.alice, e.bob, newUUID(t), "alice から") }()
-	go func() { defer wg.Done(); fromBob = e.sendTo(e.bob, e.alice, newUUID(t), "bob から") }()
+	go func() { defer wg.Done(); fromAlice = e.sendTo(e.alice, e.bob.handle, newUUID(t), "alice から") }()
+	go func() { defer wg.Done(); fromBob = e.sendTo(e.bob, e.alice.handle, newUUID(t), "bob から") }()
 	wg.Wait()
 
 	a, b := mustMessage(t, fromAlice), mustMessage(t, fromBob)
@@ -222,8 +227,8 @@ func TestConcurrentFirstMessages(t *testing.T) {
 // MSG-15: メッセージが50件の会話では、最初の応答が、50件と、残っていないことを示す。51件の会話では、最初の応答が、
 // 新しい側の50件と、残っていることを示し、次の応答が、最も古い1件と、残っていないことを示す。
 func TestHistoryPages(t *testing.T) {
-	e := newEnv(t)
-	conv := e.mustSendTo(e.alice, e.bob, "1件目").ConversationID
+	e := newChatEnv(t)
+	conv := e.mustSendTo(e.alice, e.bob.handle, "1件目").ConversationID
 	for i := 2; i <= 50; i++ {
 		e.mustSendIn(e.bob, conv, strconv.Itoa(i)+"件目")
 	}

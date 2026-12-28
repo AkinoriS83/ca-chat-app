@@ -22,6 +22,14 @@ linters:
           deny:
             - pkg: net/http
               desc: net/http と、その下を使えるのは、ハンドラーと、組み立てだけである(ADR-0001)
+        # net/smtp を import できるのは、案内を送るアダプターだけである(ADR-0001「決定」の「使える依存物」、ADR-0013)。
+        net-smtp:
+          list-mode: lax
+          files:
+            - "!**/internal/adapter/smtpnotice/**"
+          deny:
+            - pkg: net/smtp
+              desc: net/smtp を使えるのは、案内を送るアダプター(smtpnotice)だけである(ADR-0001)
         # database/sql と、その下を import できるのは、問い合わせを発行する口だけである(ADR-0004「決定」)。
         database-sql:
           list-mode: lax

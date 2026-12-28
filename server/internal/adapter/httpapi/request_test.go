@@ -27,7 +27,7 @@ func TestUnreadableSendBody(t *testing.T) {
 		"本文がオブジェクト":        `{"body":{"text":"a"}}`,
 		"送信の識別子が数":         `{"sendId":1,"body":"a"}`,
 		"会話の識別子が配列":        `{"conversationId":[],"body":"a"}`,
-		"相手がオブジェクト":        `{"partnerId":{},"body":"a"}`,
+		"相手がオブジェクト":        `{"partner":{},"body":"a"}`,
 		"本文の項目の重なり":        `{"body":"a","body":"b"}`,
 		"送信の識別子の重なり":       `{"sendId":"` + sendID + `","sendId":"` + sendID + `","body":"a"}`,
 		"知らない項目の重なり":       `{"x":1,"x":2,"body":"a"}`,
@@ -57,7 +57,7 @@ func TestBodyInvalidSequence(t *testing.T) {
 		"対にならない、上位のサロゲート":     `{"body":"a\ud83db"}`,
 		"対にならない、下位のサロゲート":     `{"body":"\ude00"}`,
 		"逆の順のサロゲート":           `{"body":"\ude00\ud83d"}`,
-		"本文が、最初の項目でない":        `{"sendId":"` + sendID + `","partnerId":"bob","body":"\ud800"}`,
+		"本文が、最初の項目でない":        `{"sendId":"` + sendID + `","partner":"bob","body":"\ud800"}`,
 		"本文の後の項目も、正しくない並びである": "{\"body\":\"\\ud800\",\"sendId\":\"\xff\"}",
 	}
 	for name, body := range cases {
@@ -75,7 +75,7 @@ func TestBodyInvalidSequence(t *testing.T) {
 func TestInvalidSequenceOutsideBody(t *testing.T) {
 	bodies := map[string]string{
 		"送信の識別子":           "{\"sendId\":\"\xff\",\"body\":\"a\"}",
-		"相手":               "{\"partnerId\":\"\\ud800\",\"body\":\"a\"}",
+		"相手":               "{\"partner\":\"\\ud800\",\"body\":\"a\"}",
 		"会話の識別子":           "{\"conversationId\":\"\xff\",\"body\":\"a\"}",
 		"知らない項目":           "{\"extra\":\"\xff\",\"body\":\"a\"}",
 		"項目の名前":            "{\"bo\xffdy\":\"a\"}",
@@ -94,12 +94,8 @@ func TestInvalidSequenceOutsideBody(t *testing.T) {
 	}
 
 	requests := map[string]func() *http.Request{
-		"名乗り(会話を求める)": func() *http.Request { return as(request("GET", "/api/conversations?partner=bob", ""), "ali\xffce") },
-		"名乗り(送信)":     func() *http.Request { return as(request("POST", "/api/messages", `{"body":"a"}`), "\xff") },
-		"名乗り(履歴)":     func() *http.Request { return as(request("GET", "/api/conversations/"+convID+"/messages", ""), "\xff") },
-		"名乗り(配信の接続)":  func() *http.Request { return request("GET", "/api/stream?user=%ff", "") },
-		"相手":          func() *http.Request { return as(request("GET", "/api/conversations?partner=%ff", ""), "alice") },
-		"会話の識別子":      func() *http.Request { return as(request("GET", "/api/conversations/%ff/messages", ""), "alice") },
+		"相手":     func() *http.Request { return as(request("GET", "/api/conversations?partner=%ff", ""), "alice") },
+		"会話の識別子": func() *http.Request { return as(request("GET", "/api/conversations/%ff/messages", ""), "alice") },
 		"起点": func() *http.Request {
 			return as(request("GET", "/api/conversations/"+convID+"/messages?before=%ed%a0%80", ""), "alice")
 		},
@@ -121,7 +117,7 @@ func TestMalformedQuery(t *testing.T) {
 		"/api/conversations?partner=%zz",
 		"/api/conversations?partner=bob&x=%",
 		"/api/conversations/" + convID + "/messages?before=%2",
-		"/api/stream?user=%zz",
+		"/api/stream?x=%zz",
 		"/api/conversations?partner=bob;x=1",
 	} {
 		f := newFixture(t)
@@ -174,7 +170,7 @@ func (readCloser) Close() error { return nil }
 // CMN-10: 上限ちょうどの本文(2,000 個)を、すべて、基本多言語面の外の文字とし、すべて、エスケープの形で表した送信を、読める。
 func TestReadsFullyEscapedLongestBody(t *testing.T) {
 	f := newFixture(t)
-	body := `{"conversationId":"` + convID + `","partnerId":null,"sendId":"` + sendID + `","body":"` +
+	body := `{"conversationId":"` + convID + `","partner":null,"sendId":"` + sendID + `","body":"` +
 		strings.Repeat(`\ud83d\ude00`, 2000) + `"}`
 	if len(body) > maxBodyBytes {
 		t.Fatalf("本体が、上限を超えている: %d", len(body))
@@ -188,13 +184,13 @@ func TestReadsFullyEscapedLongestBody(t *testing.T) {
 	}
 }
 
-// 判定の順序: 読み取れない要求は、名乗りがなくても、読み取れないことを示して、拒否する(CMN-10 は、AUTH-03 より先である)。
-func TestUnreadableBeforeActor(t *testing.T) {
+// 判定の順序: 読み取れない要求は、資格がなくても、読み取れないことを示して、拒否する(CMN-10 は、AUTH-03 より先である)。
+func TestUnreadableBeforeLogin(t *testing.T) {
 	f := newFixture(t)
 	wantError(t, f.do(request("POST", "/api/messages", `{"body":`)), http.StatusBadRequest, "unreadable")
 	wantError(t, f.do(request("POST", "/api/messages", `{"body":"\ud800"}`)), http.StatusUnprocessableEntity, "body_invalid_char")
 	wantError(t, f.do(request("GET", "/api/conversations?partner=%zz", "")), http.StatusBadRequest, "unreadable")
-	wantError(t, f.do(request("GET", "/api/stream?user=%zz", "")), http.StatusBadRequest, "unreadable")
+	wantError(t, f.do(request("GET", "/api/stream?x=%zz", "")), http.StatusBadRequest, "unreadable")
 	if f.portCalls() != 0 {
 		t.Errorf("口を呼んだ: %d回", f.portCalls())
 	}
