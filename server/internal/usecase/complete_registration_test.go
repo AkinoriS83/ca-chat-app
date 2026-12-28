@@ -139,9 +139,6 @@ func TestCompleteRegistrationHandleTaken(t *testing.T) {
 	f.accounts.result = &taken
 	token := f.addApplication(t, "new@example.com", 1)
 	wantRejection(t, f.complete(completion(token.Reveal())), inport.ReasonHandleTaken)
-	if len(f.accounts.applications) != 1 {
-		t.Errorf("申し込みが、残っていない")
-	}
 }
 
 // AUTH-14: 送信元ごとに、1時間に20回まで。後の判定で拒否した要求も、数える。AUTH-15 より先に判定する。

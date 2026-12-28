@@ -75,6 +75,29 @@ func TestCountAttempt(t *testing.T) {
 	wantAllowed(t, "再び達した後", l.CountAttempt(reset, k), false)
 }
 
+// AUTH-21: 上限に達していなくても、最後に数えた時点から、期間ちょうどで、0 に戻る。直前では、戻らない。
+func TestCountAttemptResetsBelowMax(t *testing.T) {
+	l := New()
+	k := outport.Limit{Key: "a", Window: 15 * time.Minute, Max: 5}
+	for range 4 {
+		wantAllowed(t, "上限の手前まで", l.CountAttempt(base, k), true)
+	}
+	reset := base.Add(15 * time.Minute)
+	for range 5 {
+		wantAllowed(t, "期間ちょうどの後", l.CountAttempt(reset, k), true)
+	}
+	wantAllowed(t, "再び達した後", l.CountAttempt(reset, k), false)
+
+	// 期間の直前に数えたものは、前の数に続く。
+	before := outport.Limit{Key: "b", Window: 15 * time.Minute, Max: 5}
+	for range 4 {
+		wantAllowed(t, "上限の手前まで", l.CountAttempt(base, before), true)
+	}
+	last := base.Add(15*time.Minute - time.Nanosecond)
+	wantAllowed(t, "期間の直前", l.CountAttempt(last, before), true)
+	wantAllowed(t, "続けて数えて、達した後", l.CountAttempt(last, before), false)
+}
+
 // AUTH-21: Clear で、0 に戻る。その単位だけに効き、Allow が数えた数は、変えない。
 func TestClear(t *testing.T) {
 	l := New()

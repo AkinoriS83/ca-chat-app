@@ -121,18 +121,46 @@ func TestApplyRegistrationLimitByContact(t *testing.T) {
 	}
 }
 
-// AUTH-13: 送信元ごとに、1時間に20回まで。
+// AUTH-13、CMN-11: 送信元ごとに、1時間に20回まで。1回目から1時間ちょうどで、受け付ける。
+// 送信元の上限で拒否した申し込みは、連絡先にも、数えない。
 func TestApplyRegistrationLimitBySource(t *testing.T) {
 	f := newFixture(t)
+	first := f.now
 	contact := func(i int) *string { return ptr(strings.Repeat("a", i+1) + "@example.com") }
 	for i := range 20 {
 		if err := f.apply(testSource, contact(i)); err != nil {
 			t.Fatalf("%d 回目を、拒否した: %v", i+1, err)
 		}
 	}
-	wantRejection(t, f.apply(testSource, contact(20)), inport.ReasonRateLimited)
+	// 連絡先の上限と、同じ回数だけ、拒否させる。
+	for range 3 {
+		wantRejection(t, f.apply(testSource, contact(20)), inport.ReasonRateLimited)
+	}
 	if err := f.apply("192.0.2.2", contact(20)); err != nil {
 		t.Errorf("ほかの送信元を、拒否した: %v", err)
+	}
+	f.now = first.Add(time.Hour - time.Nanosecond)
+	wantRejection(t, f.apply(testSource, contact(21)), inport.ReasonRateLimited)
+	f.now = first.Add(time.Hour)
+	if err := f.apply(testSource, contact(21)); err != nil {
+		t.Errorf("1時間が過ぎた後も、拒否した: %v", err)
+	}
+}
+
+// CMN-11: 連絡先の上限で拒否した申し込みは、送信元にも、数えない。
+func TestApplyRegistrationRejectedByContactIsNotCountedForSource(t *testing.T) {
+	f := newFixture(t)
+	for i := range 3 {
+		if err := f.apply("192.0.2.2", ptr("new@example.com")); err != nil {
+			t.Fatalf("%d 回目を、拒否した: %v", i+1, err)
+		}
+	}
+	// 送信元の上限と、同じ回数だけ、拒否させる。
+	for range 20 {
+		wantRejection(t, f.apply(testSource, ptr("new@example.com")), inport.ReasonRateLimited)
+	}
+	if err := f.apply(testSource, ptr("other@example.com")); err != nil {
+		t.Errorf("拒否した申し込みを、送信元に数えた: %v", err)
 	}
 }
 

@@ -415,7 +415,11 @@ describe('ログイン状態が無効になった時(AUTH-26)', () => {
     expect(signIn().reason).toBe('loginRequired');
   });
 
-  it('応答を待っていた要求の結果と、後から届いた内容を捨て、次のログインの画面に、持ち越さない', async () => {
+  // 成功の結果も、AUTH-03 の拒否も、捨てる。拒否で、次のログインの画面を、替えない。
+  it.each([
+    ['成功', ok({ partner: bob, conversationId: CONV })],
+    ['AUTH-03 の拒否', rejected('login_required')],
+  ])('応答を待っていた要求の結果(%s)と、後から届いた内容を捨て、次のログインの画面に、持ち越さない', async (_, stale) => {
     await openAsAlice();
     const old = home().chat;
     old.find();
@@ -428,7 +432,7 @@ describe('ログイン状態が無効になった時(AUTH-26)', () => {
     last(transport.streams).opened.reply(ok(null));
     await settle();
 
-    last(transport.finds).response.reply(rejected('login_required'));
+    last(transport.finds).response.reply(stale);
     stream.deliver(delivery(message(1)));
     stream.endSession();
     await settle();

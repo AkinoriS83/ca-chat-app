@@ -82,17 +82,20 @@ func TestRegistration(t *testing.T) {
 		t.Errorf("応答が違う: %d %s", resp.status, resp.body)
 	}
 
-	wantOK(t, e.complete(confirmation, handle, "<b>名前</b>", testSecret), `{}`)
+	// 登録の完了によっては、ログイン状態を与えない。成功した応答を、確かめる。
+	completed, header := e.send("POST", "/api/users", nobody, jsonBody(t, map[string]string{
+		"confirmation": confirmation, "handle": handle, "displayName": "<b>名前</b>", "secret": testSecret,
+	}), http.Header{"X-Chat-Client": {"1"}})
+	wantOK(t, completed, `{}`)
+	if len(header.Values("Set-Cookie")) != 0 {
+		t.Errorf("登録の完了の応答で、Cookie を設定した")
+	}
 	user, stored, found, err := e.store.FindByContact(t.Context(), domain.RestoreContact(contact))
 	if err != nil || !found {
 		t.Fatalf("利用者が、居ない: %v", err)
 	}
 	if user.Handle.String() != handle || user.DisplayName.String() != "<b>名前</b>" {
 		t.Errorf("利用者が違う")
-	}
-	// 登録の完了によっては、ログイン状態を与えない。
-	if _, header := e.send("POST", "/api/users", nobody, `{}`, http.Header{"X-Chat-Client": {"1"}}); len(header.Values("Set-Cookie")) != 0 {
-		t.Errorf("登録の完了の要求で、Cookie を設定した")
 	}
 	// AUTH-18: 保管する値に、秘密が、そのままの形でない。
 	if s := stored.String(); strings.Contains(s, testSecret) || !strings.HasPrefix(s, "$argon2id$") {
@@ -103,6 +106,11 @@ func TestRegistration(t *testing.T) {
 	wantError(t, e.complete(confirmation, newHandle(t), "名前", testSecret), http.StatusUnprocessableEntity, "confirmation_invalid")
 	// 上限(AUTH-13)が、ほかの連絡先に、及ばない。
 	other := e.mustApply(newContact(t))
+	// AUTH-16 を、AUTH-17 より先に判定する。使われている識別名でも、項目の誤りを示す。
+	resp = e.complete(other, handle, "名前", strings.Repeat("a", 14))
+	if want := `{"error":"profile_invalid","fields":{"secret":"too_short"}}`; resp.status != http.StatusUnprocessableEntity || resp.body != want {
+		t.Errorf("応答が違う: %d %s", resp.status, resp.body)
+	}
 	// AUTH-17: 識別名が、使われている。別の識別名で、同じ資格のまま、完了できる。
 	wantError(t, e.complete(other, handle, "名前", testSecret), http.StatusConflict, "handle_taken")
 	wantOK(t, e.complete(other, newHandle(t), "名前", testSecret), `{}`)
