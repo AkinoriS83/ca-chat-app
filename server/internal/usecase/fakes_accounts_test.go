@@ -213,6 +213,7 @@ func (f *fakeHasher) Verify(_ context.Context, stored domain.StoredSecret, secre
 // notice は、送られた案内。
 type notice struct {
 	kind, to, link    string
+	lang              domain.Language
 	sentAt, expiresAt time.Time
 }
 
@@ -223,15 +224,15 @@ type fakeNotifier struct {
 	sent   []notice
 }
 
-func (f *fakeNotifier) SendConfirmation(_ context.Context, sentAt time.Time, to domain.Contact, link string, expiresAt time.Time) error {
+func (f *fakeNotifier) SendConfirmation(_ context.Context, sentAt time.Time, to domain.Contact, lang domain.Language, link string, expiresAt time.Time) error {
 	*f.events = append(*f.events, "SendConfirmation")
-	f.sent = append(f.sent, notice{kind: "確認", to: to.String(), link: link, sentAt: sentAt, expiresAt: expiresAt})
+	f.sent = append(f.sent, notice{kind: "確認", to: to.String(), lang: lang, link: link, sentAt: sentAt, expiresAt: expiresAt})
 	return f.err
 }
 
-func (f *fakeNotifier) SendAlreadyRegistered(_ context.Context, sentAt time.Time, to domain.Contact) error {
+func (f *fakeNotifier) SendAlreadyRegistered(_ context.Context, sentAt time.Time, to domain.Contact, lang domain.Language) error {
 	*f.events = append(*f.events, "SendAlreadyRegistered")
-	f.sent = append(f.sent, notice{kind: "登録済み", to: to.String(), sentAt: sentAt})
+	f.sent = append(f.sent, notice{kind: "登録済み", to: to.String(), lang: lang, sentAt: sentAt})
 	return f.err
 }
 

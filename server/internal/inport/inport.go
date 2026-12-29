@@ -81,6 +81,9 @@ type Caller struct {
 type ApplyRegistrationInput struct {
 	Caller
 	Contact *string
+	// Language は、添えられた表示言語。nil は、項目がないか、文字列でないことを表す。
+	// 対応する言語を示すかは、確かめていない(LNG-07)。
+	Language *string
 }
 
 // CompleteRegistrationInput は、CompleteRegistration の入力。nil は、項目がないことを表す。

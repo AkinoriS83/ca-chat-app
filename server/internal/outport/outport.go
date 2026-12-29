@@ -142,14 +142,16 @@ type SecretHasher interface {
 
 // Notifier は、連絡先へ、案内を送る(AUTH-09)。送り終えてから、戻る。sentAt は、その操作の時刻である。
 //
+// 文面と、日時の表記は、アダプターが、lang の言語で作る(LNG-06、LNG-07)。日時は、協定世界時で示す。
+//
 // 送れなかった場合は、エラーを返す。エラーの文面に、宛先と、行き先を含めない(CMN-04)。
 type Notifier interface {
 	// SendConfirmation は、確認の案内を送る。link は、登録を続ける画面を開く行き先であり、確認のための資格を含む。
-	// expiresAt は、申し込みの有効期限(AUTH-10)の時点である。日時の表記は、アダプターが作る。
-	SendConfirmation(ctx context.Context, sentAt time.Time, to domain.Contact, link string, expiresAt time.Time) error
+	// expiresAt は、申し込みの有効期限(AUTH-10)の時点である。
+	SendConfirmation(ctx context.Context, sentAt time.Time, to domain.Contact, lang domain.Language, link string, expiresAt time.Time) error
 
 	// SendAlreadyRegistered は、登録済みの案内を送る。
-	SendAlreadyRegistered(ctx context.Context, sentAt time.Time, to domain.Contact) error
+	SendAlreadyRegistered(ctx context.Context, sentAt time.Time, to domain.Contact, lang domain.Language) error
 }
 
 // Limit は、数える単位(Key)と、期間、回数。値は、ユースケースが渡す。

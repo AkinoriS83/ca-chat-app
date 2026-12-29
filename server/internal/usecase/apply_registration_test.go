@@ -14,8 +14,15 @@ import (
 const testAppURL = "http://localhost:8080/"
 
 func (f *fixture) apply(source string, contact *string) error {
+	return f.applyIn(nil, source, contact)
+}
+
+// applyIn は、表示言語を添えて、申し込む。
+func (f *fixture) applyIn(language *string, source string, contact *string) error {
 	u := NewApplyRegistration(f.accounts, f.notifier, f.limiter, f.log, f.clock, f.random, testAppURL)
-	return u.Execute(context.Background(), inport.ApplyRegistrationInput{Caller: inport.Caller{Source: source}, Contact: contact})
+	return u.Execute(context.Background(), inport.ApplyRegistrationInput{
+		Caller: inport.Caller{Source: source}, Contact: contact, Language: language,
+	})
 }
 
 // addUser は、登録済みの利用者を加える。
@@ -70,6 +77,33 @@ func TestApplyRegistrationAlreadyRegistered(t *testing.T) {
 	wantEvents(t, f.events, "FindByContact", "SendAlreadyRegistered")
 	if sent := f.notifier.sent[0]; sent.to != "alice@example.com" || !sent.sentAt.Equal(f.now) {
 		t.Errorf("案内が違う: %+v", sent)
+	}
+}
+
+// LNG-07: 2つの案内の、どちらも、添えられた表示言語から決めた言語で送る。添えられた値は、記録に渡さない。
+func TestApplyRegistrationLanguage(t *testing.T) {
+	for name, tt := range map[string]struct {
+		language *string
+		want     domain.Language
+	}{
+		"日本語": {ptr("ja"), domain.Japanese()}, "英語": {ptr("en"), domain.English()},
+		"ない": {nil, domain.English()}, "対応しない": {ptr("fr"), domain.English()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			for _, contact := range []string{"new@example.com", "alice@example.com"} {
+				if err := f.applyIn(tt.language, testSource, ptr(contact)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wantEvents(t, f.events, "FindByContact", "SaveApplication", "SendConfirmation", "FindByContact", "SendAlreadyRegistered")
+			for _, sent := range f.notifier.sent {
+				if sent.lang != tt.want {
+					t.Errorf("%sの案内の言語が違う: %+v", sent.kind, sent.lang)
+				}
+			}
+			wantRecorded(t, f.log)
+		})
 	}
 }
 
