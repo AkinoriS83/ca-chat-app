@@ -93,6 +93,7 @@
 - 道具が、サーバーと端末で、2組になる。言語が、2つであるためである。
 - サーバーの `import` の規則が、2つの設定(go-arch-lint、depguard)に分かれる。層を加える・変えるときは、両方を直す。
 - 検査が止めるのは、`import` に現れる違反である。[ADR-0001](0001-server-implementation-and-layers.md)「帰結」に挙げた事項は、どの道具でも、検査の対象にならない。
+- 端末の、`import` の向きの検査は、実行時に、行き先を決める `import()` と、`import { type X }`(実行時にも、行き先を読み込む)を、止めない。どちらも、禁じる規則を、別に加えて止めている。端末の検査の設定を直すときは、この2つの規則を、保つ。
 - 構造の検査には、テストのファイルだけに、依存物を許す書き方がない。テストだけが使う依存物(配信の接続を開くためのもの)は、成果物の起動点とは別のパッケージに置いて、成果物の起動点に、許さない。置き方は、詳細設計で定める。
 - E2Eテストで確かめるのは、Chromium での動作だけである。対応するブラウザは、仕様が定める(CMN-14)。
 - 検査とテストを実行する端末に、`make` が要る。`make` の版は、イメージとロックファイルでは、固定されない。
@@ -103,27 +104,21 @@
 
 ## 確かめたこと、確かめていないこと
 
-- AIが、2026-12-27 に確かめたこと:
-  - ライセンスは、go-arch-lint が MIT、golangci-lint が GPL-3.0、gitleaks が MIT である(`curl https://api.github.com/repos/<リポジトリ>/license`)。svelte-check、ESLint、typescript-eslint、eslint-plugin-svelte、Vitest は MIT、`@playwright/test` は Apache-2.0 である(`curl https://registry.npmjs.org/<パッケージ>/latest`)。
-  - 開発者の端末の `make` は、GNU Make 4.4.1 であり、ライセンスの表示は、GPLv3+ である(`make --version`)。
-  - 前のプロジェクトの、検査とテストの1つの手順(`make check`)が、開発者の端末で通った。道具の版は、go-arch-lint v1.19.3、golangci-lint v2.16.0、gitleaks v8.30.1、Playwright 1.65.2、Vitest 5.1.2 である。サーバーの自動テストは、前の結果を使わない実行でも、通った。
-  - 前のプロジェクトの設定では、標準ライブラリの制限を、go-arch-lint ではなく、depguard に書いている。
-  - ESLint の標準の規則に、プロパティの参照を、すべてのオブジェクトについて禁じられる規則(`no-restricted-properties`)と、構文を、選択の式で禁じる規則(`no-restricted-syntax`)がある(<https://eslint.org/docs/latest/rules/no-restricted-properties>、<https://eslint.org/docs/latest/rules/no-restricted-syntax>)。前のプロジェクトの設定が禁じていたのは、`{@html}` だけである。
+- AIが、2026-12-27 に確かめたこと(括弧の中は、手段):
+  - 「決定」の表の、道具のライセンス(GitHub の API、npm の登録簿、開発者の端末の `make --version`)。
+  - 前のプロジェクトで、同じ道具の組による、1つの手順が通った(開発者の端末で、実行した)。
+  - サーバーの検査は、層の間の `import`、層に属さないパッケージ、外部の依存物、標準ライブラリの制限の、一時的な違反を、すべて止めた(実装の工程。「決定」の「検出の確認」)。
+  - 端末の検査は、`import` の向きと、禁じる書き方の、一時的な違反を、すべて止めた。規則は、Svelte のファイルの中の記述にも、効く。確認の中で、向きの検査が止めない書き方が、2つ見つかり、規則を加えた(同上。書き方は、「帰結」)。
+  - 端末と、E2Eテストの道具は、この時点の、最新の安定版で、1つの手順が通る。TypeScript だけは、6 系とした([ADR-0002](0002-client-implementation.md)「確かめたこと、確かめていないこと」)。
 - AIが、2026-12-28 に確かめたこと:
-  - `actions/checkout` の、最新の版は、v7.0.1 であり、そのコミットは、`3d3c42e5aac5ba805825da76410c181273ba90b1` である(`git ls-remote --tags https://github.com/actions/checkout`)。ライセンスは、MIT である(`curl https://api.github.com/repos/actions/checkout/license`)。
-  - ランナーのラベル `ubuntu-26.04` がある(<https://github.com/actions/runner-images> の README)。そのイメージ(20261214.36.1)に、Docker 29.4.2、Docker Compose 5.1.3、Git 2.56.1、`make` 4.4.1 がある(同じリポジトリの `images/ubuntu/Ubuntu2604-Readme.md`)。Docker Compose は、開発者の端末(v5.7.0。[ADR-0007](0007-local-development-environment.md)「確かめたこと、確かめていないこと」)より、古い。
-  - 本リポジトリは、公開であり(`gh repo view --json visibility`)、公開のリポジトリでは、標準のランナーの利用に、費用がかからない(<https://docs.github.com/en/billing/concepts/product-billing/github-actions>)。
-  - 定義の対象から外れて、実行されなかった確認は、結果を待つ状態のままになり、必須の確認に指定していると、マージを止める(<https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks>)。
-- プルリクエストに対する検査について、確かめたこと(2026-12-28):
-  - 開発者が、プルリクエストを作り、検査(`check`)が、ランナーの上で通った。実行したのは、1つの手順の全体であり、約3分かかった。AIが、結果を読んだ(`gh pr checks 1`、`gh run view <実行の番号> --json jobs`)。
-  - 開発者が、`main` に対する規則を設定した。規則は、有効であり、必須の確認に、`check` を指定している。AIが、設定を読んだ(`gh api repos/{owner}/{repo}/rulesets/<規則の番号>`)。
+  - `actions/checkout` のライセンスは、MIT である(GitHub の API)。
+  - ランナー(`ubuntu-26.04`)のイメージに、Docker、Docker Compose、Git、`make` がある。Docker Compose は、開発者の端末のものより、古い(どちらも、5 系。ランナーのイメージの、公開のリポジトリの文書)。
+  - 本リポジトリは、公開であり、公開のリポジトリでは、標準のランナーの利用に、費用がかからない(`gh` と、GitHub の文書)。
+  - 定義の対象から外れて、実行されなかった確認は、結果を待つ状態のままになり、必須の確認に指定していると、マージを止める(GitHub の文書)。
+  - プルリクエストに対する検査(`check`)は、ランナーの上で通った。`main` に対する規則は、有効であり、必須の確認に、`check` を指定している(開発者が、プルリクエストと規則を作り、AIが、`gh` で、結果と設定を読んだ)。
+- AIが、2026-12-29 に確かめたこと:
+  - 文書だけのプルリクエストでは、秘密の検出だけが実行され、`check` は、成功で終わる(文書だけの、2つのプルリクエストの、実行の記録を、`gh` で読んだ)。
 - 確かめていないこと:
-  - 文書だけのプルリクエストで、秘密の検出だけが実行されることと、検査が失敗したときに、マージが止まること。その場合が起きた時に、確かめる。働かない場合は、開発者に相談する。
-  - 本リポジトリの設定で、検査が、規則ごとの違反を止めること。「決定」の「検出の確認」で確かめる。止められない規則は、開発者に相談する。
-  - ESLint の、`import` を制限する規則と、DOM の操作を禁じる規則が、Svelte のファイルの中の記述にも、効くこと。同じく、検出の確認で確かめる。効かない場合は、開発者に相談する。
-  - go-arch-lint の、注入の検査が止める範囲。前のプロジェクトで使った版での、止める記述と、止めない記述は、実装の工程で、確かめ直さない。止めない経路は、レビューで確かめる([ADR-0001](0001-server-implementation-and-layers.md)「帰結」)。
-  - 道具の、最新の版の組み合わせが、互いに対応すること。実装の工程で確かめ、対応しない場合は、前のプロジェクトで使った版に固定する。
-- 実装の工程で確かめたこと(AI、2026-12-27。違反は、リポジトリに残していない):
-  - サーバーの検出の確認。層の間の `import`、層に属さないパッケージ、外部の依存物の、一時的な違反 48 件と、標準ライブラリの制限の 24 件を、すべて止めた。
-  - 端末の検出の確認。`import` の向きと、禁じる書き方の、一時的な違反 29 件を、すべて止めた。規則は、Svelte のファイルの中の記述にも、効く。確認の中で、検査が止めない書き方が、2つ見つかり、規則を加えた。実行時に、行き先を決める `import()`(向きの検査が、止められない)と、`import { type X }`(実行時にも、行き先を読み込む)である。
-  - 版。端末と、E2Eテストの道具は、2026-12-27 の時点の、最新の安定版(ESLint 10.17.0、typescript-eslint 8.77.0、svelte-check 4.8.2、Vitest 5.1.2、Playwright 1.66.1)で、1つの手順が通る。TypeScript だけは、6.0.3 とした([ADR-0002](0002-client-implementation.md)「確かめたこと、確かめていないこと」)。go-arch-lint(v1.19.3)、golangci-lint(v2.16.0)、gitleaks(v8.30.1)は、前のプロジェクトで使った版と、同じである。この3つが、最新の版であるかを、確かめた記録は、ない。
+  - 検査が失敗したときに、マージが止まること。その場合が起きた時に、確かめる。働かない場合は、開発者に相談する。
+  - go-arch-lint の、注入の検査が止める範囲。前のプロジェクトで使った版での、止める記述と、止めない記述は、実装の工程で、確かめ直していない。止めない経路は、レビューで確かめる([ADR-0001](0001-server-implementation-and-layers.md)「帰結」)。
+  - go-arch-lint、golangci-lint、gitleaks の版が、最新であるか。前のプロジェクトで使った版と、同じ版を使っており、確かめた記録は、ない。

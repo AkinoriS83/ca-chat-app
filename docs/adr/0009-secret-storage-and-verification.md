@@ -68,19 +68,16 @@
 
 ## 確かめたこと、確かめていないこと
 
-- AIが、2026-12-28 に確かめたこと:
-  - Go 1.27.5 の標準ライブラリに、`crypto/pbkdf2` はあり、Argon2、scrypt、bcrypt は、ない(コンテナのイメージ `golang:1.27.5-bookworm` で、`go list std`)。
-  - `golang.org/x/crypto` の最新の版は、v0.62.0(2026-12-15)であり、ライセンスは、BSD-3-Clause である(`curl https://proxy.golang.org/golang.org/x/crypto/@latest`、`curl https://api.github.com/repos/golang/crypto/license`)。`argon2` と `bcrypt` を使う、小さなプログラムのビルドに入る、外部のパッケージは、`golang.org/x/crypto` の下と、`golang.org/x/sys/cpu` だけである(同じイメージで、`go list -deps`)。
-  - 上の計算の条件での、1回の計算は、15文字と、128文字(384バイト)のどちらの秘密でも、約 19ミリ秒、8つを同時に行うと、合わせて、約 71ミリ秒であった(開発者の端末。16 の論理プロセッサ。同じイメージで動かした、小さなプログラム。5回のうちの最短)。
-  - 384バイトの秘密の、末尾の1文字だけを変えると、計算した値が変わる。`bcrypt` は、73バイトの入力を、エラー(password length exceeds 72 bytes)にする(同じプログラム)。
-  - A04 と、Password Storage Cheat Sheet の文面(<https://top10.owasp.org/2025/A04_2025-Cryptographic_Failures/>、<https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html>。`curl` で取得して、本文を読んだ)。後者は、Argon2id の最小の構成に、19 MiB、反復 2回、並列 1 を含む、5つを挙げ、同等の防御としている。
-  - `github.com/alexedwards/argon2id` の最新の版は、v1.0.0(2023-10-21)である(`curl https://proxy.golang.org/github.com/alexedwards/argon2id/@latest`)。
+- AIが、2026-12-28 に確かめたこと(括弧の中は、手段):
+  - Go の標準ライブラリに、`crypto/pbkdf2` はあり、Argon2、scrypt、bcrypt は、ない(Go の命令)。
+  - `golang.org/x/crypto` のライセンスは、BSD-3-Clause である(GitHub の API)。`argon2` と `bcrypt` を使うプログラムのビルドに入る、外部のパッケージは、`golang.org/x/crypto` の下と、`golang.org/x/sys/cpu` だけである(Go の命令)。
+  - 「決定」の計算の条件での、1回の計算の時間は、「理由」の通りであり、秘密の長さ(15文字と、128文字)に、依らなかった(開発者の端末のコンテナで、小さなプログラムを動かした)。
+  - 128文字(384バイト)の秘密の、末尾の1文字だけを変えると、計算した値が変わり、一致しない。`bcrypt` は、73バイトの入力を、エラーにする(小さなプログラムと、秘密の計算のアダプターのテスト)。
+  - OWASP の、A04 と、Password Storage Cheat Sheet の文面。後者は、Argon2id の最小の構成に、19 MiB、反復 2回、並列 1 を含む、5つを挙げ、同等の防御としている(公開のページを取得して、本文を読んだ)。
+  - `github.com/alexedwards/argon2id` の最新の版は、2023年のものである(Go のモジュールの配布元)。
 - 確かめていないこと:
   - 設置環境のサーバーでの、照合の時間と、メモリ。設置環境を扱うスライスで計る。収まらない場合は、資料が挙げる、メモリの小さい構成に替えるかを、開発者に相談する。
   - yescrypt の、Go の実装の有無。
-- 実装の工程で確かめたこと(AI、2026-12-28):
-  - `golang.org/x/crypto` v0.62.0 は、実装の時点でも、最新の安定版であり(`curl https://proxy.golang.org/golang.org/x/crypto/@latest`)、本リポジトリの依存物と合わせて、支障なく動く(サーバーの自動テストの全体と、構造の検査が、通る)。`go.mod` に加えたことで、間接の依存物の `golang.org/x/sync` が v0.25.0 に、`golang.org/x/text` が v0.45.0 に上がり、`golang.org/x/sys` v0.51.0 が加わった。
-  - 秘密の計算のアダプターのテストで、128文字(384バイト)の秘密の、末尾の1文字だけを変えると、一致しない。
 
 ## 開発者の確認が要る点
 
