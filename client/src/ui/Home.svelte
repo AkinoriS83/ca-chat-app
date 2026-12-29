@@ -4,9 +4,9 @@
 
   import type { App, HomeScreen } from '../chat/app';
   import Conversation from './Conversation.svelte';
-  import { noticeText, texts } from './texts';
+  import type { Texts } from './texts';
 
-  let { app, screen }: { app: App; screen: HomeScreen } = $props();
+  let { app, screen, t }: { app: App; screen: HomeScreen; t: Texts } = $props();
 
   let chat = $derived(screen.chat);
   let view = $state.raw(untrack(() => screen.chat.getState()));
@@ -23,16 +23,16 @@
   }
 </script>
 
-<p class="me">{texts.loggedInAs(screen.me)}</p>
-<button type="button" disabled={screen.loggingOut} onclick={() => app.logout()}>{texts.logout}</button>
+<p class="me">{t.loggedInAs(screen.me)}</p>
+<button type="button" disabled={screen.loggingOut} onclick={() => app.logout()}>{t.logout}</button>
 {#if screen.notice !== null}
-  <p class="notice" role="alert">{noticeText(screen.notice)}</p>
+  <p class="notice" role="alert">{t.notices[screen.notice]}</p>
 {/if}
 
 <!-- 相手の特定(CNV-01)。 -->
 <form class="fields find" onsubmit={submit}>
   <label>
-    {texts.partnerHandle}
+    {t.partnerHandle}
     <input
       type="text"
       autocomplete="off"
@@ -42,18 +42,18 @@
       oninput={(event) => chat.setHandle(event.currentTarget.value)}
     />
   </label>
-  <button type="submit" disabled={view.finding}>{texts.find}</button>
+  <button type="submit" disabled={view.finding}>{t.find}</button>
   {#if view.findNotice !== null}
-    <p class="notice" role="alert">{noticeText(view.findNotice)}</p>
+    <p class="notice" role="alert">{t.notices[view.findNotice]}</p>
   {/if}
 </form>
 {#if view.partner !== null}
-  <p class="partner">{texts.identity(view.partner)}</p>
-  <button type="button" onclick={() => chat.openConversation()}>{texts.openConversation}</button>
+  <p class="partner">{t.identity(view.partner)}</p>
+  <button type="button" onclick={() => chat.openConversation()}>{t.openConversation}</button>
 {/if}
 
 {#if view.conversation !== null}
-  <Conversation {chat} conversation={view.conversation} me={screen.me} />
+  <Conversation {chat} conversation={view.conversation} me={screen.me} {t} />
 {/if}
 
 <style>

@@ -66,4 +66,4 @@ window.addEventListener('hashchange', () => {
   if (changed !== null) app.openConfirmation(changed);
 });
 
-mount(App, { target, props: { app } });
+mount(App, { target, props: { app, language } });
