@@ -130,6 +130,38 @@ func TestApplyAlreadyRegistered(t *testing.T) {
 	}
 }
 
+// LNG-07: 添えられた値は、案内の言語を選ぶためにだけ使う。どの値でも、応答は同じであり、記録に、値が現れない。
+func TestApplyLanguage(t *testing.T) {
+	e := newEnv(t)
+	const hidden = "himitsu-language"
+	applyIn := func(contact, language string) response {
+		return e.do("POST", "/api/registrations", nobody, `{"contact":"`+contact+`","language":`+language+`}`)
+	}
+	for language, want := range map[string]domain.Language{
+		`"ja"`: domain.Japanese(), `"en"`: domain.English(),
+		`"` + hidden + `"`: domain.English(), `"ja-JP"`: domain.English(), `null`: domain.English(), `1`: domain.English(),
+		`["` + hidden + `"]`: domain.English(), `{"ja":"` + hidden + `"}`: domain.English(),
+	} {
+		contact := newContact(t)
+		wantOK(t, applyIn(contact, language), `{}`)
+		if got := e.notifier.last(t, contact).lang; got != want {
+			t.Errorf("%s: 案内の言語が違う: %+v", language, got)
+		}
+	}
+
+	// 記録に書く、拒否と失敗でも、値は現れない。
+	contact := newContact(t)
+	for range 3 {
+		wantOK(t, applyIn(contact, `"`+hidden+`"`), `{}`)
+	}
+	wantError(t, applyIn(contact, `"`+hidden+`"`), http.StatusTooManyRequests, "rate_limited")
+	e.notifier.err = http.ErrServerClosed
+	wantError(t, applyIn(newContact(t), `"`+hidden+`"`), http.StatusInternalServerError, "internal")
+	if log := e.log.String(); strings.Count(log, "\n") != 2 || strings.Contains(log, hidden) {
+		t.Errorf("記録が違う:\n%s", log)
+	}
+}
+
 // AUTH-15: 資格が無効である、どの場合も、応答が同じである。
 func TestConfirmationInvalidResponsesAreIdentical(t *testing.T) {
 	e := newEnv(t)

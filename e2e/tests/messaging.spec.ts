@@ -2,6 +2,7 @@ import { expect, test, type APIRequestContext, type Browser, type Locator, type 
 
 // 2つのブラウザ(状態を共有しない、別のブラウザコンテキスト)の間の、1つの流れ(ADR-0006「テストの割り当て」)。
 // それぞれが、登録し、ログインし、相手を特定して、最初のメッセージの送信から、即時の表示までを通す。
+// 一方は、英語の設定のブラウザで開き、日本語を選んでから、登録を申し込む(LNG-02、LNG-03、LNG-07)。
 
 interface Person {
   contact: string;
@@ -39,12 +40,32 @@ async function readConfirmationLink(request: APIRequestContext, contact: string)
   return link;
 }
 
-// 登録を申し込み、案内の行き先を開いて、登録を完了し、ログインする(AUTH-08、AUTH-11、AUTH-19)。
-async function registerAndLogin(browser: Browser, request: APIRequestContext, person: Person): Promise<Page> {
-  const context = await browser.newContext();
+// locale を、言語の設定とするブラウザで、アプリを開く。言語の設定は、必ず指定する。指定しないと、英語になる(ADR-0016)。
+async function openApp(browser: Browser, locale: string): Promise<Page> {
+  const context = await browser.newContext({ locale });
   const page = await context.newPage();
   await page.goto('/');
+  return page;
+}
 
+// 英語で示されていることを確かめ、連絡先を入力してから、日本語を選ぶ。文言、題、言語の指定が替わり、入力は、残る(LNG-03、LNG-05)。
+async function switchToJapanese(page: Page, person: Person): Promise<void> {
+  const root = page.locator('html');
+  await expect(page).toHaveTitle('Chat');
+  await expect(root).toHaveAttribute('lang', 'en');
+  await expect(page.getByRole('region', { name: 'Log in' })).toBeVisible();
+  await page.getByRole('region', { name: 'Sign up' }).getByLabel('Email address').fill(person.contact);
+
+  await page.getByRole('button', { name: '日本語' }).click();
+  await expect(page).toHaveTitle('チャット');
+  await expect(root).toHaveAttribute('lang', 'ja');
+  await expect(page.getByRole('region', { name: '登録の申し込み' }).getByLabel('メールアドレス')).toHaveValue(
+    person.contact,
+  );
+}
+
+// 登録を申し込み、案内の行き先を開いて、登録を完了し、ログインする(AUTH-08、AUTH-11、AUTH-19)。
+async function registerAndLogin(page: Page, request: APIRequestContext, person: Person): Promise<void> {
   const application = page.getByRole('region', { name: '登録の申し込み' });
   await application.getByLabel('メールアドレス').fill(person.contact);
   await application.getByRole('button', { name: '登録を申し込む' }).click();
@@ -69,7 +90,6 @@ async function registerAndLogin(browser: Browser, request: APIRequestContext, pe
   await expect(
     page.getByText(`${person.displayName}(@${person.handle})としてログインしています`, { exact: true }),
   ).toBeVisible();
-  return page;
 }
 
 // 相手を、識別名で特定して、会話を開く(CNV-01)。
@@ -105,8 +125,11 @@ test('2つのブラウザで、登録し、ログインし、相手を特定し�
   browser,
   request,
 }) => {
-  const alicePage = await registerAndLogin(browser, request, alice);
-  const bobPage = await registerAndLogin(browser, request, bob);
+  const alicePage = await openApp(browser, 'ja-JP');
+  await registerAndLogin(alicePage, request, alice);
+  const bobPage = await openApp(browser, 'en-US');
+  await switchToJapanese(bobPage, bob);
+  await registerAndLogin(bobPage, request, bob);
 
   // 成立していない会話は、メッセージのない会話として示される(CNV-02)。
   await openConversation(alicePage, bob);

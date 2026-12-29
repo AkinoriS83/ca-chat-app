@@ -1,5 +1,7 @@
 // 状態と手順が使う型と、通信に求める操作(ADR-0002)。通信(api/)は、ここから、型だけを import する。
 
+import type { Language } from './language';
+
 // Profile は、利用者のプロフィール。id は、利用者を識別する値であり、画面には、示さない。相手の指定にも、使えない(CNV-02)。
 export interface Profile {
   id: string;
@@ -79,8 +81,8 @@ export interface Transport {
   currentUser(): Promise<Result<Profile>>;
   login(contact: string, secret: string): Promise<Result<Profile>>;
   logout(): Promise<Result<null>>;
-  // 登録を申し込む(AUTH-08)。
-  apply(contact: string): Promise<Result<null>>;
+  // 登録を申し込む(AUTH-08)。language は、案内の言語になる、表示言語である(LNG-07)。
+  apply(contact: string, language: Language): Promise<Result<null>>;
   // 登録を完了する(AUTH-11)。confirmation は、確認のための資格である。
   completeRegistration(confirmation: string, input: Registration): Promise<Result<null>>;
   // 配信の接続を開く(MSG-13)。

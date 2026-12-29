@@ -2,10 +2,9 @@
   // 開いている会話。遡るボタン、メッセージの並び、入力欄と送信ボタン、完了しなかったことの表示からなる。
   import type { Chat, ConversationState } from '../chat/chat';
   import type { Profile } from '../chat/types';
-  import { formatSentAt } from './datetime';
-  import { noticeText, texts } from './texts';
+  import type { Texts } from './texts';
 
-  let { chat, conversation, me }: { chat: Chat; conversation: ConversationState; me: Profile } = $props();
+  let { chat, conversation, me, t }: { chat: Chat; conversation: ConversationState; me: Profile; t: Texts } = $props();
 
   // 送信者の表示名(MSG-18)。参加者は、自分と、相手の2人である。
   function senderName(senderId: string): string {
@@ -20,46 +19,46 @@
 
 <section class="conversation">
   {#if conversation.notice !== null}
-    <p class="notice" role="alert">{noticeText(conversation.notice)}</p>
+    <p class="notice" role="alert">{t.notices[conversation.notice]}</p>
   {/if}
   {#if conversation.historyLost}
-    <p class="notice" role="alert">{texts.historyLost}</p>
+    <p class="notice" role="alert">{t.historyLost}</p>
   {/if}
 
   {#if conversation.status === 'open'}
     {#if conversation.messages.length > 0}
       {#if conversation.hasMore === true}
         <button type="button" disabled={conversation.loadingOlder} onclick={() => chat.loadOlder()}>
-          {texts.loadOlder}
+          {t.loadOlder}
         </button>
       {:else if conversation.hasMore === false}
-        <p class="end">{texts.noOlder}</p>
+        <p class="end">{t.noOlder}</p>
       {/if}
-      <ol aria-label={texts.messages}>
+      <ol aria-label={t.messages}>
         {#each conversation.messages as message (message.position)}
           <li>
             <span class="sender">{senderName(message.senderId)}</span>
-            <time datetime={message.sentAt}>{formatSentAt(message.sentAt)}</time>
+            <time datetime={message.sentAt}>{t.dateTime(message.sentAt)}</time>
             <!-- 本文は、文字としてだけ示し、改行を保つ(MSG-18)。 -->
             <p class="body">{message.body}</p>
           </li>
         {/each}
       </ol>
     {:else if !conversation.historyLost}
-      <p class="end">{texts.noMessages}</p>
+      <p class="end">{t.noMessages}</p>
     {/if}
 
     <form onsubmit={submit}>
       <textarea
-        aria-label={texts.body}
+        aria-label={t.body}
         rows="3"
         value={conversation.draft}
         readonly={conversation.sending}
         oninput={(event) => chat.setDraft(event.currentTarget.value)}
       ></textarea>
-      <button type="submit" disabled={conversation.sending}>{texts.send}</button>
+      <button type="submit" disabled={conversation.sending}>{t.send}</button>
       {#if conversation.sendNotice !== null}
-        <p class="notice" role="alert">{noticeText(conversation.sendNotice)}</p>
+        <p class="notice" role="alert">{t.notices[conversation.sendNotice]}</p>
       {/if}
     </form>
   {/if}

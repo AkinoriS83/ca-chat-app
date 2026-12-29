@@ -42,6 +42,7 @@ var _ outport.Notifier = (*fakeNotifier)(nil)
 
 // notice は、送られた案内。登録済みの案内では、行き先が、空である。
 type notice struct {
+	lang      domain.Language
 	link      string
 	expiresAt time.Time
 }
@@ -56,12 +57,12 @@ func (f *fakeNotifier) add(to domain.Contact, n notice) error {
 	return nil
 }
 
-func (f *fakeNotifier) SendConfirmation(_ context.Context, _ time.Time, to domain.Contact, link string, expiresAt time.Time) error {
-	return f.add(to, notice{link: link, expiresAt: expiresAt})
+func (f *fakeNotifier) SendConfirmation(_ context.Context, _ time.Time, to domain.Contact, lang domain.Language, link string, expiresAt time.Time) error {
+	return f.add(to, notice{lang: lang, link: link, expiresAt: expiresAt})
 }
 
-func (f *fakeNotifier) SendAlreadyRegistered(_ context.Context, _ time.Time, to domain.Contact) error {
-	return f.add(to, notice{})
+func (f *fakeNotifier) SendAlreadyRegistered(_ context.Context, _ time.Time, to domain.Contact, lang domain.Language) error {
+	return f.add(to, notice{lang: lang})
 }
 
 // last は、連絡先に送られた、最後の案内を返す。

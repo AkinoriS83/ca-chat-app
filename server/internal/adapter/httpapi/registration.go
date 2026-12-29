@@ -14,7 +14,11 @@ func (h *Handler) applyRegistration(w http.ResponseWriter, r *http.Request) {
 		h.reject(w, inport.ReasonUnreadable)
 		return
 	}
-	err := h.cfg.ApplyRegistration.Execute(r.Context(), inport.ApplyRegistrationInput{Caller: caller(r), Contact: in.Contact})
+	err := h.cfg.ApplyRegistration.Execute(r.Context(), inport.ApplyRegistrationInput{
+		Caller:   caller(r),
+		Contact:  in.Contact,
+		Language: textOrNil(in.Language),
+	})
 	if err != nil {
 		h.writePortError(w, r, operation, err)
 		return

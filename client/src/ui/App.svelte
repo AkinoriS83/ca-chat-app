@@ -4,12 +4,13 @@
   import { untrack } from 'svelte';
 
   import type { App } from '../chat/app';
+  import type { DisplayLanguage } from '../chat/language';
   import Home from './Home.svelte';
   import Register from './Register.svelte';
   import SignIn from './SignIn.svelte';
-  import { texts } from './texts';
+  import { languageChoices, textsFor } from './texts';
 
-  let { app }: { app: App } = $props();
+  let { app, language }: { app: App; language: DisplayLanguage } = $props();
 
   let screen = $state.raw(untrack(() => app.getScreen()));
   $effect(() => {
@@ -18,20 +19,50 @@
       screen = next;
     });
   });
+
+  // 表示言語が変わるたびに、文言の一覧を選び直す(ADR-0016)。画面の部品は、作り直さない。
+  let current = $state.raw(untrack(() => language.get()));
+  $effect(() => {
+    current = language.get();
+    return language.subscribe((next) => {
+      current = next;
+    });
+  });
+  let t = $derived(textsFor(current));
+
+  // 画面の題と、画面が、どの言語で書かれているかの指定(LNG-05)。
+  $effect(() => {
+    document.title = t.title;
+    document.documentElement.lang = current;
+  });
 </script>
 
 <main>
+  <!-- 表示言語を選ぶ部分。どの画面にも示すため、画面の種類による切り替えの外に置く(LNG-03)。 -->
+  <div class="languages" role="group" aria-label={t.languageLabel}>
+    {#each languageChoices as choice (choice.language)}
+      <button
+        type="button"
+        lang={choice.language}
+        aria-pressed={choice.language === current}
+        onclick={() => language.choose(choice.language)}
+      >
+        {choice.name}
+      </button>
+    {/each}
+  </div>
+
   {#if screen.kind === 'checking'}
-    <p role="status">{texts.checking}</p>
+    <p role="status">{t.checking}</p>
   {:else if screen.kind === 'incomplete'}
-    <p class="notice" role="alert">{texts.incomplete}</p>
-    <button type="button" onclick={() => app.open()}>{texts.retry}</button>
+    <p class="notice" role="alert">{t.incomplete}</p>
+    <button type="button" onclick={() => app.open()}>{t.retry}</button>
   {:else if screen.kind === 'signIn'}
-    <SignIn {app} {screen} />
+    <SignIn {app} {screen} {t} />
   {:else if screen.kind === 'register'}
-    <Register {app} {screen} />
+    <Register {app} {screen} {t} />
   {:else}
-    <Home {app} {screen} />
+    <Home {app} {screen} {t} />
   {/if}
 </main>
 
@@ -41,6 +72,16 @@
     margin: 0 auto;
     padding: 1rem;
     font-family: sans-serif;
+  }
+
+  .languages {
+    display: flex;
+    gap: 0.5rem;
+    justify-content: flex-end;
+  }
+
+  .languages [aria-pressed='true'] {
+    font-weight: bold;
   }
 
   /* 画面に共通の見た目。それぞれの画面の部品にも、当てる。 */

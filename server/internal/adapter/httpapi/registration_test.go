@@ -31,6 +31,52 @@ func TestApplyRegistration(t *testing.T) {
 	}
 }
 
+// LNG-07: 表示言語は、文字列であれば、対応する言語を示すかを確かめずに、口へ渡す。文字列でない値は、値がないものとして渡し、拒否しない。
+func TestApplyRegistrationLanguage(t *testing.T) {
+	for name, tt := range map[string]struct {
+		body string
+		want *string
+	}{
+		"日本語":     {`{"contact":"a","language":"ja"}`, ptr("ja")},
+		"英語":      {`{"contact":"a","language":"en"}`, ptr("en")},
+		"対応しない値":  {`{"contact":"a","language":" JA-fr "}`, ptr(" JA-fr ")},
+		"エスケープの形": {`{"contact":"a","language":"\u006aa"}`, ptr("ja")},
+		"空の文字列":   {`{"contact":"a","language":""}`, ptr("")},
+		"項目がない":   {`{"contact":"a"}`, nil},
+		"null":    {`{"contact":"a","language":null}`, nil},
+		"数":       {`{"contact":"a","language":1}`, nil},
+		"真偽の値":    {`{"contact":"a","language":true}`, nil},
+		"配列":      {`{"contact":"a","language":["ja"]}`, nil},
+		"オブジェクト":  {`{"contact":"a","language":{"ja":"ja"}}`, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			wantJSON(t, f.do(request("POST", "/api/registrations", tt.body)), http.StatusOK, `{}`)
+			wantPtr(t, "contact", f.apply.in.Contact, ptr("a"))
+			wantPtr(t, "language", f.apply.in.Language, tt.want)
+		})
+	}
+}
+
+// LNG-07、CMN-10: 表示言語の項目でも、正しくない文字の並びと、項目の重なりは、読み取れない要求である。
+func TestApplyRegistrationUnreadableLanguage(t *testing.T) {
+	for name, body := range map[string]string{
+		"正しくない UTF-8":   "{\"contact\":\"a\",\"language\":\"\xff\"}",
+		"対にならないサロゲート":   `{"contact":"a","language":"\ud800"}`,
+		"配列の中の、正しくない並び": `{"contact":"a","language":["\ud800"]}`,
+		"項目の重なり":        `{"contact":"a","language":"ja","language":"ja"}`,
+		"途中で終わる":        `{"contact":"a","language":"ja`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			wantError(t, f.do(request("POST", "/api/registrations", body)), http.StatusBadRequest, "unreadable")
+			if f.portCalls() != 0 {
+				t.Errorf("口を呼んだ")
+			}
+		})
+	}
+}
+
 func TestSource(t *testing.T) {
 	for remote, want := range map[string]string{"192.0.2.1:1234": "192.0.2.1", "[2001:db8::1]:1234": "2001:db8::1", "名前のない形": "名前のない形"} {
 		r := request("GET", "/", "")

@@ -41,9 +41,11 @@ type loginJSON struct {
 	Secret  *string `json:"secret"`
 }
 
-// applyRegistrationJSON は、登録の申し込みの本体。値が null の項目と、ない項目は、nil になる。
+// applyRegistrationJSON は、登録の申し込みの本体。値が null の連絡先と、ない連絡先は、nil になる。
 type applyRegistrationJSON struct {
 	Contact *string `json:"contact"`
+	// Language は、表示言語。文字列でない値を、読み取れない要求にしないため、値の種類を問わない形で読む(LNG-07、ADR-0013)。
+	Language jsontext.Value `json:"language"`
 }
 
 // completeRegistrationJSON は、登録の完了の本体。値が null の項目と、ない項目は、nil になる。
@@ -100,6 +102,19 @@ func readJSON[T any](w http.ResponseWriter, r *http.Request) (in T, ok bool) {
 		return none, false
 	}
 	return in, true
+}
+
+// textOrNil は、値の種類を問わない形で読んだ項目が、文字列であれば、その値を返す。
+// そのほか(項目がない、null、数、真偽の値、配列、オブジェクト)であれば、nil を返す。値の中身は、判定しない。
+func textOrNil(value jsontext.Value) *string {
+	if value.Kind() != '"' {
+		return nil
+	}
+	var text string
+	if json.Unmarshal(value, &text) != nil {
+		return nil
+	}
+	return &text
 }
 
 // readSendMessage は、送信の本体を読む。読み取れない場合は、拒否の理由を返す(読み取れた場合は、0 である)。

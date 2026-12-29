@@ -2,9 +2,9 @@
   // 登録を続ける画面(AUTH-11)。案内が無効であれば(AUTH-15)、入力を受け付けない。
   import type { App, RegisterScreen } from '../chat/app';
   import type { FieldReason } from '../chat/types';
-  import { fieldReasonText, noticeText, texts } from './texts';
+  import type { Texts } from './texts';
 
-  let { app, screen }: { app: App; screen: RegisterScreen } = $props();
+  let { app, screen, t }: { app: App; screen: RegisterScreen; t: Texts } = $props();
 
   function submit(event: SubmitEvent): void {
     event.preventDefault();
@@ -14,15 +14,15 @@
 
 {#snippet reasonOf(id: string, reason: FieldReason | undefined)}
   {#if reason !== undefined}
-    <p {id} class="notice" role="alert">{fieldReasonText(reason)}</p>
+    <p {id} class="notice" role="alert">{t.fieldReasons[reason]}</p>
   {/if}
 {/snippet}
 
 <section aria-labelledby="register">
-  <h1 id="register">{texts.registerHeading}</h1>
+  <h1 id="register">{t.registerHeading}</h1>
   <form class="fields" onsubmit={submit}>
     <label>
-      {texts.newHandle}
+      {t.newHandle}
       <input
         type="text"
         autocomplete="off"
@@ -38,7 +38,7 @@
     </label>
     {@render reasonOf('handle-reason', screen.errors.handle)}
     <label>
-      {texts.newDisplayName}
+      {t.newDisplayName}
       <input
         type="text"
         autocomplete="off"
@@ -52,7 +52,7 @@
     </label>
     {@render reasonOf('display-name-reason', screen.errors.displayName)}
     <label>
-      {texts.newSecret}
+      {t.newSecret}
       <input
         type="password"
         autocomplete="new-password"
@@ -65,9 +65,9 @@
       />
     </label>
     {@render reasonOf('secret-reason', screen.errors.secret)}
-    <button type="submit" disabled={screen.busy || screen.invalid}>{texts.register}</button>
+    <button type="submit" disabled={screen.busy || screen.invalid}>{t.register}</button>
     {#if screen.notice !== null}
-      <p class="notice" role="alert">{noticeText(screen.notice)}</p>
+      <p class="notice" role="alert">{t.notices[screen.notice]}</p>
     {/if}
   </form>
 </section>

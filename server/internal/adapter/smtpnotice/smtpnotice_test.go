@@ -176,60 +176,124 @@ func wantHeader(t *testing.T, header mail.Header) {
 	}
 }
 
-// AUTH-09、CMN-06: 確認の案内。行き先と、有効期限の日時(協定世界時。分に満たない部分は、切り捨てる)を示す。
+// AUTH-09、LNG-07: 確認の案内。行き先と、有効期限の日時(協定世界時。分に満たない部分は、切り捨てる)を、渡された言語で示す。
 func TestSendConfirmation(t *testing.T) {
-	addr, got := startServer(t, behavior{})
-	if err := New(addr, testFrom).SendConfirmation(context.Background(), sentAt, contact(t), testLink, expiresAt); err != nil {
-		t.Fatal(err)
-	}
-	m := wantReceived(t, got)
-	if m.from != "MAIL FROM:<"+testFrom+">" || m.to != "RCPT TO:<"+testTo+">" {
-		t.Errorf("差出人か、宛先が違う: %q %q", m.from, m.to)
-	}
-	header, subject, body := parse(t, m.data)
-	wantHeader(t, header)
-	if subject != "登録の手続きのご案内" {
-		t.Errorf("件名が違う: %q", subject)
-	}
-	want := strings.Join([]string{
-		"チャットへの、登録の申し込みがありました。",
-		"",
-		"次の行き先を開いて、登録を続けてください。",
-		testLink,
-		"",
-		"有効期限: 2026-12-29 10:30(協定世界時)",
-		"この案内に、心当たりがない場合は、何もしなくて構いません。",
-		"",
-	}, "\r\n")
-	if body != want {
-		t.Errorf("本文が違う:\ngot  %q\nwant %q", body, want)
+	for name, tt := range map[string]struct {
+		lang    domain.Language
+		subject string
+		body    []string
+	}{
+		"日本語": {domain.Japanese(), "登録の手続きのご案内", []string{
+			"チャットへの、登録の申し込みがありました。",
+			"",
+			"次の行き先を開いて、登録を続けてください。",
+			testLink,
+			"",
+			"有効期限: 2026/12/29 10:30(協定世界時)",
+			"この案内に、心当たりがない場合は、何もしなくて構いません。",
+			"",
+		}},
+		"英語": {domain.English(), "Continue your sign-up", []string{
+			"We received a request to sign up for Chat.",
+			"",
+			"Open the link below to continue signing up.",
+			testLink,
+			"",
+			"This link expires at: Dec 29, 2026, 10:30 (UTC)",
+			"If you did not make this request, you can ignore this email.",
+			"",
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr, got := startServer(t, behavior{})
+			if err := New(addr, testFrom).SendConfirmation(context.Background(), sentAt, contact(t), tt.lang, testLink, expiresAt); err != nil {
+				t.Fatal(err)
+			}
+			m := wantReceived(t, got)
+			if m.from != "MAIL FROM:<"+testFrom+">" || m.to != "RCPT TO:<"+testTo+">" {
+				t.Errorf("差出人か、宛先が違う: %q %q", m.from, m.to)
+			}
+			header, subject, body := parse(t, m.data)
+			wantHeader(t, header)
+			if subject != tt.subject {
+				t.Errorf("件名が違う: %q", subject)
+			}
+			if want := strings.Join(tt.body, "\r\n"); body != want {
+				t.Errorf("本文が違う:\ngot  %q\nwant %q", body, want)
+			}
+		})
 	}
 }
 
-// AUTH-09、CMN-06: 登録済みの案内。
+// AUTH-09、LNG-07: 登録済みの案内。
 func TestSendAlreadyRegistered(t *testing.T) {
-	addr, got := startServer(t, behavior{})
-	if err := New(addr, testFrom).SendAlreadyRegistered(context.Background(), sentAt, contact(t)); err != nil {
-		t.Fatal(err)
+	for name, tt := range map[string]struct {
+		lang    domain.Language
+		subject string
+		body    []string
+	}{
+		"日本語": {domain.Japanese(), "登録の申し込みについて", []string{
+			"チャットへの、登録の申し込みがありました。",
+			"",
+			"このメールアドレスは、既に登録されています。登録したときのパスワードで、ログインできます。",
+			"",
+			"この案内に、心当たりがない場合は、何もしなくて構いません。",
+			"",
+		}},
+		"英語": {domain.English(), "About your sign-up request", []string{
+			"We received a request to sign up for Chat.",
+			"",
+			"This email address is already registered. You can log in with the password you set when you signed up.",
+			"",
+			"If you did not make this request, you can ignore this email.",
+			"",
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr, got := startServer(t, behavior{})
+			if err := New(addr, testFrom).SendAlreadyRegistered(context.Background(), sentAt, contact(t), tt.lang); err != nil {
+				t.Fatal(err)
+			}
+			header, subject, body := parse(t, wantReceived(t, got).data)
+			wantHeader(t, header)
+			if subject != tt.subject {
+				t.Errorf("件名が違う: %q", subject)
+			}
+			if want := strings.Join(tt.body, "\r\n"); body != want {
+				t.Errorf("本文が違う:\ngot  %q\nwant %q", body, want)
+			}
+			if strings.Contains(body, testTo) {
+				t.Error("本文が、宛先を含む")
+			}
+		})
 	}
-	header, subject, body := parse(t, wantReceived(t, got).data)
-	wantHeader(t, header)
-	if subject != "登録の申し込みについて" {
-		t.Errorf("件名が違う: %q", subject)
+}
+
+// LNG-06、AUTH-09: 日時の表記。協定世界時で示し、分に満たない部分を、切り捨てる。
+func TestFormatMinute(t *testing.T) {
+	jst := time.FixedZone("JST", 9*60*60)
+	for _, tt := range []struct {
+		at     time.Time
+		ja, en string
+	}{
+		{time.Date(2026, 12, 29, 14, 5, 0, 0, time.UTC), "2026/12/29 14:05", "Dec 29, 2026, 14:05"},
+		{time.Date(2027, 1, 5, 9, 3, 59, 999999999, time.UTC), "2027/01/05 09:03", "Jan 5, 2027, 09:03"},
+		{time.Date(2027, 5, 1, 0, 0, 0, 0, time.UTC), "2027/05/01 00:00", "May 1, 2027, 00:00"},
+		// 協定世界時では、前の日になる。
+		{time.Date(2027, 1, 1, 8, 59, 59, 0, jst), "2026/12/31 23:59", "Dec 31, 2026, 23:59"},
+	} {
+		if got := formatMinute(domain.Japanese(), tt.at); got != tt.ja {
+			t.Errorf("日本語: got %q, want %q", got, tt.ja)
+		}
+		if got := formatMinute(domain.English(), tt.at); got != tt.en {
+			t.Errorf("英語: got %q, want %q", got, tt.en)
+		}
 	}
-	want := strings.Join([]string{
-		"チャットへの、登録の申し込みがありました。",
-		"",
-		"このメールアドレスは、既に登録されています。登録したときのパスワードで、ログインできます。",
-		"",
-		"この案内に、心当たりがない場合は、何もしなくて構いません。",
-		"",
-	}, "\r\n")
-	if body != want {
-		t.Errorf("本文が違う:\ngot  %q\nwant %q", body, want)
-	}
-	if strings.Contains(body, testTo) {
-		t.Error("本文が、宛先を含む")
+	for i, name := range []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"} {
+		at := time.Date(2026, time.Month(i+1), 2, 3, 4, 0, 0, time.UTC)
+		if got, want := formatMinute(domain.English(), at), name+" 2, 2026, 03:04"; got != want {
+			t.Errorf("月の名前: got %q, want %q", got, want)
+		}
 	}
 }
 
@@ -242,7 +306,7 @@ func TestSendTimesOut(t *testing.T) {
 			n := New(addr, testFrom)
 			n.timeout = 200 * time.Millisecond
 			start := time.Now()
-			err := n.SendConfirmation(context.Background(), sentAt, contact(t), testLink, expiresAt)
+			err := n.SendConfirmation(context.Background(), sentAt, contact(t), domain.Japanese(), testLink, expiresAt)
 			if !errors.Is(err, errTimeout) {
 				t.Errorf("エラーが違う: %v", err)
 			}
@@ -259,7 +323,7 @@ func TestSendStopsWithContext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	if err := New(addr, testFrom).SendAlreadyRegistered(ctx, sentAt, contact(t)); err == nil {
+	if err := New(addr, testFrom).SendAlreadyRegistered(ctx, sentAt, contact(t), domain.Japanese()); err == nil {
 		t.Error("失敗しなかった")
 	}
 	if took := time.Since(start); took > 3*time.Second {
@@ -281,7 +345,7 @@ func TestSendRejected(t *testing.T) {
 	} {
 		t.Run(stage, func(t *testing.T) {
 			addr, _ := startServer(t, behavior{rejectAt: stage})
-			err := New(addr, testFrom).SendConfirmation(context.Background(), sentAt, contact(t), testLink, expiresAt)
+			err := New(addr, testFrom).SendConfirmation(context.Background(), sentAt, contact(t), domain.Japanese(), testLink, expiresAt)
 			if err != want {
 				t.Fatalf("エラーが違う: got %v, want %v", err, want)
 			}
@@ -295,7 +359,7 @@ func TestSendRejected(t *testing.T) {
 // 受け付けられた後の、終わりの挨拶の失敗は、送れなかったことに、ならない。
 func TestSendIgnoresQuitFailure(t *testing.T) {
 	addr, got := startServer(t, behavior{rejectAt: "QUIT"})
-	if err := New(addr, testFrom).SendAlreadyRegistered(context.Background(), sentAt, contact(t)); err != nil {
+	if err := New(addr, testFrom).SendAlreadyRegistered(context.Background(), sentAt, contact(t), domain.Japanese()); err != nil {
 		t.Errorf("受け付けられたのに、失敗した: %v", err)
 	}
 	wantReceived(t, got)
@@ -309,7 +373,7 @@ func TestSendCannotConnect(t *testing.T) {
 	}
 	addr := listener.Addr().String()
 	_ = listener.Close()
-	if err := New(addr, testFrom).SendAlreadyRegistered(context.Background(), sentAt, contact(t)); err != errConnect {
+	if err := New(addr, testFrom).SendAlreadyRegistered(context.Background(), sentAt, contact(t), domain.Japanese()); err != errConnect {
 		t.Errorf("エラーが違う: %v", err)
 	}
 }

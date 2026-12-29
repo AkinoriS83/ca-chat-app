@@ -8,17 +8,21 @@ import {
   type RegisterScreen,
   type SignInScreen,
 } from './app';
+import type { Language } from './language';
 import { alice, bob, carol, CONV, delivery, FakeTransport, last, message, ok, rejected, sendIds, settle } from './testing';
 
 // 画面とログイン状態を扱う、状態と手順のテスト。通信を、偽の実装に替え、時計を進める(ADR-0006「テストの割り当て」)。
 
 let transport: FakeTransport;
 let app: App;
+// language は、その時点の表示言語。
+let language: Language;
 
 beforeEach(() => {
   vi.useFakeTimers();
   transport = new FakeTransport();
-  app = createApp({ transport, newSendId: sendIds() });
+  language = 'ja';
+  app = createApp({ transport, newSendId: sendIds(), language: () => language });
 });
 
 afterEach(() => {
@@ -176,6 +180,19 @@ describe('登録の申し込み(AUTH-08)', () => {
     last(transport.applications).response.reply(ok(null));
     await settle();
     expect(signIn().application).toMatchObject({ busy: false, accepted: true, notice: null });
+  });
+
+  it('申し込みに、その時点の表示言語を添える(LNG-07)', async () => {
+    await openSignedOut();
+    app.apply();
+    expect(last(transport.applications).language).toBe('ja');
+    last(transport.applications).response.reply(ok(null));
+    await settle();
+
+    language = 'en';
+    app.apply();
+    expect(transport.applications).toHaveLength(2);
+    expect(last(transport.applications).language).toBe('en');
   });
 
   it.each([

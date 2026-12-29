@@ -45,6 +45,7 @@ func NewApplyRegistration(accounts outport.Accounts, notifier outport.Notifier, 
 //
 //   - 判定の順は、連絡先の形式(AUTH-12)、頻度の上限(AUTH-13)である。
 //   - 連絡先が、登録済みであるかどうかは、結果に現れない。送る案内だけが、異なる(AUTH-08、AUTH-09)。
+//   - 案内の言語は、添えられた表示言語から決める。添えられた値は、拒否の理由にせず、記録にも、エラーの文面にも、渡さない(LNG-07)。
 //   - 申し込みは、案内を送る前に保管する。案内を送れなかった場合も、残る(以前の案内は、使えなくなっている)。
 func (u *ApplyRegistration) Execute(ctx context.Context, in inport.ApplyRegistrationInput) error {
 	now := u.now()
@@ -66,12 +67,13 @@ func (u *ApplyRegistration) Execute(ctx context.Context, in inport.ApplyRegistra
 		return reject(inport.ReasonRateLimited)
 	}
 
+	lang := domain.NoticeLanguage(in.Language)
 	_, _, registered, err := u.accounts.FindByContact(ctx, contact)
 	if err != nil {
 		return op.fail("連絡先の利用者を引けなかった", err)
 	}
 	if registered {
-		if err := u.notifier.SendAlreadyRegistered(ctx, now, contact); err != nil {
+		if err := u.notifier.SendAlreadyRegistered(ctx, now, contact, lang); err != nil {
 			return op.fail("登録済みの案内を送れなかった", err)
 		}
 		return nil
@@ -85,7 +87,7 @@ func (u *ApplyRegistration) Execute(ctx context.Context, in inport.ApplyRegistra
 	if err := u.accounts.SaveApplication(ctx, contact, token.Hash(), expiresAt); err != nil {
 		return op.fail("申し込みを保管できなかった", err)
 	}
-	if err := u.notifier.SendConfirmation(ctx, now, contact, u.confirmationLink(token), expiresAt); err != nil {
+	if err := u.notifier.SendConfirmation(ctx, now, contact, lang, u.confirmationLink(token), expiresAt); err != nil {
 		return op.fail("確認の案内を送れなかった", err)
 	}
 	return nil

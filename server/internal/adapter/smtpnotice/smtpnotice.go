@@ -50,14 +50,14 @@ func New(addr, from string) *Notifier {
 	return &Notifier{addr: addr, from: from, timeout: sendTimeout}
 }
 
-// SendConfirmation は、確認の案内を送る。
-func (n *Notifier) SendConfirmation(ctx context.Context, sentAt time.Time, to domain.Contact, link string, expiresAt time.Time) error {
-	return n.send(ctx, sentAt, to, confirmationSubject, confirmationText(link, expiresAt))
+// SendConfirmation は、確認の案内を、lang の言語で送る。
+func (n *Notifier) SendConfirmation(ctx context.Context, sentAt time.Time, to domain.Contact, lang domain.Language, link string, expiresAt time.Time) error {
+	return n.send(ctx, sentAt, to, confirmationSubject.in(lang), confirmationText(lang, link, expiresAt))
 }
 
-// SendAlreadyRegistered は、登録済みの案内を送る。
-func (n *Notifier) SendAlreadyRegistered(ctx context.Context, sentAt time.Time, to domain.Contact) error {
-	return n.send(ctx, sentAt, to, alreadyRegisteredSubject, alreadyRegisteredBody)
+// SendAlreadyRegistered は、登録済みの案内を、lang の言語で送る。
+func (n *Notifier) SendAlreadyRegistered(ctx context.Context, sentAt time.Time, to domain.Contact, lang domain.Language) error {
+	return n.send(ctx, sentAt, to, alreadyRegisteredSubject.in(lang), alreadyRegisteredBody.in(lang))
 }
 
 // send は、1通を送り、受け口が受け付けてから、戻る。
