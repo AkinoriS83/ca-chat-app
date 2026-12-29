@@ -2,6 +2,7 @@
 
 import { vi } from 'vitest';
 
+import type { Language, LanguageStore } from './language';
 import type {
   Delivery,
   FoundConversation,
@@ -41,7 +42,7 @@ export class FakeTransport implements Transport {
   currentUsers: { response: Pending<Profile> }[] = [];
   logins: { contact: string; secret: string; response: Pending<Profile> }[] = [];
   logouts: { response: Pending<null> }[] = [];
-  applications: { contact: string; response: Pending<null> }[] = [];
+  applications: { contact: string; language: Language; response: Pending<null> }[] = [];
   registrations: { confirmation: string; input: Registration; response: Pending<null> }[] = [];
   streams: { deliver: (delivery: Delivery) => void; endSession: () => void; opened: Pending<null>; closed: boolean }[] =
     [];
@@ -67,9 +68,9 @@ export class FakeTransport implements Transport {
     return response.promise;
   }
 
-  apply(contact: string): Promise<Result<null>> {
+  apply(contact: string, language: Language): Promise<Result<null>> {
     const response = pending<null>();
-    this.applications.push({ contact, response });
+    this.applications.push({ contact, language, response });
     return response.promise;
   }
 
@@ -106,6 +107,25 @@ export class FakeTransport implements Transport {
     const response = pending<History>();
     this.histories.push({ conversationId, before, response });
     return response.promise;
+  }
+}
+
+// FakeLanguageStore は、端末に保つ値の、偽の実装。書かれた値を覚える。keeps が false であれば、書いても、何も保たない。
+export class FakeLanguageStore implements LanguageStore {
+  writes: Language[] = [];
+
+  constructor(
+    private kept: string | null = null,
+    private readonly options: { keeps: boolean } = { keeps: true },
+  ) {}
+
+  read(): string | null {
+    return this.kept;
+  }
+
+  write(language: Language): void {
+    this.writes.push(language);
+    if (this.options.keeps) this.kept = language;
   }
 }
 

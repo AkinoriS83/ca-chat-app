@@ -1,6 +1,7 @@
 // 通信(ADR-0002、ADR-0003)。状態と手順が定義した、Transport の実装である。
 // 要求は、fetch で送り、配信は、WebSocket で受ける。経路と、JSON の項目は、サーバーのハンドラーと、同じである。
 
+import type { Language } from '../chat/language';
 import type {
   Delivery,
   FieldReason,
@@ -138,7 +139,8 @@ export function createTransport(origin: string): Transport {
     currentUser: () => request('GET', session, parseProfile),
     login: (contact: string, secret: string) => request('POST', session, parseProfile, { contact, secret }),
     logout: () => request('DELETE', session, parseEmpty),
-    apply: (contact: string) => request('POST', new URL('/api/registrations', origin), parseEmpty, { contact }),
+    apply: (contact: string, language: Language) =>
+      request('POST', new URL('/api/registrations', origin), parseEmpty, { contact, language }),
     completeRegistration: (confirmation: string, input: Registration) =>
       request('POST', new URL('/api/users', origin), parseEmpty, { confirmation, ...input }),
 

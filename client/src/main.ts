@@ -4,15 +4,47 @@ import { mount } from 'svelte';
 
 import { createTransport } from './api/transport';
 import { confirmationFrom, createApp } from './chat/app';
+import { createLanguage, type LanguageStore } from './chat/language';
 import App from './ui/App.svelte';
 
 const target = document.getElementById('app');
 if (target === null) throw new Error('画面を置く要素が、ない');
 
+// LANGUAGE_KEY は、選ばれた表示言語を保つ、保存領域の項目の名前(ADR-0017)。
+const LANGUAGE_KEY = 'chat.displayLanguage';
+
+// 端末に保つ値の実装(ADR-0017)。保存領域に触れるのは、ここだけである。
+// 保存領域は、使うたびに、try の中で得る。保つことを禁じた設定では、得ること自体が、エラーになるためである。
+const languageStore: LanguageStore = {
+  read() {
+    try {
+      return window.localStorage.getItem(LANGUAGE_KEY);
+    } catch {
+      return null;
+    }
+  },
+  write(language) {
+    try {
+      window.localStorage.setItem(LANGUAGE_KEY, language);
+    } catch {
+      // 保てなかったことは、示さない(LNG-04)。
+    }
+  },
+};
+
+// 端末の言語の設定は、アプリを開いた時に、1度だけ読む(LNG-02)。
+const language = createLanguage({ store: languageStore, preferred: window.navigator.languages });
+
+// 同じ端末の、ほかの画面が、保つ値を変えた時に、知らされる(LNG-03)。書いた画面自身には、届かない。
+window.addEventListener('storage', (event) => {
+  if (event.key === LANGUAGE_KEY) language.notified(event.newValue);
+});
+
 const app = createApp({
   transport: createTransport(window.location.origin),
   // 送信の識別子は、乱数から作る(MSG-08)。サーバーが受け付ける形(小文字の、UUID の文字列の形)である。
   newSendId: () => crypto.randomUUID(),
+  language: () => language.get(),
 });
 
 // takeConfirmation は、断片から、確認のための資格を読み取り、すぐに、アドレスから断片を除く(ADR-0012)。

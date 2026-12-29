@@ -4,6 +4,7 @@
 // ログアウト(AUTH-25)、ログイン状態が無効になった時の扱い(AUTH-26)を担う。会話は、chat.ts が扱う。
 
 import { createChat, type Chat } from './chat';
+import type { Language } from './language';
 import { isLoginRequired, noticeFor, withTimeout, type Notice } from './request';
 import type { Profile, ProfileErrors, Registration, Stream, Transport } from './types';
 
@@ -81,6 +82,8 @@ export interface AppDeps {
   transport: Transport;
   // newSendId は、送信の識別子を作る(MSG-08)。
   newSendId: () => string;
+  // language は、その時点の表示言語を返す(LNG-07)。
+  language: () => Language;
 }
 
 const CONFIRMATION_PREFIX = '#confirm=';
@@ -93,7 +96,7 @@ export function confirmationFrom(fragment: string): string | null {
   return confirmation === '' ? null : confirmation;
 }
 
-export function createApp({ transport, newSendId }: AppDeps): App {
+export function createApp({ transport, newSendId, language }: AppDeps): App {
   let screen: Screen = { kind: 'checking' };
   const listeners = new Set<(screen: Screen) => void>();
 
@@ -231,7 +234,7 @@ export function createApp({ transport, newSendId }: AppDeps): App {
     if (screen.kind !== 'signIn' || screen.application.busy) return;
     const gen = generation;
     updateApplication({ busy: true, accepted: false, notice: null });
-    void withTimeout(transport.apply(screen.application.contact)).then((outcome) => {
+    void withTimeout(transport.apply(screen.application.contact, language())).then((outcome) => {
       if (gen !== generation) return;
       if (outcome.kind === 'ok') updateApplication({ busy: false, accepted: true });
       else updateApplication({ busy: false, notice: noticeFor('apply', outcome) });
