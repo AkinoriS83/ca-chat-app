@@ -33,6 +33,8 @@ const languageStore: LanguageStore = {
 };
 
 // 端末の言語の設定は、アプリを開いた時に、1度だけ読む(LNG-02)。
+// 並びを得られない場合には、備えず、その場合は、アプリが開かない。対応するブラウザ(CMN-14)は、並びを返すと見込み、
+// 実装も、仕様も、このままとする(開発者の判断、2026-12-30)。
 const language = createLanguage({ store: languageStore, preferred: window.navigator.languages });
 
 // 同じ端末の、ほかの画面が、保つ値を変えた時に、知らされる(LNG-03)。書いた画面自身には、届かない。
