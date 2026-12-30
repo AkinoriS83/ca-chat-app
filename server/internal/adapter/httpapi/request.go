@@ -79,6 +79,27 @@ type changeSecretJSON struct {
 	New     *string `json:"new"`
 }
 
+// editProfileJSON は、プロフィールの編集の本体。値が null の項目と、ない項目は、nil になる。
+type editProfileJSON struct {
+	Handle      *string `json:"handle"`
+	DisplayName *string `json:"displayName"`
+}
+
+// applyContactChangeJSON は、連絡先の変更の申し込みの本体。Language の読み方は、applyRegistrationJSON と同じである。
+type applyContactChangeJSON struct {
+	// Current は、現在の秘密。
+	Current *string `json:"current"`
+	// Contact は、新しい連絡先。
+	Contact  *string        `json:"contact"`
+	Language jsontext.Value `json:"language"`
+}
+
+// confirmContactChangeJSON は、連絡先の確認の完了の本体。
+type confirmContactChangeJSON struct {
+	// Change は、変更のための資格。
+	Change *string `json:"change"`
+}
+
 // caller は、要求に伴うものを、取り出す。
 func caller(r *http.Request) inport.Caller {
 	return inport.Caller{Token: sessionToken(r), Source: source(r)}

@@ -28,6 +28,9 @@ type Config struct {
 	CompleteReset        inport.CompleteReset
 	ChangeSecret         inport.ChangeSecret
 	CurrentUser          inport.CurrentUser
+	EditProfile          inport.EditProfile
+	ApplyContactChange   inport.ApplyContactChange
+	ConfirmContactChange inport.ConfirmContactChange
 	FindConversation     inport.FindConversation
 	SendMessage          inport.SendMessage
 	ReadHistory          inport.ReadHistory
@@ -68,6 +71,9 @@ func New(cfg Config) *Handler {
 	mux.Handle("POST /api/secret-resets", h.api(h.applyReset))
 	mux.Handle("POST /api/secret-resets/completion", h.api(h.completeReset))
 	mux.Handle("PUT /api/secret", h.api(h.changeSecret))
+	mux.Handle("PATCH /api/profile", h.api(h.editProfile))
+	mux.Handle("POST /api/contact-changes", h.api(h.applyContactChange))
+	mux.Handle("POST /api/contact-changes/completion", h.api(h.confirmContactChange))
 	mux.Handle("GET /api/conversations", h.api(h.findConversation))
 	mux.Handle("POST /api/messages", h.api(h.sendMessage))
 	mux.Handle("GET /api/conversations/{conversationId}/messages", h.api(h.readHistory))

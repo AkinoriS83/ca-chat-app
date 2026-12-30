@@ -30,7 +30,7 @@ const purgeInterval = 10 * time.Minute
 //
 // 出力側のアダプターは、出力ポートの型で受ける。
 type Config struct {
-	// Accounts は、利用者と、申し込み(登録、再設定)を保管する部品。
+	// Accounts は、利用者と、申し込み(登録、再設定、連絡先の変更)を保管する部品。
 	Accounts outport.Accounts
 	// Sessions は、ログイン状態を保管する部品。
 	Sessions outport.Sessions
@@ -74,6 +74,9 @@ func New(cfg Config) (handler http.Handler, closeStreams func(), runPurge func(c
 		CompleteReset:        usecase.NewCompleteReset(cfg.Accounts, hasher, limiter, delivery, cfg.Notifier, log, detached, now),
 		ChangeSecret:         usecase.NewChangeSecret(cfg.Accounts, cfg.Sessions, hasher, limiter, delivery, log, now),
 		CurrentUser:          usecase.NewCurrentUser(cfg.Sessions, cfg.Accounts, log, now),
+		EditProfile:          usecase.NewEditProfile(cfg.Accounts, cfg.Sessions, limiter, log, now),
+		ApplyContactChange:   usecase.NewApplyContactChange(cfg.Accounts, cfg.Sessions, hasher, cfg.Notifier, limiter, log, detached, now, random, cfg.AppURL),
+		ConfirmContactChange: usecase.NewConfirmContactChange(cfg.Accounts, cfg.Sessions, limiter, log, now),
 		FindConversation:     usecase.NewFindConversation(cfg.Sessions, cfg.Accounts, cfg.Messages, limiter, log, now),
 		SendMessage:          usecase.NewSendMessage(cfg.Sessions, cfg.Accounts, cfg.Messages, delivery, log, now),
 		ReadHistory:          usecase.NewReadHistory(cfg.Sessions, cfg.Messages, log, now),

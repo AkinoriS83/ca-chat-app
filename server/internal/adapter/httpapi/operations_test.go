@@ -160,6 +160,10 @@ func TestUnknownAPIPath(t *testing.T) {
 		{"GET", "/api/secret-resets"},
 		{"PUT", "/api/secret-resets/completion"},
 		{"POST", "/api/secret"},
+		{"GET", "/api/profile"},
+		{"PUT", "/api/profile"},
+		{"GET", "/api/contact-changes"},
+		{"PUT", "/api/contact-changes/completion"},
 	} {
 		rec := f.do(as(request(c.method, c.target, ""), "alice"))
 		t.Run(c.method+" "+c.target, func(t *testing.T) { wantError(t, rec, http.StatusNotFound, "not_found") })
