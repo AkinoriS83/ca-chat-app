@@ -2,17 +2,17 @@
 
 今、コードが、どうなっているかを示します。1枚だけ持ち、実装と一致させ続けます([CLAUDE.md](../CLAUDE.md)「開発の流れ」)。書くものと、書かないものは、[.claude/rules/architecture.md](../.claude/rules/architecture.md) が定めます。
 
-- 示すのは、多言語対応の完了時点の姿である。スライスの完了の処理で、実装に合わせて直す。
+- 示すのは、秘密の再設定と変更の完了時点の姿である。スライスの完了の処理で、実装に合わせて直す。
 - 振る舞いは、[仕様](spec.md)に、構造と技術要素の判断と、その理由は、ADR([一覧](adr/index.md))に、起動と検査の手順は、[README](../README.md)にある。本書では、繰り返さず、IDと、節の名前で参照する。
 - 本書と、コードが食い違う場合は、コードが、今の姿である。
 
 ## 実行時の構成
 
 - サーバーは、1つのプロセスであり、端末の配布物、要求(HTTP)、配信の接続(WebSocket)を、1つの出所で受け付ける([ADR-0003](adr/0003-client-server-communication.md)、[ADR-0007](adr/0007-local-development-environment.md))。
-- 利用者、登録の申し込み、ログイン状態、会話とメッセージは、PostgreSQL に保管する([ADR-0004](adr/0004-message-and-conversation-storage.md)、[ADR-0010](adr/0010-login-state-credential.md))。配信の宛先([ADR-0005](adr/0005-delivery-destination-registry.md))と、頻度の上限と、連続した失敗の計数([ADR-0015](adr/0015-rate-and-failure-count-storage.md))は、プロセスのメモリに保持し、再起動で消える。
+- 利用者、登録の申し込み、再設定の申し込み、ログイン状態、会話とメッセージは、PostgreSQL に保管する([ADR-0004](adr/0004-message-and-conversation-storage.md)、[ADR-0010](adr/0010-login-state-credential.md))。配信の宛先([ADR-0005](adr/0005-delivery-destination-registry.md))と、頻度の上限と、連続した失敗の計数([ADR-0015](adr/0015-rate-and-failure-count-storage.md))は、プロセスのメモリに保持し、再起動で消える。
 - ログイン状態を示す資格は、Cookie で受け渡す(ADR-0010)。保管するのは、資格の計算した値だけである。ログイン状態が無効になると、その配信の接続を、符号を付けて閉じる([ADR-0011](adr/0011-delivery-stop-on-login-invalidation.md))。
-- 連絡先への案内は、SMTP で、ローカルの開発環境の中の受け口へ送る([ADR-0013](adr/0013-notice-delivery.md))。設置環境で送る手段は、決めていない(仕様「未決の事項」)。
-- 有効期限を過ぎた申し込みと、ログイン状態、期間を過ぎた計数の記録は、サーバーが、起動の時と、一定の間隔で消す(間隔は、`app` にある)。
+- 連絡先への案内は、SMTP で、ローカルの開発環境の中の受け口へ送る([ADR-0013](adr/0013-notice-delivery.md))。再設定の2つの案内は、要求の処理から切り離して送り、サーバーは、停止の時に、その終わりを待つ。設置環境で送る手段は、決めていない(仕様「未決の事項」)。
+- 有効期限を過ぎた申し込み(登録、再設定)と、ログイン状態、期間を過ぎた計数の記録は、サーバーが、起動の時と、一定の間隔で消す(間隔は、`app` にある)。
 - 通信経路の暗号化は、ない。ローカルの開発環境の中だけで動かす(SEC-2)。
 
 ## 配置
@@ -71,12 +71,13 @@
 | 問い合わせを発行する口 | `internal/adapter/pgstore/sqldb` | —(使うのは、`pgstore` だけである) |
 
 - **拒否と、失敗**: ユースケースは、拒否を、`inport.Rejection` で返す。ほかのエラーは、すべて、処理の失敗である(CMN-07)。ドメインのエラーの値は、そのまま返さない。
-- **操作の約束**: 出力ポートの操作の約束は、`outport.go` のコメントにあり、アダプターのテストが確かめる。まとめて確定する読み書きは、1つの操作の約束である(会話の成立、順序の割り当て、同じ送信の判定は、`MessageStore.Save`。登録の完了は、`Accounts.CompleteRegistration`。ログイン状態の置き換えは、`Sessions.ReplaceSession`)。判定と、書き込みの分け方は、[ADR-0014](adr/0014-conditional-write-placement.md)「決定」が定める。
+- **操作の約束**: 出力ポートの操作の約束は、`outport.go` のコメントにあり、アダプターのテストが確かめる。まとめて確定する読み書きは、1つの操作の約束である(会話の成立、順序の割り当て、同じ送信の判定は、`MessageStore.Save`。登録の完了は、`Accounts.CompleteRegistration`。再設定の完了と、秘密の変更は、`Accounts.CompleteReset` と `Accounts.ChangeSecret` であり、その利用者のログイン状態も除く。ログイン状態の置き換えは、`Sessions.ReplaceSession` であり、利用者の秘密が、照合の時から変わっていないことも確かめる)。判定と、書き込みの分け方は、[ADR-0014](adr/0014-conditional-write-placement.md)「決定」が定める。
 - **1on1 を前提とした箇所**: `Save` は、会話を、2人の組(`domain.Pair`)で指定し、会話の表は、2人を、列に持つ。グループを扱うスライスで、決め直す。
-- **利用者の表への参照**: 会話とメッセージの表は、利用者を識別する値を、文字列の列に持ち、利用者の表を、参照していない(ログイン状態の表は、参照している)。保管先は、居ない利用者の値を持つ行を、止めない。退会を扱うスライスで、利用者の行を除くかどうかとともに、決め直す。
-- **要求を行った利用者の確認**: ログイン状態を要する、どのユースケースも、ほかの判定より先に、共通の関数 `authenticate`(`usecase/common.go`)を呼ぶ(AUTH-02、AUTH-03)。呼ばないのは、登録の申し込み、登録の完了、ログイン、期限を過ぎたものを消す操作である。
+- **利用者の表への参照**: 会話とメッセージの表は、利用者を識別する値を、文字列の列に持ち、利用者の表を、参照していない(ログイン状態と、再設定の申し込みの表は、参照している)。保管先は、会話とメッセージの、居ない利用者の値を持つ行を、止めない。退会を扱うスライスで、利用者の行を除くかどうかとともに、決め直す。利用者の行を除く場合は、参照の制約があるため、参照している表の行を、先に除く。
+- **要求を行った利用者の確認**: ログイン状態を要する、どのユースケースも、ほかの判定より先に、共通の関数 `authenticate`(`usecase/common.go`)を呼ぶ(AUTH-02、AUTH-03)。呼ばないのは、登録の申し込み、登録の完了、ログイン、再設定の申し込み、再設定の完了、期限を過ぎたものを消す操作である。
 - **時刻と、乱数**: その操作で使う時刻は、ユースケースが、手順の最初に、1度だけ取り、保管、配信、計数、記録に配る。時計は、生成の時に、関数(`func() time.Time`)で受け取り、組み立てが、標準の時計を渡す。時計のための出力ポートは、置かない(開発者の判断、2026-12-27)。資格を作るための乱数も、同じく、生成の時に、読み取り元(`io.Reader`)で受け取り、出力ポートは、置かない。テストで、値を決められるようにするためである(開発者の判断、2026-12-29)。順序は、保管の時に決まるため、同時の送信では、順序と、送信の日時が、逆転しうる。並べるのは、順序である(MSG-18)。
 - **配信**: 宛先(会話の参加者)は、ユースケースが決める。配信のアダプターは、会話と、参加関係を、知らない。届ける処理は、呼び出した側を、待たせない。接続への書き込みを待つ仕組み(待ち行列)は、ハンドラーの口が持つ(ADR-0005「決定」)。口は、利用者と、ログイン状態に結び付けて登録し、ログイン状態を無効にした操作が、その口を終わらせる(ADR-0011「決定」)。
+- **切り離した処理**: 要求の処理から切り離す処理は、ユースケースが、`Detached`(`usecase/detached.go`)で動かす。呼んでよいものは、ADR-0013「帰結」が定める。
 - **案内の言語**: 要求に添えられた表示言語から、案内の言語を決めるのは、ドメインの規則(`domain.NoticeLanguage`)だけである。ハンドラーは、値を確かめずに詰め、案内のアダプターは、渡された言語で、文面と、日時の表記を選ぶ(ADR-0013「決定」)。
 - **再現**: 出力側のアダプターは、保管データと、計算の結果から、ドメインの値を作るのに、再現のための関数(`domain.Restore<型>`)を使う。検証を、やり直さない。
 - **記録**: 記録する出来事(CMN-12)と、処理の失敗(CMN-07)は、ユースケースが、出力ポート `EventLog` を通して出す(`usecase/operation.go`)。出来事の種類と、要求を行った利用者は、ユースケースにしか、分からないためである(開発者の判断、2026-12-28)。ハンドラーが記録するのは、ハンドラーの中で起きた失敗だけである。
@@ -88,11 +89,14 @@
 
 | 要求 | 経路 | 呼ぶ口 |
 |---|---|---|
-| 登録の申し込み(AUTH-08) | `POST /api/registrations`(本体は、JSON。以下の `POST` も、同じ) | `ApplyRegistration` |
+| 登録の申し込み(AUTH-08) | `POST /api/registrations`(本体は、JSON。以下の `POST` と `PUT` も、同じ) | `ApplyRegistration` |
 | 登録の完了(AUTH-11) | `POST /api/users` | `CompleteRegistration` |
 | ログイン(AUTH-19) | `POST /api/session` | `Login` |
 | ログアウト(AUTH-25) | `DELETE /api/session` | `Logout` |
 | ログイン状態を確かめる(AUTH-23) | `GET /api/session` | `CurrentUser` |
+| 再設定の申し込み(AUTH-28) | `POST /api/secret-resets` | `ApplyReset` |
+| 再設定の完了(AUTH-30) | `POST /api/secret-resets/completion` | `CompleteReset` |
+| 秘密の変更(AUTH-36) | `PUT /api/secret` | `ChangeSecret` |
 | 会話を求める(CNV-02) | `GET /api/conversations`(問い合わせ `partner` は、識別名) | `FindConversation` |
 | 送信(MSG-05) | `POST /api/messages` | `SendMessage` |
 | 履歴(MSG-15) | `GET /api/conversations/{conversationId}/messages`(問い合わせ `before`) | `ReadHistory` |
@@ -113,20 +117,25 @@
 | `ReasonCrossOrigin` | ハンドラー | 403、`forbidden` | CMN-03 |
 | `ReasonUnreadable` | ハンドラー | 400、`unreadable` | CMN-10 |
 | `ReasonLoginRequired` | ユースケース | 401、`login_required` | AUTH-03 |
-| `ReasonRateLimited` | ユースケース | 429、`rate_limited` | CMN-11(AUTH-13、AUTH-14、CNV-07) |
+| `ReasonRateLimited` | ユースケース | 429、`rate_limited` | CMN-11(AUTH-13、AUTH-14、AUTH-32、AUTH-33、CNV-07) |
 | `ReasonConfirmationInvalid` | ユースケース | 422、`confirmation_invalid` | AUTH-15 |
 | `ReasonProfileInvalid` | ユースケース | 422、`profile_invalid` | AUTH-16 |
 | `ReasonHandleTaken` | ユースケース | 409、`handle_taken` | AUTH-17 |
 | `ReasonLoginBlocked` | ユースケース | 429、`login_blocked` | AUTH-21 |
 | `ReasonLoginFailed` | ユースケース | 401、`login_failed` | AUTH-22 |
+| `ReasonResetInvalid` | ユースケース | 422、`reset_invalid` | AUTH-34 |
+| `ReasonSecretTooShort`、`ReasonSecretTooLong` | ユースケース | 422、`secret_too_short`、`secret_too_long` | AUTH-35、AUTH-37 |
+| `ReasonSecretUnchanged` | ユースケース | 422、`secret_unchanged` | AUTH-41、AUTH-42 |
+| `ReasonChangeBlocked` | ユースケース | 429、`change_blocked` | AUTH-38 |
+| `ReasonCurrentSecretWrong` | ユースケース | 422、`current_secret_wrong` | AUTH-39 |
 | `ReasonBodyInvalidChar` | ハンドラー(MSG-01)、ユースケース | 422、`body_invalid_char` | MSG-09(MSG-01、MSG-03) |
 | `ReasonBodyTooLong`、`ReasonBodyEmpty` | ユースケース | 422、`body_too_long`、`body_empty` | MSG-09(MSG-02、MSG-04) |
-| `ReasonInvalidInput` | ユースケース | 400、`invalid_input` | AUTH-12、AUTH-20、MSG-10、MSG-17 |
+| `ReasonInvalidInput` | ユースケース | 400、`invalid_input` | AUTH-12、AUTH-20、AUTH-31、AUTH-37、MSG-10、MSG-17 |
 | `ReasonPartnerIsSelf` | ユースケース | 422、`partner_is_self` | CNV-03、MSG-11 |
 | `ReasonNotFound` | ユースケース | 404、`not_found` | CNV-04、CNV-06、MSG-12、MSG-16 |
 | (処理の失敗) | — | 500、`internal` | CMN-07 |
 
-仕様が、同じ応答にすると定めた拒否(AUTH-03、AUTH-15、AUTH-22、CNV-06、MSG-12、MSG-16。MSG-17 の2つの場合)は、理由を、1つにしています。応答が、内容から区別できないことを、型で保つためです。
+仕様が、同じ応答にすると定めた拒否(AUTH-03、AUTH-15、AUTH-22、AUTH-34、CNV-06、MSG-12、MSG-16。MSG-17 の2つの場合)は、理由を、1つにしています。応答が、内容から区別できないことを、型で保つためです。
 
 ### 判定の順
 
@@ -159,7 +168,7 @@
 - 状態と手順が持つのは、示すことの種類だけである。文言は、表示が持つ。最上位の部品(`App.svelte`)が、表示言語から、文言の一覧を選んで、ほかの部品へ渡す([ADR-0016](adr/0016-client-text-switching.md))。
 - 表示言語は、画面の状態と、別に持つ。画面か、ログイン状態が替わっても、変わらない(LNG-04)。端末で保つ手段と、ほかの画面に知らせる手段は、[ADR-0017](adr/0017-display-language-persistence.md) が定める。
 - メッセージは、会話の識別子と、順序の組で見分け、届いた順に依らず、順序で並べる(`chat/messages.ts`。MSG-18、MSG-19)。送信の完了、履歴、配信の、どれで届いたものも、同じ手順で合わせる。
-- 示す画面は、状態が持つ、画面の種類から選ぶ(`chat/app.ts`)。アドレスとは、対応しない([ADR-0012](adr/0012-confirmation-link-and-screen-switching.md))。
+- 示す画面は、状態が持つ、画面の種類から選ぶ(`chat/app.ts`)。アドレスとは、対応しない。案内の行き先は、断片の先頭(`#confirm=`、`#reset=`)で、資格の種類を示し、サーバー(`usecase`)と、端末(`chat/app.ts`)の、両側に書いている([ADR-0012](adr/0012-confirmation-link-and-screen-switching.md))。
 - 固定のヘッダーは、通信の、要求を送る1箇所で添える(ADR-0010「帰結」)。
 - ログイン状態が無効になった時(配信の接続が、符号 4001 で閉じられた時と、要求が、`login_required` で拒否された時)は、状態と手順が、持っている情報を捨てて、ログインを求める表示に替える(`chat/app.ts`。AUTH-26)。会話の状態(`chat/chat.ts`)は、1回のログインに、1つ作る。符号を見分けるのは、通信であり、通信は、自動テストの対象でない(ADR-0006「決定」の「テストの割り当て」)。
 - 成立していない会話(会話の識別子が、分からない会話)に届いたメッセージは、届いた内容の参加者が、自分と、相手の組に一致するかで見分ける(`chat/chat.ts`。MSG-14)。会話を、求め直さない(求め直すと、CNV-07 の上限を費やす)。
@@ -185,13 +194,14 @@
 | `apptest` | ハンドラーから保管まで(`app.New` を通す)。利用者は、要求で、登録し、ログインする | 保管は、テストのための PostgreSQL。案内(`Notifier`)だけを、偽の実装に替え、行き先を、そこから読む |
 | `cmd/server` | 起動時の指定の読み取り | なし |
 | `client/src/chat`、`client/src/ui` | 状態と手順(表示言語の決め方を含む)。日時の表記 | 通信と、端末に保つ値を、偽の実装(`chat/testing.ts`)に替え、時計を進める |
-| `e2e` | 2つのブラウザの間の、1つの流れ(登録から、最初のメッセージの、即時の表示まで)。一方は、英語の設定で開き、日本語を選んでから進む | 成果物と同じ起動点。保管は、テストのための PostgreSQL。案内は、テストのための受け口(`mail-test`)から読む |
+| `e2e` | 2つのブラウザの間の、1つの流れ(登録から、最初のメッセージの、即時の表示まで)。一方は、英語の設定で開き、日本語を選んでから進み、登録の後に、秘密を再設定する | 成果物と同じ起動点。保管は、テストのための PostgreSQL。案内は、テストのための受け口(`mail-test`)から読む |
 
 テストのための PostgreSQL(`postgres-test`)は、1つを、保管に触れるテストのすべてが、共有します。
 
 - 保管データは、消さない。テストごとに、実行ごとに異なる、連絡先、識別名、利用者の識別子を使い、ほかのテストが書いた保管データに、依らない。保管データの全体についての表明(表が空である、など)は、書けない。
 - 期限を過ぎたものを消す操作のテスト(`pgstore`)は、行の期限と、渡す時刻の、どちらも、実際の時刻より前にする。並行に走る、ほかのテストの、申し込みと、ログイン状態を、消さないためである。
 - `apptest` は、テストごとに、`app.New` を呼ぶため、計数は、テストごとに分かれる。時間で呼ぶ部品は、動かさない。
+- 切り離した処理の結果(再設定の2つの案内)は、`usecase` では `Detached.Wait`、`apptest` では `app.New` が返す、待つ関数で、終わりを待ってから読む。
 - 口のテストは、口だけが使う表を使う。
 - E2Eテストは、決まった連絡先と、識別名で登録するため、`make e2e` は、実行の前にも、`postgres-test` と `mail-test` を消す。`make server-test` は、前の結果を使わずに、実行する(`-count=1`)。
 - テストの補助(保管先を開く、識別子を作る)は、パッケージごとに書いている。テストの補助だけのパッケージは、置いていない(層に属さないパッケージを、置かないためである)。
@@ -210,9 +220,9 @@
 | 秘密と、保管する値を、記録と、エラーの文面に含めないこと。計算の条件 | ADR-0009「帰結」 |
 | ハンドラーが、資格を判定しないこと。Cookie の指定。別の出所からの利用を許可する応答を、加えないこと | ADR-0010「帰結」 |
 | 口を終わらせる操作を呼ぶ経路 | ADR-0011「帰結」 |
-| 端末が、確認のための資格を、保存領域に置かず、記録に出さないこと。案内の行き先の先頭を、要求の内容から作らないこと | ADR-0012「帰結」 |
-| 案内のアダプターが、宛先と本文を、記録に書かず、エラーの文面に含めないこと。案内の、2つの言語の文が、同じことを示すこと | ADR-0013「帰結」 |
-| 保管の操作が確かめることの範囲。アダプターが、条件の値と、時計を持たないこと | ADR-0014「帰結」、ADR-0015「帰結」 |
+| 端末が、案内の行き先の資格を、保存領域に置かず、記録に出さないこと。案内の行き先の先頭を、要求の内容から作らないこと | ADR-0012「帰結」 |
+| 案内のアダプターが、宛先と本文を、記録に書かず、エラーの文面に含めないこと。案内の、2つの言語の文が、同じことを示すこと。切り離した処理が、呼ぶもの | ADR-0013「帰結」 |
+| 保管の操作が確かめることの範囲。排他を取る順と、持つ範囲。アダプターが、条件の値と、時計を持たないこと | ADR-0014「帰結」、ADR-0015「帰結」 |
 | 画面の、2つの言語の文が、同じことを示し、空でないこと。画面の部品が、文言を、直接、書いていないこと | ADR-0016「帰結」 |
 | 保存領域に、表示言語のほかを、置かないこと。保存領域から来た値を、一致を確かめずに、使わないこと | ADR-0017「帰結」 |
 | 取得する個人データの一覧(CMN-13)が、保管データ、記録、端末に保つ値の項目に合っていること | [docs/personal-data.md](personal-data.md) |
