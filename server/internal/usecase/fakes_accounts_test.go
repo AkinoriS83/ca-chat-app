@@ -50,7 +50,7 @@ type fakeAccounts struct {
 }
 
 func (f *fakeAccounts) called(name string) error {
-	*f.events = append(*f.events, name)
+	noteEvent(f.events, name)
 	return f.errs[name]
 }
 
@@ -245,7 +245,7 @@ type fakeSessions struct {
 }
 
 func (f *fakeSessions) called(name string) error {
-	*f.events = append(*f.events, name)
+	noteEvent(f.events, name)
 	return f.errs[name]
 }
 
@@ -318,7 +318,8 @@ func (f *fakeSessions) DeleteExpiredSessions(_ context.Context, now time.Time) e
 // fakeHasher は、出力ポート SecretHasher の、偽の実装。
 type fakeHasher struct {
 	mu       sync.Mutex
-	err      error
+	err      error // どちらの計算も、失敗させる
+	hashErr  error // Hash だけを、失敗させる
 	hashed   int
 	verified []domain.StoredSecret // Verify に渡された、保管した値
 }
@@ -331,7 +332,10 @@ func (f *fakeHasher) Hash(_ context.Context, secret domain.Secret) (domain.Store
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.hashed++
-	return fakeHash(secret.Reveal()), f.err
+	if err := errors.Join(f.err, f.hashErr); err != nil {
+		return domain.StoredSecret{}, err
+	}
+	return fakeHash(secret.Reveal()), nil
 }
 
 func (f *fakeHasher) Verify(_ context.Context, stored domain.StoredSecret, secret string) (bool, error) {
@@ -358,13 +362,13 @@ type fakeNotifier struct {
 }
 
 func (f *fakeNotifier) SendConfirmation(_ context.Context, sentAt time.Time, to domain.Contact, lang domain.Language, link string, expiresAt time.Time) error {
-	*f.events = append(*f.events, "SendConfirmation")
+	noteEvent(f.events, "SendConfirmation")
 	f.sent = append(f.sent, notice{kind: "確認", to: to.String(), lang: lang, link: link, sentAt: sentAt, expiresAt: expiresAt})
 	return f.err
 }
 
 func (f *fakeNotifier) SendAlreadyRegistered(_ context.Context, sentAt time.Time, to domain.Contact, lang domain.Language) error {
-	*f.events = append(*f.events, "SendAlreadyRegistered")
+	noteEvent(f.events, "SendAlreadyRegistered")
 	f.sent = append(f.sent, notice{kind: "登録済み", to: to.String(), lang: lang, sentAt: sentAt})
 	return f.err
 }
@@ -385,7 +389,7 @@ func (f *fakeNotifier) detached(ctx context.Context, name string, n notice) erro
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	*f.events = append(*f.events, name)
+	noteEvent(f.events, name)
 	f.sent = append(f.sent, n)
 	return f.err
 }

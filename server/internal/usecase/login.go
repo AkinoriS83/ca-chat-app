@@ -19,6 +19,12 @@ const (
 	loginMaxAttempts = 5
 )
 
+// loginAttemptsKey は、ログインの、連続した失敗を数える単位(AUTH-21)。contact は、揃えた後の値である。
+// 再設定の完了も、同じ単位を、0 に戻す。
+func loginAttemptsKey(contact string) string {
+	return "login:contact:" + domain.ContactDigest(contact)
+}
+
 // Login は、ログインする(AUTH-19)。inport.Login を実装する。
 type Login struct {
 	accounts outport.Accounts
@@ -69,7 +75,7 @@ func (u *Login) Execute(ctx context.Context, in inport.LoginInput) (inport.Login
 	}
 
 	attempts := outport.Limit{
-		Key:    "login:contact:" + domain.ContactDigest(domain.NormalizeContact(*in.Contact)),
+		Key:    loginAttemptsKey(domain.NormalizeContact(*in.Contact)),
 		Window: loginWindow,
 		Max:    loginMaxAttempts,
 	}

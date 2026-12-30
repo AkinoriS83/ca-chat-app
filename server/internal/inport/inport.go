@@ -34,7 +34,22 @@ type CurrentUser interface {
 	Execute(ctx context.Context, in CurrentUserInput) (ProfileOutput, error)
 }
 
-// PurgeExpired は、有効期限を過ぎた申し込みと、ログイン状態、期間を過ぎた計数の記録を消す(AUTH-10)。時間で呼ばれる。
+// ApplyReset は、再設定を申し込む(AUTH-28)。
+type ApplyReset interface {
+	Execute(ctx context.Context, in ApplyResetInput) error
+}
+
+// CompleteReset は、再設定を完了する(AUTH-30)。
+type CompleteReset interface {
+	Execute(ctx context.Context, in CompleteResetInput) error
+}
+
+// ChangeSecret は、認証に用いる秘密を変更する(AUTH-36)。
+type ChangeSecret interface {
+	Execute(ctx context.Context, in ChangeSecretInput) error
+}
+
+// PurgeExpired は、有効期限を過ぎた申し込みと、ログイン状態、期間を過ぎた計数の記録を消す(AUTH-10、AUTH-29)。時間で呼ばれる。
 type PurgeExpired interface {
 	Execute(ctx context.Context, in PurgeExpiredInput) error
 }
@@ -124,6 +139,29 @@ type LogoutInput struct{ Caller }
 // CurrentUserInput は、CurrentUser の入力。
 type CurrentUserInput struct{ Caller }
 
+// ApplyResetInput は、ApplyReset の入力。nil は、項目がないことを表す。Language は、ApplyRegistrationInput と同じである。
+type ApplyResetInput struct {
+	Caller
+	Contact  *string
+	Language *string
+}
+
+// CompleteResetInput は、CompleteReset の入力。nil は、項目がないことを表す。Language は、ApplyRegistrationInput と同じである。
+type CompleteResetInput struct {
+	Caller
+	// Reset は、再設定のための資格。形式は、確かめていない。
+	Reset    *string
+	Secret   *string
+	Language *string
+}
+
+// ChangeSecretInput は、ChangeSecret の入力。nil は、項目がないことを表す。
+type ChangeSecretInput struct {
+	Caller
+	Current *string
+	New     *string
+}
+
 // PurgeExpiredInput は、PurgeExpired の入力。項目は、ない。
 type PurgeExpiredInput struct{}
 
@@ -197,7 +235,7 @@ type MessageOutput struct {
 // Reason は、拒否の理由。
 type Reason int
 
-// 拒否の理由。同じ応答にすると、仕様が定めた拒否(AUTH-03、AUTH-15、AUTH-22、CNV-06、MSG-12、MSG-16。MSG-17 の2つの場合)は、理由を、1つにする。
+// 拒否の理由。同じ応答にすると、仕様が定めた拒否(AUTH-03、AUTH-15、AUTH-22、AUTH-34、CNV-06、MSG-12、MSG-16。MSG-17 の2つの場合)は、理由を、1つにする。
 const (
 	// ReasonCrossOrigin は、別の出所からの要求である(CMN-03)。ハンドラーが作る。
 	ReasonCrossOrigin Reason = iota + 1
@@ -211,13 +249,13 @@ const (
 	ReasonBodyTooLong
 	// ReasonBodyEmpty は、本文が、空である(MSG-09。MSG-04)。
 	ReasonBodyEmpty
-	// ReasonInvalidInput は、入力が正しくない(AUTH-12、AUTH-20、MSG-10、MSG-17)。
+	// ReasonInvalidInput は、入力が正しくない(AUTH-12、AUTH-20、AUTH-31、AUTH-37、MSG-10、MSG-17)。
 	ReasonInvalidInput
 	// ReasonPartnerIsSelf は、相手が、自分自身である(CNV-03、MSG-11)。
 	ReasonPartnerIsSelf
 	// ReasonNotFound は、見つからない(CNV-04、CNV-06、MSG-12、MSG-16)。
 	ReasonNotFound
-	// ReasonRateLimited は、頻度の上限を超えた(CMN-11。AUTH-13、AUTH-14、CNV-07)。
+	// ReasonRateLimited は、頻度の上限を超えた(CMN-11。AUTH-13、AUTH-14、AUTH-32、AUTH-33、CNV-07)。
 	ReasonRateLimited
 	// ReasonConfirmationInvalid は、確認のための資格が、無効である(AUTH-15)。
 	ReasonConfirmationInvalid
@@ -229,6 +267,18 @@ const (
 	ReasonLoginBlocked
 	// ReasonLoginFailed は、連絡先か、秘密が、正しくない(AUTH-22)。
 	ReasonLoginFailed
+	// ReasonResetInvalid は、再設定のための資格が、無効である(AUTH-34)。
+	ReasonResetInvalid
+	// ReasonSecretTooShort は、新しい秘密が、短すぎる(AUTH-35、AUTH-37)。
+	ReasonSecretTooShort
+	// ReasonSecretTooLong は、新しい秘密が、長すぎる(AUTH-35、AUTH-37)。
+	ReasonSecretTooLong
+	// ReasonSecretUnchanged は、新しい秘密が、現在の秘密と、同じ値である(AUTH-41、AUTH-42)。
+	ReasonSecretUnchanged
+	// ReasonChangeBlocked は、連続した失敗によって、秘密の変更が制限されている(AUTH-38)。
+	ReasonChangeBlocked
+	// ReasonCurrentSecretWrong は、現在の秘密が、正しくない(AUTH-39)。
+	ReasonCurrentSecretWrong
 )
 
 // FieldReason は、項目ごとの、正しくない理由。ゼロ値は、その項目が、正しいことを表す。

@@ -18,7 +18,8 @@ type operation struct {
 	source string
 	// actor は、要求を行った利用者。確かめられるまで、空である。
 	actor domain.UserID
-	// subject は、ログインで、入力された連絡先に当たる利用者。居ない場合と、ほかの操作では、空である。
+	// subject は、ログインで、入力された連絡先に当たる利用者と、再設定の完了で、秘密を置き換えた利用者。
+	// 居ない場合と、ほかの操作では、空である。
 	subject domain.UserID
 }
 
