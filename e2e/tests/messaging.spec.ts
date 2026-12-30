@@ -2,7 +2,8 @@ import { expect, test, type APIRequestContext, type Browser, type Locator, type 
 
 // 2つのブラウザ(状態を共有しない、別のブラウザコンテキスト)の間の、1つの流れ(ADR-0006「テストの割り当て」)。
 // それぞれが、登録し、ログインし、相手を特定して、最初のメッセージの送信から、即時の表示までを通す。
-// 一方は、英語の設定のブラウザで開き、日本語を選んでから、登録を申し込む(LNG-02、LNG-03、LNG-07)。
+// 一方は、英語の設定のブラウザで開き、日本語を選んでから、登録を申し込む(LNG-02、LNG-03、LNG-07)。登録の後に、秘密を
+// 再設定して、新しい秘密で、ログインする(AUTH-28、AUTH-30)。
 
 interface Person {
   contact: string;
@@ -23,19 +24,32 @@ const bob: Person = {
   displayName: 'Bob <b>太字</b>',
   secret: 'e2e bob の、合言葉です。',
 };
+const bobAfterReset: Person = { ...bob, secret: 'e2e bob の、新しい合言葉です。' };
 
-// 連絡先に届いた案内を、テストのための受け口から読み、行き先を返す(AUTH-09)。
-async function readConfirmationLink(request: APIRequestContext, contact: string): Promise<string> {
+// 連絡先に届いた、その件名の案内を、テストのための受け口から読み、本文を返す(AUTH-09)。
+// 再設定の案内は、応答の後に送られるため、届くまで、取得を繰り返して待つ(ADR-0013)。
+async function readNotice(request: APIRequestContext, contact: string, subject: string): Promise<string> {
   const api = `${process.env.CHAT_TEST_MAIL_API}/api/v1`;
-  const found = await request.get(`${api}/search`, { params: { query: `to:"${contact}"` } });
-  expect(found.ok()).toBe(true);
-  const { messages } = (await found.json()) as { messages: { ID: string; Subject: string }[] };
-  expect(messages.map((mail) => mail.Subject)).toEqual(['登録の手続きのご案内']);
+  let ids: string[] = [];
+  await expect(async () => {
+    const found = await request.get(`${api}/search`, {
+      params: { query: `to:"${contact}" subject:"${subject}"` },
+    });
+    expect(found.ok()).toBe(true);
+    const { messages } = (await found.json()) as { messages: { ID: string; Subject: string }[] };
+    expect(messages.map((mail) => mail.Subject)).toEqual([subject]);
+    ids = messages.map((mail) => mail.ID);
+  }).toPass({ timeout: 10_000 });
 
-  const mail = await request.get(`${api}/message/${messages[0]?.ID}`);
+  const mail = await request.get(`${api}/message/${ids[0]}`);
   expect(mail.ok()).toBe(true);
   const { Text: text } = (await mail.json()) as { Text: string };
-  const link = /^http:\/\/localhost:8080\/#confirm=\S+$/m.exec(text)?.[0];
+  return text;
+}
+
+// 案内の本文から、行き先を取り出す。kind は、断片の先頭にある、資格の種類である(ADR-0012)。
+function linkIn(text: string, kind: 'confirm' | 'reset'): string {
+  const link = text.split(/\r?\n/).find((line) => line.startsWith(`http://localhost:8080/#${kind}=`));
   if (link === undefined) throw new Error('案内に、行き先がない');
   return link;
 }
@@ -64,15 +78,15 @@ async function switchToJapanese(page: Page, person: Person): Promise<void> {
   );
 }
 
-// 登録を申し込み、案内の行き先を開いて、登録を完了し、ログインする(AUTH-08、AUTH-11、AUTH-19)。
-async function registerAndLogin(page: Page, request: APIRequestContext, person: Person): Promise<void> {
+// 登録を申し込み、案内の行き先を開いて、登録を完了する(AUTH-08、AUTH-11)。
+async function register(page: Page, request: APIRequestContext, person: Person): Promise<void> {
   const application = page.getByRole('region', { name: '登録の申し込み' });
   await application.getByLabel('メールアドレス').fill(person.contact);
   await application.getByRole('button', { name: '登録を申し込む' }).click();
   // 案内を送ったことは、受け口が、メールを受け付けた後に、示される。
   await expect(application.getByRole('status')).toHaveText(/^案内を送りました。/);
 
-  await page.goto(await readConfirmationLink(request, person.contact));
+  await page.goto(linkIn(await readNotice(request, person.contact, '登録の手続きのご案内'), 'confirm'));
   const registration = page.getByRole('region', { name: '登録を続ける' });
   // 資格は、アドレスに、残らない(ADR-0012)。
   await expect(registration).toBeVisible();
@@ -82,7 +96,29 @@ async function registerAndLogin(page: Page, request: APIRequestContext, person: 
   await registration.getByLabel(/^パスワード/).fill(person.secret);
   await registration.getByRole('button', { name: '登録する' }).click();
   await expect(page.getByText('登録が完了しました。ログインしてください。')).toBeVisible();
+}
 
+// 再設定を申し込み、案内の行き先を開いて、person の秘密に、再設定する(AUTH-28、AUTH-30)。
+async function resetSecret(page: Page, request: APIRequestContext, person: Person): Promise<void> {
+  const application = page.getByRole('region', { name: 'パスワードの再設定' });
+  await application.getByLabel('メールアドレス').fill(person.contact);
+  await application.getByRole('button', { name: '再設定を申し込む' }).click();
+  await expect(application.getByRole('status')).toHaveText(/^案内を送りました。/);
+
+  await page.goto(linkIn(await readNotice(request, person.contact, 'パスワードの再設定のご案内'), 'reset'));
+  const reset = page.getByRole('region', { name: '再設定を続ける' });
+  // 資格は、アドレスに、残らない(ADR-0012)。
+  await expect(reset).toBeVisible();
+  expect(new URL(page.url()).hash).toBe('');
+  await reset.getByLabel(/^新しいパスワード/).fill(person.secret);
+  await reset.getByRole('button', { name: '再設定する' }).click();
+  await expect(page.getByText('パスワードを再設定しました。新しいパスワードで、ログインしてください。')).toBeVisible();
+  // 再設定されたことを、連絡先へ知らせる(AUTH-09)。
+  await readNotice(request, person.contact, 'パスワードが再設定されました');
+}
+
+// ログインする(AUTH-19)。
+async function logIn(page: Page, person: Person): Promise<void> {
   const login = page.getByRole('region', { name: 'ログイン' });
   await login.getByLabel('メールアドレス').fill(person.contact);
   await login.getByLabel('パスワード').fill(person.secret);
@@ -126,10 +162,13 @@ test('2つのブラウザで、登録し、ログインし、相手を特定し�
   request,
 }) => {
   const alicePage = await openApp(browser, 'ja-JP');
-  await registerAndLogin(alicePage, request, alice);
+  await register(alicePage, request, alice);
+  await logIn(alicePage, alice);
   const bobPage = await openApp(browser, 'en-US');
   await switchToJapanese(bobPage, bob);
-  await registerAndLogin(bobPage, request, bob);
+  await register(bobPage, request, bob);
+  await resetSecret(bobPage, request, bobAfterReset);
+  await logIn(bobPage, bobAfterReset);
 
   // 成立していない会話は、メッセージのない会話として示される(CNV-02)。
   await openConversation(alicePage, bob);
