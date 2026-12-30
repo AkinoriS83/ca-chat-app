@@ -7,6 +7,7 @@
   import type { DisplayLanguage } from '../chat/language';
   import Home from './Home.svelte';
   import Register from './Register.svelte';
+  import Reset from './Reset.svelte';
   import SignIn from './SignIn.svelte';
   import { languageChoices, textsFor } from './texts';
 
@@ -61,7 +62,9 @@
     <SignIn {app} {screen} {t} />
   {:else if screen.kind === 'register'}
     <Register {app} {screen} {t} />
-  {:else if screen.kind === 'home'}
+  {:else if screen.kind === 'reset'}
+    <Reset {app} {screen} {t} />
+  {:else}
     <Home {app} {screen} {t} />
   {/if}
 </main>
