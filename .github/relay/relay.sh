@@ -1,0 +1,631 @@
+#!/usr/bin/env bash
+# 開発の流れのセクションを、GitHub Actions のランナーの上でつなぐ手順(.github/relay/README.md)。
+# .github/workflows/relay.yml と relay-section.yml が呼ぶ。開発者の端末では、使わない。
+#
+#   relay.sh plan      入力を確かめ、行うセクションの一覧を求める
+#   relay.sh comment   判断の反映と、指摘の反映の前の承認に、開発者が書いたコメント(開発者の判断)を取得する
+#   relay.sh install   Claude Code を、設定(config.json)の版で導入する
+#   relay.sh run       1つのセクションを行う(Claude Code のセッションを起こす。実装では、手順ごとに起こす)
+#   relay.sh push      セクションのコミットを、スライスのブランチへプッシュする
+#
+# 入力は、環境変数で受け取る(ワークフローの式を、シェルの文に埋め込まない)。
+# セクションの指示は、.claude/skills/slice/ にある。本書は、セクションの内容を持たない。
+set -euo pipefail
+
+tools="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+config="$tools/config.json"
+
+# 起こすときに、始めるセクションとして選べるもの。順は、.claude/skills/slice/SKILL.md の通りである。
+# 完了の処理(finish)は、動作検証の後に、開発者が呼ぶ。
+# 判断の反映(answer)は、作成に、指摘の反映と工程の完了(revise)は、レビューに、続けて行う(前のセクションの
+# 報告が要るため、始めるセクションには、選べない)。
+order=(spec review-spec adr review-adr design review-design implement review-implement pr)
+
+# 工程。作成のセクションの名前でもある。工程ごとに、判断の反映、レビュー、指摘の反映と工程の完了を行う。
+stages='spec|adr|design|implement'
+
+# モデルの設定を引く名前(スキルのセクションの名前)。判断の反映(answer)は、`/slice revise` を呼ぶため、
+# revise の設定を使う。
+model_keys='default|spec|adr|design|implement|review|revise|pr'
+
+# 報告の、進めるかどうかの行(system-prompt.md が求める)。
+relay_line='^[[:space:]`*]*RELAY:[[:space:]]*(continue|next|stop)[[:space:]`*]*$'
+
+# 実装のセクションで、続けて起こすセッションの数の上限(詳細設計の手順ごとに、1つ)。報告が、いつまでも
+# 「手順が残っている」と書く場合に、止めるためである。
+max_steps=20
+
+die() {
+  echo "::error::relay: $*" >&2
+  exit 1
+}
+
+# 実行の記録(ジョブの要約)に書く。
+note() {
+  printf '%s\n' "$*" >> "${GITHUB_STEP_SUMMARY:-/dev/stderr}"
+}
+
+# 報告を、ジョブのログにも出す。要約は、API では取得できず、ログは、`gh run view --log` で読めるためである。
+# 報告の中の、ワークフローのコマンドの形の行(`::error::` など)が、実行されないように、出す間は止める。
+log_report() {
+  local token
+  token="$(openssl rand -hex 16)"
+  echo "::group::報告($1)"
+  echo "::stop-commands::$token"
+  cat "$2"
+  echo
+  echo "::$token::"
+  echo "::endgroup::"
+}
+
+output() {
+  printf '%s=%s\n' "$1" "$2" >> "${GITHUB_OUTPUT:-/dev/stdout}"
+}
+
+valid_branch() {
+  [[ "$1" =~ ^feature/[a-z0-9][a-z0-9-]*$ ]]
+}
+
+# 仕様作成の対象(対象のユースケースと、スライスの名前)。`/slice spec` の引数として、そのまま渡す。
+# 英数字と、空白、`_`、`-` に限る。
+valid_target() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9\ _-]*$ ]]
+}
+
+# モデルの上書き(「<名前>=<モデル>:<effort>」を、空白で区切ったもの)の形を確かめる。
+check_models() {
+  local item
+  for item in ${RELAY_MODELS:-}; do
+    [[ "$item" =~ ^($model_keys)=[A-Za-z0-9._-]*(:(low|medium|high|xhigh|max))?$ ]] \
+      || die "models の形が、正しくありません: $item(例: implement=claude-fable-5-2:high default=:medium)"
+    [[ "$item" != *= ]] || die "models に、モデルも effort もない項目があります: $item"
+  done
+}
+
+# セクションのモデルと effort を求め、model と effort に置く。
+# 優先の順は、起動のときの上書き(セクション、default)、設定のセクション、設定の default。
+# 使わせないツール(disallowed、カンマ区切り)と、サブエージェントのモデル(subagent_model。ない場合は、空)は、
+# 設定のセクション、設定の default の順に求める。上書きはできない。
+resolve() {
+  local section="$1" key item value
+  model="$(jq -r --arg s "$section" '.sections[$s].model // .default.model' "$config")"
+  effort="$(jq -r --arg s "$section" '.sections[$s].effort // .default.effort' "$config")"
+  disallowed="$(jq -r --arg s "$section" '.sections[$s].disallowed_tools // .default.disallowed_tools // [] | join(",")' "$config")"
+  subagent_model="$(jq -r --arg s "$section" '.sections[$s].subagent_model // .default.subagent_model // ""' "$config")"
+  for key in default "$section"; do
+    for item in ${RELAY_MODELS:-}; do
+      [[ "$item" == "$key="* ]] || continue
+      value="${item#*=}"
+      [[ -z "${value%%:*}" ]] || model="${value%%:*}"
+      [[ "$value" != *:* ]] || effort="${value#*:}"
+    done
+  done
+}
+
+# 環境に、承認する者(Required reviewers)の設定があることを、確かめる。環境は、ない場合に、保護のないものが
+# 作られるため、設定がないまま、止まらずに進むことがないように、先に確かめる。
+require_reviewers() {
+  local name="$1" reviewers
+  reviewers="$(gh api "repos/${GITHUB_REPOSITORY:?}/environments/$name" \
+    --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length' 2>/dev/null || echo 0)"
+  [[ "$reviewers" =~ ^[1-9] ]] \
+    || die "環境 $name に、承認する者(Required reviewers)の設定を、確かめられません。.github/relay/README.md「準備(GitHub の側の設定)」の通りに、設定します"
+}
+
+cmd_plan() {
+  local from="${RELAY_FROM:?}" target="${RELAY_TARGET:-}" branch="${RELAY_BRANCH:-}"
+  local run="," found=false section count=0 stage
+
+  for section in "${order[@]}"; do
+    [[ "$section" != "$from" ]] || found=true
+    ! $found || { run+="$section,"; count=$((count + 1)); }
+  done
+  $found || die "from の値が、正しくありません: $from"
+
+  if [[ "$from" == spec ]]; then
+    valid_target "$target" \
+      || die "from が spec の場合は、target に、対象のユースケースと、スライスの名前を、英数字で指定します(例: UC-05 profile)"
+    [[ -z "$branch" ]] || die "from が spec の場合は、branch を指定しません(ブランチは、仕様作成のセクションが作る)"
+  else
+    valid_branch "$branch" || die "from が spec でない場合は、branch に、スライスのブランチを指定します(例: feature/profile)"
+    [[ -z "$target" ]] || die "target を指定するのは、from が spec の場合だけです"
+  fi
+  check_models
+  [[ "${RELAY_HAS_TOKEN:-}" == true ]] \
+    || die "秘密 CLAUDE_CODE_OAUTH_TOKEN が、登録されていません。.github/relay/README.md「準備(GitHub の側の設定)」の通りに、設定します"
+
+  # 2つめからのセクションの前で、環境 relay-step の承認を待つ。
+  [[ "$count" -le 1 ]] || require_reviewers relay-step
+  # 作成の後の、判断の反映の前では、環境 relay-answer-<工程> の、レビューの後の、指摘の反映の前では、
+  # 環境 relay-revise-<工程> の承認を待つ(開発者の判断を、コメントで受け取る)。
+  for stage in ${stages//|/ }; do
+    [[ "$run" != *",$stage,"* ]] || require_reviewers "relay-answer-$stage"
+    [[ "$run" != *",review-$stage,"* ]] || require_reviewers "relay-revise-$stage"
+  done
+
+  output run "$run"
+  note "## リレー"
+  if [[ "$from" == spec ]]; then
+    note "- 仕様作成の対象: \`$target\`"
+  else
+    note "- ブランチ: \`$branch\`"
+  fi
+  note "- 行うセクション: \`${run//,/ }\`(作成の後に、開発者に確かめたい判断の反映を、レビューの後に、指摘の反映と、工程の完了を行う)"
+  note "- モデルの上書き: \`${RELAY_MODELS:-(なし)}\`"
+  note "- セッションの流れの保存(artifact): \`${RELAY_ARTIFACT:-false}\`"
+}
+
+# 判断の反映(answer)と、指摘の反映(revise)の前の承認に、開発者が書いたコメントを取得する。コメントが、
+# `/slice revise` に渡す、開発者の判断になる。
+# 承認の記録は、実行ごとに取得でき、環境の名前と、コメントと、承認した者を持つ(時刻は、持たない)。セクションと
+# 工程ごとに、環境を分けているのは、記録を、環境の名前で見分けるためである。
+# 結果: comment(コメント。ない場合は、空)、approver(承認した者)。
+cmd_comment() {
+  local section="${RELAY_SECTION:-}" stage="${RELAY_STAGE:-}" name label json picked n=0 comment approver delimiter
+  [[ "$section" =~ ^(answer|revise)$ ]] || die "コメントを取得するセクションが、正しくありません: $section"
+  [[ "$stage" =~ ^($stages)$ ]] || die "工程が、正しくありません: $stage"
+  name="relay-$section-$stage"
+  label="指摘の反映と、工程の完了"
+  [[ "$section" != answer ]] || label="開発者に確かめたい判断の反映"
+
+  for _ in 1 2 3; do
+    json="$(gh api "repos/${GITHUB_REPOSITORY:?}/actions/runs/${GITHUB_RUN_ID:?}/approvals")" \
+      || die "承認の記録を、取得できません"
+    picked="$(jq -c --arg e "$name" \
+      '[.[] | select(.state == "approved" and any(.environments[]?; .name == $e))] | unique_by(.comment)' <<< "$json")"
+    n="$(jq 'length' <<< "$picked")"
+    [[ "$n" == 0 ]] || break
+    sleep 5
+  done
+  [[ "$n" != 0 ]] || die "環境 $name の承認の記録が、ありません"
+  # 実行をやり直した場合などに、同じ環境の記録が、複数になりうる。記録は、時刻を持たず、並びの順も、定めがない。
+  [[ "$n" == 1 ]] \
+    || die "環境 $name の承認の記録に、異なるコメントが、${n}件あります。どれが、今回の判断かを、見分けられません。.github/relay/README.md「進み方と、止まったとき」の通りに、起こし直します"
+
+  comment="$(jq -r '.[0].comment // ""' <<< "$picked")"
+  approver="$(jq -r '.[0].user.login // ""' <<< "$picked")"
+  [[ "$approver" =~ ^[A-Za-z0-9-]+$ ]] || approver=""
+  # 空白だけのコメントは、ないものとする。
+  [[ -n "${comment//[[:space:]]/}" ]] || comment=""
+
+  note "## $label(\`$stage\`)の前の承認"
+  note ""
+  if [[ -z "$comment" ]]; then
+    if [[ "$section" == answer ]]; then
+      note "承認に、コメントが、ありません。判断の反映を行わずに、レビューに進みます。"
+    else
+      note "承認に、コメントが、ありません。指摘の反映を行わずに、工程を完了とします。"
+    fi
+  else
+    note "承認した者: \`${approver:-(不明)}\`。コメント(開発者の判断)は、次の通りです。"
+    note ""
+    note "$(sed 's/^/> /' <<< "$comment")"
+  fi
+
+  output approver "$approver"
+  if [[ -z "$comment" ]]; then
+    output comment ""
+    return 0
+  fi
+  delimiter="RELAY_$(openssl rand -hex 16)"
+  {
+    echo "comment<<$delimiter"
+    printf '%s\n' "$comment"
+    echo "$delimiter"
+  } >> "${GITHUB_OUTPUT:-/dev/stdout}"
+}
+
+cmd_install() {
+  local version
+  version="$(jq -r '.claude_code_version' "$config")"
+  npm install --global --no-fund --no-audit "@anthropic-ai/claude-code@$version"
+  claude --version
+}
+
+# Claude Code を、1回呼ぶ。セッションは、呼ぶたびに、新しく始まる。失敗と、進めないという報告は、status を
+# stop にして戻る(スクリプトは、止めない)。報告の最後の行が `RELAY: next` の場合は、status を next にする。
+#   $1: 記録の名前  $2: モデルの設定を引く名前  $3: 指示
+# 結果: $out/<名前>.md(報告)。
+# セッションの流れ(stream-json)を、$out/<名前>.jsonl に残す。起こすときに求めた場合は、ジョブが、$out を、
+# artifact として保存する(途中で取り消した場合にも、そこまでの流れが残る)。
+run_claude() {
+  local name="$1" key="$2" prompt="$3"
+  local stream="$out/$name.jsonl" json="$out/$name.json" report="$out/$name.md" rc=0 last denials
+  local results="$out/$name.results.jsonl" count
+  resolve "$key"
+
+  local args=(--print "$prompt" --model "$model" --effort "$effort" --permission-mode "$permission_mode"
+    --output-format stream-json --verbose --append-system-prompt-file "$tools/system-prompt.md")
+  # 設定が挙げるツールを、使わせない。値を複数取る引数のため、後ろに置く。
+  [[ -z "$disallowed" ]] || args+=(--disallowedTools "$disallowed")
+  # 報告のファイル(作業のディレクトリの外)を、読めるようにする。値を複数取る引数のため、最後に置く。
+  args+=(--add-dir "$out")
+  # サブエージェントを、本体と別のモデルで動かす。会話を引き継ぐサブエージェント(fork)は、本体のモデルで
+  # 動き、この指定が効かないため、起こせなくする。指定がないセクションでは、何も渡さない(本体のモデルで動く)。
+  local vars=()
+  [[ -z "$subagent_model" ]] || vars+=(CLAUDE_CODE_SUBAGENT_MODEL="$subagent_model" CLAUDE_CODE_FORK_SUBAGENT=0)
+
+  echo "relay: $name を始めます(モデル $model、effort $effort、サブエージェントのモデル ${subagent_model:-本体と同じ}、使わせないツール ${disallowed:-なし})。"
+  (cd "$repo" && env "${vars[@]}" claude "${args[@]}" < /dev/null > "$stream" 2> "$out/$name.err") || rc=$?
+  # 流れの result の行を、取り出す。途中で終わった場合の、壊れた行は、読み飛ばす。
+  # result は、会話が区切れるたびに出る(背景の実行の通知で、会話が続いた場合など)。最後のものを、結果とする
+  # (--output-format json の出力と、同じ形)。
+  jq -c -R 'fromjson? | select(type == "object" and .type == "result")' "$stream" > "$results" 2> /dev/null || true
+  count="$(wc -l < "$results")"
+  tail -n 1 "$results" > "$json"
+
+  note ""
+  note "## $name"
+  note ""
+  note "モデル \`$model\`、effort \`$effort\`、サブエージェントのモデル \`${subagent_model:-本体と同じ}\`、使わせないツール \`${disallowed:-なし}\`"
+  note ""
+  # 使わせないツールが、セッションの使えるツールの一覧(init)から、外れたか。
+  if [[ -n "$disallowed" ]]; then
+    note "$(jq -R -s -r --arg d "$disallowed" '
+      ($d | split(",")) as $deny
+      | [split("\n")[] | fromjson? | select(type == "object" and .type == "system" and .subtype == "init") | .tools // []][0] as $tools
+      | if $tools == null then "使えるツールの一覧を、流れから読めませんでした。"
+        else ([$tools[] | select(. as $t | $deny | index($t))]) as $left
+        | if ($left | length) == 0 then "使わせないツールは、使えるツールの一覧から、外れています。"
+          else "**使わせないツールのうち、\($left | join("、")) が、使えるツールの一覧に、残っています。**" end
+        end
+    ' "$stream" 2> /dev/null || echo "使えるツールの一覧を、流れから読めませんでした。")"
+    note ""
+  fi
+  # 5時間の枠などの使用率(流れの rate_limit_event)の、最初の記録と、最後の記録。
+  note "$(jq -R -s -r '
+    [split("\n")[] | fromjson? | select(type == "object" and .type == "rate_limit_event") | .rate_limit_info.unifiedWindows // empty] as $w
+    | def pct($x): if $x == null then "?" else "\($x * 100 | round)%" end;
+    if ($w | length) == 0 then "使用率: 流れに、記録がありません。"
+    else "使用率(最初の記録 → 最後の記録): " + ([$w[-1] | keys_unsorted[] as $k
+      | "\($k) \(pct([$w[][$k].utilization // empty][0])) → \(pct([$w[][$k].utilization // empty][-1]))"] | join("、"))
+    end
+  ' "$stream" 2> /dev/null || echo "使用率: 流れを、読めませんでした。")"
+  note ""
+  # ツールの呼び出しの数(本体の会話)と、サブエージェントの応答の数。
+  note "$(jq -R -s -r '
+    [split("\n")[] | fromjson? | select(type == "object" and .type == "assistant")] as $a
+    | ($a | map(select(.parent_tool_use_id == null) | .message.content[]? | select(.type == "tool_use") | .name)
+        | group_by(.) | map("\(.[0]) \(length)") | join("、")) as $main
+    | ($a | map(select(.parent_tool_use_id != null) | .message.id) | unique | length) as $sub
+    | "ツールの呼び出し(本体の会話): \(if $main == "" then "なし" else $main end)。サブエージェントの応答: \($sub)件"
+  ' "$stream" 2> /dev/null || echo "ツールの呼び出し: 流れを、読めませんでした。")"
+  note ""
+
+  if ! jq -e 'type == "object" and has("result")' "$json" > /dev/null 2>&1; then
+    status=stop
+    note "**セッションが、結果を返しませんでした(終了コード $rc)。**"
+    tail -n 20 "$out/$name.err" >&2 || true
+    return 0
+  fi
+
+  # 報告は、すべての result をつなぐ(最後の行は、最後の result のもの)。最後の result だけでは、
+  # 先の result にある報告が、落ちるためである。
+  jq -r -s 'map(.result // "") | join("\n\n---\n\n")' "$results" > "$report"
+  [[ "$count" -le 1 ]] \
+    || note "> 結果が、${count}件ありました(背景の実行の通知などで、会話が続いたため)。報告は、すべてをつないで載せます。"
+  # 消費の量。費用は、API の料金に換算した目安である(サブスクリプションの資格では、請求されない)。
+  # ターン、時間、トークンは、result ごとの値の和である。費用は、セッションの累計である(最後の result の値)。
+  # トークンは、本体の会話の分である。
+  note "$(jq -r -s '
+    .[-1] as $last
+    | def total(f): map(f // 0) | add;
+    "消費: 費用の目安 $\($last.total_cost_usd // 0 | . * 100 | round / 100)、ターン \(total(.num_turns))、時間 \(total(.duration_ms) | . / 60000 | . * 10 | round / 10) 分、トークン(入力 \(total(.usage.input_tokens))、キャッシュの作成 \(total(.usage.cache_creation_input_tokens))、キャッシュの読み出し \(total(.usage.cache_read_input_tokens))、出力 \(total(.usage.output_tokens)))"
+  ' "$results")"
+  note ""
+  # モデルごとの消費(サブエージェントと、本体の会話の外の呼び出しを、含む)。セッションの累計である。
+  note "モデルごとの消費:"
+  note ""
+  note "$(jq -r '
+    (.modelUsage // {}) | to_entries[] | .key as $k | .value as $v
+    | "- `\($k)`: 費用の目安 $\($v.costUSD // 0 | . * 100 | round / 100)、トークン(入力 \($v.inputTokens // 0)、キャッシュの作成 \($v.cacheCreationInputTokens // 0)、キャッシュの読み出し \($v.cacheReadInputTokens // 0)、出力 \($v.outputTokens // 0))"
+  ' "$json")"
+  note ""
+  denials="$(jq -r -s '[.[].permission_denials[]?] | unique_by(.tool_use_id) | length' "$results")"
+  cat "$report" >> "${GITHUB_STEP_SUMMARY:-/dev/stderr}"
+  log_report "$name" "$report"
+  note ""
+  [[ "$denials" == 0 ]] || note "> 許可されなかった操作が、${denials}件ありました。"
+
+  if [[ "$rc" != 0 || "$(jq -r '.is_error' "$json")" != false ]]; then
+    status=stop
+    note "**セッションが、エラーで終わりました(終了コード $rc、$(jq -r '.subtype // "不明"' "$json"))。**"
+    return 0
+  fi
+
+  # 報告の最後の行(system-prompt.md が求める)。ない場合は、進めない。
+  last="$(grep -v '^[[:space:]]*$' "$report" | tail -n 1 | tr -d '`*[:space:]' || true)"
+  if [[ "$last" == "RELAY:next" ]]; then
+    status=next
+  elif [[ "$last" != "RELAY:continue" ]]; then
+    status=stop
+    [[ "$last" == "RELAY:stop" ]] || note "**報告の最後の行に、\`RELAY: continue\` も \`RELAY: next\` も \`RELAY: stop\` も、ありません。進めません。**"
+  fi
+}
+
+# 実装を、詳細設計の手順ごとに、新しいセッションで行う(`/slice implement next`)。セッションは、手順を1つ行って
+# コミットし、手順が残っている場合は、`RELAY: next` で終える。1つのセッションで通すと、文脈が積み上がり、
+# ターンごとに、その全体を読み直すためである。済んだ手順は、コミットとして残り、途中で止まった場合は、
+# 同じセクションを起こし直すと、続きの手順から始まる。
+# 結果: $out/implement-<回>.md(セッションごとの報告)、$out/implement.md(すべてをつないだもの)。
+run_implement() {
+  local n=1 head
+  while :; do
+    head="$(git -C "$repo" rev-parse HEAD)"
+    # run_claude は、status を、進める向きには、変えない。前の回の next を、残さない。
+    status=continue
+    run_claude "implement-$n" implement "/slice implement next"
+    [[ "$status" == next ]] || break
+    if [[ "$(git -C "$repo" rev-parse HEAD)" == "$head" ]]; then
+      status=stop
+      note "**手順が残っていると報告しましたが、手順のコミットが、ありません。進めません。**"
+      break
+    fi
+    if [[ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]]; then
+      status=stop
+      note "**手順のコミットの後に、コミットしていない変更が、残っています。次の手順に、進めません。**"
+      break
+    fi
+    if ((n >= max_steps)); then
+      status=stop
+      note "**実装のセッションが、上限(${max_steps}回)に達しました。進めません。**"
+      break
+    fi
+    n=$((n + 1))
+  done
+
+  local i
+  : > "$out/implement.md"
+  for ((i = 1; i <= n; i++)); do
+    [[ -s "$out/implement-$i.md" ]] || continue
+    {
+      echo "<!-- 実装のセッション $i -->"
+      echo
+      # 進めるかどうかの行は、セッションごとのものである。つないだ報告には、残さない。
+      grep -v -E "$relay_line" "$out/implement-$i.md" || true
+      echo
+    } >> "$out/implement.md"
+  done
+}
+
+# 承認のコメントを示した者(`/slice revise` に渡す入力に書く)。
+approver_label() {
+  echo "開発者(GitHub の利用者 \`${RELAY_APPROVER:-不明}\`)"
+}
+
+# 開発者の判断に添える日付。
+today() {
+  TZ="$(jq -r '.timezone' "$config")" date +%F
+}
+
+# 作成のセクションの報告にある「開発者に確かめたい判断」への、開発者の回答を反映する(`/slice revise`)。作成とは、
+# 別のジョブの、新しいセッションである(間に、開発者の承認を待つため、作成のセッションを、続けられない)。
+# 作成のセクションの報告と、開発者の判断(承認のコメント)を、ファイルで渡す。
+# 承認にコメントがない場合は、ジョブが、このセクションを行わない(relay-section.yml)。
+# 工程は、完了としない(完了は、レビューの後の、run_revise で行う)。
+run_answer() {
+  local stage="$1" day comment="${RELAY_COMMENT:-}"
+  [[ "$stage" =~ ^($stages)$ ]] || die "判断の反映の工程が、正しくありません: $stage"
+  [[ -n "${comment//[[:space:]]/}" ]] || die "開発者の判断(承認のコメント)が、渡されていません"
+  [[ -n "${RELAY_REPORT:-}" ]] || die "作成のセクションの報告が、渡されていません"
+  day="$(today)"
+  {
+    echo "\`/slice revise\` に渡す、作成のセクションの報告(工程は、\`$stage\`)と、開発者の判断です。レビュー(\`/slice review\`)は、まだ行っていません。作成のセクションの報告を、レビューの報告の代わりに読み、「開発者に確かめたい判断」への回答を、反映してください。"
+    echo
+    echo "# 作成のセクションの報告"
+    echo
+    # 進めるかどうかの行は、作成のセッションのものである。渡す報告には、残さない。
+    grep -v -E "$relay_line" <<< "$RELAY_REPORT" || true
+    echo
+    echo "# 開発者の判断"
+    echo
+    echo "次は、$(approver_label)が、$day に、リレーの承認のコメントとして示した判断です。反映するのは、ここで示されたものに限ります。"
+    echo
+    printf '%s\n' "$comment"
+    echo
+    echo "# 工程の完了(リレーの定め)"
+    echo
+    echo "開発者は、この承認では、工程を完了とすると、示していません。完了とするかどうかは、レビューの後の承認で示します(\`.github/relay/README.md\`「作成の後に、判断を示す」)。"
+  } > "$out/answer-input-$stage.md"
+
+  run_claude "answer-$stage" revise "/slice revise $out/answer-input-$stage.md"
+}
+
+# レビューの指摘の反映と、工程の完了を行う(`/slice revise`)。レビューとは、別のジョブの、新しいセッションである
+# (間に、開発者の承認を待つため、レビューのセッションを、続けられない)。レビューの報告と、開発者の判断
+# (承認のコメント)を、ファイルで渡す。
+# 承認が、工程を完了とする判断を兼ねる(README.md「レビューの指摘に、判断を示す」)。コメントがない承認では、
+# 指摘を反映せずに、工程を完了とするだけを行う。完了としない場合の見分けは、セッションに任せる。
+run_revise() {
+  local stage="$1" day comment="${RELAY_COMMENT:-}"
+  [[ "$stage" =~ ^($stages)$ ]] || die "指摘の反映の工程が、正しくありません: $stage"
+  day="$(today)"
+
+  if [[ -z "${comment//[[:space:]]/}" ]]; then
+    {
+      echo "\`/slice revise\` に渡す、開発者の判断です(工程は、\`$stage\`)。"
+      echo
+      echo "# 開発者の判断"
+      echo
+      echo "$(approver_label)は、$day に、リレーの承認を、コメントを書かずに行いました。リレーでは、この承認が、レビューの指摘を反映せずに、工程を完了とする、開発者の判断です(\`.github/relay/README.md\`「レビューの指摘に、判断を示す」)。工程を完了とするだけの呼び出し(\`/slice revise $stage 完了\`)として、行ってください。"
+    } > "$out/revise-input-$stage.md"
+    run_claude "revise-$stage" revise "/slice revise $out/revise-input-$stage.md"
+    return 0
+  fi
+
+  [[ -n "${RELAY_REPORT:-}" ]] || die "レビューの報告が、渡されていません"
+  {
+    echo "\`/slice revise\` に渡す、レビューの報告(工程は、\`$stage\`)と、開発者の判断です。"
+    echo
+    echo "# レビューの報告"
+    echo
+    # 進めるかどうかの行は、レビューのセッションのものである。渡す報告には、残さない。
+    grep -v -E "$relay_line" <<< "$RELAY_REPORT" || true
+    echo
+    echo "# 開発者の判断"
+    echo
+    echo "次は、$(approver_label)が、$day に、リレーの承認のコメントとして示した判断です。反映するのは、ここで選ばれた指摘に限ります。"
+    echo
+    printf '%s\n' "$comment"
+    echo
+    echo "# 工程の完了(リレーの定め)"
+    echo
+    echo "リレーでは、指摘の反映の前の承認が、工程を完了とする、開発者の判断($day)を兼ねます(\`.github/relay/README.md\`「レビューの指摘に、判断を示す」)。選ばれた指摘を反映した上で、工程を完了としてください。"
+    echo
+    echo "ただし、次のいずれかに当たる場合は、完了としません。反映できた指摘は、コミットし、当たった理由を報告に書いて、最後の行を \`RELAY: stop\` としてください。"
+    echo
+    echo "- 上の判断が、完了としないと示している。"
+    echo "- 対応が分からないために、反映しなかった判断がある。"
+    echo "- 指摘の箇所が、現在の内容と合わないために、反映しなかった指摘がある。"
+  } > "$out/revise-input-$stage.md"
+
+  run_claude "revise-$stage" revise "/slice revise $out/revise-input-$stage.md"
+}
+
+cmd_run() {
+  local section="${RELAY_SECTION:?}" stage="${RELAY_STAGE:-}" expected="${RELAY_BRANCH:-}"
+  repo="${RELAY_REPO:?}"
+  # セッションの報告を置く先(ランナーの、一時のディレクトリ。リポジトリの外)。
+  out="${RELAY_OUT:-${RUNNER_TEMP:?}/relay}"
+  mkdir -p "$out"
+  permission_mode="$(jq -r '.permission_mode' "$config")"
+  status=continue
+
+  git -C "$repo" config user.name "github-actions[bot]"
+  git -C "$repo" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+  # セクションは、対象を、git log main..HEAD から求める。
+  git -C "$repo" show-ref --verify --quiet refs/heads/main || git -C "$repo" branch --quiet main origin/main
+
+  local before after branch committed=false code=false push=false report="" files
+  before="$(git -C "$repo" rev-parse HEAD)"
+
+  case "$section" in
+    spec)
+      valid_target "${RELAY_ARGS:-}" || die "仕様作成の対象が、正しくありません"
+      [[ "$(git -C "$repo" branch --show-current)" == main ]] || die "仕様作成は、main から始めます"
+      run_claude spec spec "/slice spec $RELAY_ARGS"
+      report="$out/spec.md"
+      ;;
+    adr | design)
+      run_claude "$section" "$section" "/slice $section"
+      report="$out/$section.md"
+      ;;
+    implement)
+      run_implement
+      report="$out/implement.md"
+      ;;
+    answer)
+      run_answer "$stage"
+      ;;
+    review)
+      [[ "$stage" =~ ^($stages)$ ]] || die "レビューの工程が、正しくありません: $stage"
+      run_claude "review-$stage" review "/slice review $stage"
+      report="$out/review-$stage.md"
+      ;;
+    revise)
+      run_revise "$stage"
+      ;;
+    pr)
+      run_claude pr pr "/slice pr"
+      ;;
+    *)
+      die "セクションが、正しくありません: $section"
+      ;;
+  esac
+
+  # `RELAY: next` は、実装のセクションだけが使い、run_implement が、受け取る。
+  if [[ "$status" == next ]]; then
+    status=stop
+    note "**実装のほかのセクションが、\`RELAY: next\` と報告しました。進めません。**"
+  fi
+
+  branch="$(git -C "$repo" branch --show-current)"
+  after="$(git -C "$repo" rev-parse HEAD)"
+  [[ "$after" == "$before" ]] || committed=true
+
+  note ""
+  note "## 結果"
+  note ""
+  local problem=""
+  if ! valid_branch "$branch"; then
+    problem="ブランチが、\`feature/<名前>\` の形では、ありません(\`${branch:-(なし)}\`)。"
+  elif [[ "$section" != spec && "$branch" != "$expected" ]]; then
+    problem="ブランチが、指定されたもの(\`$expected\`)から、変わっています(\`$branch\`)。"
+  elif ! git -C "$repo" merge-base --is-ancestor "$before" "$after"; then
+    problem="セクションの前のコミットが、履歴から、除かれています。"
+  elif [[ "$section" =~ ^(review|pr)$ ]] && $committed; then
+    problem="コミットしないセクション(\`$section\`)が、コミットを作りました。"
+  fi
+
+  if [[ -n "$problem" ]]; then
+    status=stop
+    note "- **$problem プッシュしません。**"
+  else
+    if $committed; then
+      push=true
+      note "- コミット: $(git -C "$repo" rev-list --count "$before..$after")件(\`${after:0:7}\` まで)"
+    else
+      note "- コミット: なし"
+    fi
+    if [[ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]]; then
+      status=stop
+      note "- **追跡しているファイルに、コミットしていない変更が、残っています。**"
+    fi
+    # ADR作成は、起こすADRも、直すADRもない場合に、コミットしない(続く、判断の反映、ADRのレビュー、指摘の反映と
+    # 工程の完了は、行わない)。判断の反映は、回答が、成果物を変えない場合に、コミットしない。
+    if [[ "$status" == continue && "$section" =~ ^(spec|design|implement)$ ]] && ! $committed; then
+      status=stop
+      note "- **成果物のコミットが、ありません。**"
+    fi
+    # 指摘の反映と、工程の完了は、指摘を反映しない場合にも、工程を完了とするコミットを作る。
+    if [[ "$status" == continue && "$section" == revise ]] && ! $committed; then
+      status=stop
+      note "- **工程を完了とするコミットが、ありません。**"
+    fi
+    # 文書(.md)のほかに及んだか。実装の工程の、判断の反映と、指摘の反映の後に、検査とテストを実行するかどうかを、
+    # ジョブが、これで決める。
+    files="$(git -C "$repo" diff --name-only "$before" "$after")"
+    if [[ -n "$files" ]] && grep -qv '\.md$' <<< "$files"; then
+      code=true
+    fi
+  fi
+  note "- ブランチ: \`${branch:-(なし)}\`"
+  note "- 次のセクションに進めるか: \`$status\`"
+
+  output ran true
+  output branch "$branch"
+  output committed "$committed"
+  output code "$code"
+  output push "$push"
+  output status "$status"
+  # 作成のセクションの報告は、続く、判断の反映のジョブに、レビューの報告は、続く、指摘の反映のジョブに渡す。
+  if [[ -n "$report" && -s "$report" && -n "${GITHUB_OUTPUT:-}" ]]; then
+    local delimiter
+    delimiter="RELAY_$(openssl rand -hex 16)"
+    {
+      echo "report<<$delimiter"
+      cat "$report"
+      echo
+      echo "$delimiter"
+    } >> "$GITHUB_OUTPUT"
+  fi
+}
+
+cmd_push() {
+  local repo="${RELAY_REPO:?}" branch="${RELAY_PUSH_BRANCH:?}"
+  valid_branch "$branch" || die "プッシュする先が、スライスのブランチでは、ありません: $branch"
+  [[ "$(git -C "$repo" branch --show-current)" == "$branch" ]] || die "現在のブランチが、プッシュする先と、異なります"
+  # 強制しない。リモートが先に進んでいる場合(開発者が、コミットを加えた場合)は、失敗する。
+  git -C "$repo" push \
+    "https://x-access-token:${GITHUB_TOKEN:?}@github.com/${GITHUB_REPOSITORY:?}.git" \
+    "HEAD:refs/heads/$branch"
+}
+
+case "${1:-}" in
+  plan) cmd_plan ;;
+  comment) cmd_comment ;;
+  install) cmd_install ;;
+  run) cmd_run ;;
+  push) cmd_push ;;
+  *) die "使い方: relay.sh <plan|comment|install|run|push>" ;;
+esac
