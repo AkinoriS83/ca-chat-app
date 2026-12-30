@@ -24,6 +24,12 @@ const (
 	codeConfirmationInvalid = "confirmation_invalid"
 	codeProfileInvalid      = "profile_invalid"
 	codeHandleTaken         = "handle_taken"
+	codeResetInvalid        = "reset_invalid"
+	codeSecretTooShort      = "secret_too_short"
+	codeSecretTooLong       = "secret_too_long"
+	codeSecretUnchanged     = "secret_unchanged"
+	codeChangeBlocked       = "change_blocked"
+	codeCurrentSecretWrong  = "current_secret_wrong"
 	codePartnerIsSelf       = "partner_is_self"
 	codeNotFound            = "not_found"
 	codeInternal            = "internal"
@@ -126,6 +132,18 @@ func rejectionResponse(reason inport.Reason) (status int, code string, ok bool) 
 		return http.StatusUnprocessableEntity, codeProfileInvalid, true
 	case inport.ReasonHandleTaken:
 		return http.StatusConflict, codeHandleTaken, true
+	case inport.ReasonResetInvalid:
+		return http.StatusUnprocessableEntity, codeResetInvalid, true
+	case inport.ReasonSecretTooShort:
+		return http.StatusUnprocessableEntity, codeSecretTooShort, true
+	case inport.ReasonSecretTooLong:
+		return http.StatusUnprocessableEntity, codeSecretTooLong, true
+	case inport.ReasonSecretUnchanged:
+		return http.StatusUnprocessableEntity, codeSecretUnchanged, true
+	case inport.ReasonChangeBlocked:
+		return http.StatusTooManyRequests, codeChangeBlocked, true
+	case inport.ReasonCurrentSecretWrong:
+		return http.StatusUnprocessableEntity, codeCurrentSecretWrong, true
 	case inport.ReasonPartnerIsSelf:
 		return http.StatusUnprocessableEntity, codePartnerIsSelf, true
 	case inport.ReasonNotFound:

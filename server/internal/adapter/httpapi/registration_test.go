@@ -110,21 +110,25 @@ func TestCompleteRegistration(t *testing.T) {
 
 // CMN-10: 読み取れない本体。正しくない文字の並びは、どの項目でも、読み取れない要求である。
 func TestUnreadableBody(t *testing.T) {
-	for _, target := range []string{"/api/registrations", "/api/users", "/api/session"} {
+	for _, route := range []string{
+		"POST /api/registrations", "POST /api/users", "POST /api/session",
+		"POST /api/secret-resets", "POST /api/secret-resets/completion", "PUT /api/secret",
+	} {
+		method, target, _ := strings.Cut(route, " ")
 		for name, body := range map[string]string{
 			"本体がない":           ``,
 			"途中で終わる":          `{"contact":"a"`,
 			"配列":              `[]`,
-			"文字列でない":          `{"contact":1,"secret":1}`,
+			"文字列でない":          `{"contact":1,"secret":1,"new":1}`,
 			"項目の重なり":          `{"x":"a","x":"b"}`,
-			"正しくない UTF-8":     "{\"contact\":\"\xff\",\"secret\":\"\xff\"}",
-			"対にならないサロゲート":     `{"contact":"\ud800","secret":"\ud800"}`,
+			"正しくない UTF-8":     "{\"contact\":\"\xff\",\"secret\":\"\xff\",\"new\":\"\xff\"}",
+			"対にならないサロゲート":     `{"contact":"\ud800","secret":"\ud800","new":"\ud800"}`,
 			"知らない項目の、正しくない並び": `{"x":"\ud800"}`,
 			"大きすぎる":           `{"x":"` + strings.Repeat("a", maxBodyBytes) + `"}`,
 		} {
 			t.Run(target+" "+name, func(t *testing.T) {
 				f := newFixture(t)
-				wantError(t, f.do(request("POST", target, body)), http.StatusBadRequest, "unreadable")
+				wantError(t, f.do(request(method, target, body)), http.StatusBadRequest, "unreadable")
 				if f.portCalls() != 0 {
 					t.Errorf("口を呼んだ")
 				}

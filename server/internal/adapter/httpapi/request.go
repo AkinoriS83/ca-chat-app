@@ -56,6 +56,27 @@ type completeRegistrationJSON struct {
 	Secret       *string `json:"secret"`
 }
 
+// applyResetJSON は、再設定の申し込みの本体。項目の読み方は、applyRegistrationJSON と同じである。
+type applyResetJSON struct {
+	Contact  *string        `json:"contact"`
+	Language jsontext.Value `json:"language"`
+}
+
+// completeResetJSON は、再設定の完了の本体。Language の読み方は、applyRegistrationJSON と同じである。
+type completeResetJSON struct {
+	// Reset は、再設定のための資格。
+	Reset *string `json:"reset"`
+	// Secret は、新しい秘密。
+	Secret   *string        `json:"secret"`
+	Language jsontext.Value `json:"language"`
+}
+
+// changeSecretJSON は、秘密の変更の本体。値が null の項目と、ない項目は、nil になる。
+type changeSecretJSON struct {
+	Current *string `json:"current"`
+	New     *string `json:"new"`
+}
+
 // caller は、要求に伴うものを、取り出す。
 func caller(r *http.Request) inport.Caller {
 	return inport.Caller{Token: sessionToken(r), Source: source(r)}

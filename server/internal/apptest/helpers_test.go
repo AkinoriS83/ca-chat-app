@@ -73,6 +73,20 @@ func (f *fakeNotifier) SendAlreadyRegistered(_ context.Context, _ time.Time, to 
 	return f.add(to, notice{lang: lang})
 }
 
+// count は、連絡先に送られた、案内の数を返す。
+func (f *fakeNotifier) count(contact string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.sent[contact])
+}
+
+// fail は、以後の案内を、err で失敗させる。
+func (f *fakeNotifier) fail(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.err = err
+}
+
 // last は、連絡先に送られた、最後の案内を返す。
 func (f *fakeNotifier) last(t *testing.T, contact string) notice {
 	t.Helper()
@@ -116,6 +130,8 @@ type env struct {
 	store    *pgstore.Store
 	notifier *fakeNotifier
 	log      *syncBuffer
+	// waitDetached は、切り離した処理(再設定の案内の送信)の終わりを待つ。
+	waitDetached func()
 
 	// alice、bob、carol は、登録し、ログインしている利用者(newChatEnv)。
 	alice, bob, carol user
@@ -167,7 +183,7 @@ func newEnv(t *testing.T) *env {
 		t: t, store: store, notifier: &fakeNotifier{sent: map[string][]notice{}}, log: &syncBuffer{},
 	}
 	// 時間で消す部品は、動かさない。
-	handler, closeStreams, _ := app.New(app.Config{
+	handler, closeStreams, _, waitDetached := app.New(app.Config{
 		Accounts:    store,
 		Sessions:    store,
 		Messages:    store,
@@ -177,6 +193,9 @@ func newEnv(t *testing.T) *env {
 		AllowedHost: "127.0.0.1",
 		Log:         e.log,
 	})
+	e.waitDetached = waitDetached
+	// 切り離した処理は、サーバーを閉じた後、保管先を閉じる前に、終わりを待つ。
+	t.Cleanup(waitDetached)
 	e.srv = httptest.NewServer(handler)
 	t.Cleanup(e.srv.Close)
 	// 配信の接続を、先に閉じさせる(後から登録した処理が、先に動く)。

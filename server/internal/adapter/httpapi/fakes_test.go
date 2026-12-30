@@ -117,6 +117,42 @@ func (f *fakeLogout) Execute(_ context.Context, in inport.LogoutInput) error {
 	return f.err
 }
 
+type fakeApplyReset struct {
+	calls int
+	in    inport.ApplyResetInput
+	err   error
+}
+
+func (f *fakeApplyReset) Execute(_ context.Context, in inport.ApplyResetInput) error {
+	f.calls++
+	f.in = in
+	return f.err
+}
+
+type fakeCompleteReset struct {
+	calls int
+	in    inport.CompleteResetInput
+	err   error
+}
+
+func (f *fakeCompleteReset) Execute(_ context.Context, in inport.CompleteResetInput) error {
+	f.calls++
+	f.in = in
+	return f.err
+}
+
+type fakeChangeSecret struct {
+	calls int
+	in    inport.ChangeSecretInput
+	err   error
+}
+
+func (f *fakeChangeSecret) Execute(_ context.Context, in inport.ChangeSecretInput) error {
+	f.calls++
+	f.in = in
+	return f.err
+}
+
 type fakeCurrentUser struct {
 	calls int
 	in    inport.CurrentUserInput
@@ -197,6 +233,9 @@ type fixture struct {
 	complete  *fakeCompleteRegistration
 	login     *fakeLogin
 	logout    *fakeLogout
+	reset     *fakeApplyReset
+	finish    *fakeCompleteReset
+	change    *fakeChangeSecret
 	current   *fakeCurrentUser
 	find      *fakeFindConversation
 	send      *fakeSendMessage
@@ -215,6 +254,9 @@ func newFixture(t *testing.T) *fixture {
 		complete: &fakeCompleteRegistration{},
 		login:    &fakeLogin{},
 		logout:   &fakeLogout{},
+		reset:    &fakeApplyReset{},
+		finish:   &fakeCompleteReset{},
+		change:   &fakeChangeSecret{},
 		current:  &fakeCurrentUser{},
 		find:     &fakeFindConversation{},
 		send:     &fakeSendMessage{},
@@ -230,6 +272,9 @@ func newFixture(t *testing.T) *fixture {
 		CompleteRegistration: f.complete,
 		Login:                f.login,
 		Logout:               f.logout,
+		ApplyReset:           f.reset,
+		CompleteReset:        f.finish,
+		ChangeSecret:         f.change,
 		CurrentUser:          f.current,
 		FindConversation:     f.find,
 		SendMessage:          f.send,
@@ -255,7 +300,8 @@ func writeFile(t *testing.T, name, content string) {
 
 // portCalls は、口が呼ばれた回数の合計を返す。
 func (f *fixture) portCalls() int {
-	return f.apply.calls + f.complete.calls + f.login.calls + f.logout.calls + f.current.calls + f.find.calls + f.send.calls + f.history.calls + f.subscribe.callCount()
+	return f.apply.calls + f.complete.calls + f.login.calls + f.logout.calls + f.reset.calls + f.finish.calls + f.change.calls +
+		f.current.calls + f.find.calls + f.send.calls + f.history.calls + f.subscribe.callCount()
 }
 
 // request は、要求を作る。宛てた名前は、受け付ける名前であり、固定のヘッダーを添える。

@@ -36,6 +36,8 @@ func TestLoginRequired(t *testing.T) {
 			"履歴":            e.do("GET", "/api/conversations/"+conv+"/messages", actor, ""),
 			"履歴(存在しない会話)":   e.do("GET", "/api/conversations/"+newUUID(t)+"/messages", actor, ""),
 			"配信の接続":         e.do("GET", "/api/stream", actor, ""),
+			"秘密の変更":         e.changeSecret(actor, testSecret, newSecret),
+			"秘密の変更(形の誤り)":   e.do("PUT", "/api/secret", actor, `{}`),
 		} {
 			t.Run(state+" "+name, func(t *testing.T) { wantError(t, resp, http.StatusUnauthorized, "login_required") })
 		}
@@ -55,7 +57,7 @@ func TestLoginRequired(t *testing.T) {
 // CMN-03: 固定のヘッダーがない要求を、AUTH-03 と、読み取りより先に、拒否する。
 func TestRequiresClientHeader(t *testing.T) {
 	e := newEnv(t)
-	for _, target := range []string{"POST /api/registrations", "POST /api/users", "POST /api/session", "DELETE /api/session", "GET /api/session", "GET /api/conversations", "POST /api/messages", "GET /api/unknown"} {
+	for _, target := range []string{"POST /api/registrations", "POST /api/users", "POST /api/session", "DELETE /api/session", "GET /api/session", "POST /api/secret-resets", "POST /api/secret-resets/completion", "PUT /api/secret", "GET /api/conversations", "POST /api/messages", "GET /api/unknown"} {
 		method, path, _ := strings.Cut(target, " ")
 		resp, _ := e.send(method, path, nobody, `{`, http.Header{})
 		wantError(t, resp, http.StatusForbidden, "forbidden")
