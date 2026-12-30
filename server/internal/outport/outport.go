@@ -168,7 +168,6 @@ type Accounts interface {
 	//   - 確定の前に、同じ利用者について始まった SaveResetApplication は、確定を待ち、保管しない。先に確定していた、
 	//     再設定の申し込みは、除く。以前の連絡先は、残さない。
 	//   - 期限は、確かめない(ユースケースが、先に判定する)。
-	//   - 利用者が居ない場合は、エラーを返す。
 	ReplaceContact(ctx context.Context, user domain.UserID, token domain.TokenHash) (ContactReplaceResult, error)
 
 	// DeleteExpiredContactChanges は、期限が、now 以前の、連絡先の変更の申し込みを、すべて除く(AUTH-50)。
