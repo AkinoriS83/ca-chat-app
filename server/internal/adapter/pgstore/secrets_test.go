@@ -296,6 +296,27 @@ func whileOpen(t *testing.T, s *Store, first func(tx *sqldb.Tx) error, second fu
 // 置き換えが先であれば、ログインは、確定を待ち、ログイン状態を作らない。ログインが先であれば、置き換えは、確定を待ち、
 // 作られたログイン状態を除く。
 func TestReplacementAndLogin(t *testing.T) {
+	t.Run("置き換えが先", func(t *testing.T) {
+		s := openTestStore(t)
+		_, user := mustRegister(t, s)
+		oldToken, old := mustLogin(t, s, nil, user.ID, farFuture)
+		token := newTokenHash(t)
+		whileOpen(t, s, func(tx *sqldb.Tx) error {
+			// 置き換える操作の、利用者の行への書き込みまでを、行ったところで、止める。文は、再設定と、変更で、同じである。
+			n, err := tx.Exec(ctx, updateSecret, string(user.ID), testSecret.String(), otherSecret.String())
+			if err != nil || n != 1 {
+				t.Errorf("書き換えられない: %d %v", n, err)
+			}
+			return nil
+		}, func() {
+			if _, created, err := s.ReplaceSession(ctx, &old.ID, token, user.ID, testSecret, farFuture); err != nil || created {
+				t.Errorf("以前の秘密で確かめたログイン状態を、作った: %v %v", created, err)
+			}
+		})
+		if sessionExists(t, s, token) || !sessionExists(t, s, oldToken) {
+			t.Error("作れなかったログインが、ログイン状態を変えた")
+		}
+	})
 	replacements := map[string]func(s *Store, user domain.UserID, keep domain.SessionID, reset domain.TokenHash) (outport.SecretReplacement, error){
 		"再設定": func(s *Store, _ domain.UserID, _ domain.SessionID, reset domain.TokenHash) (outport.SecretReplacement, error) {
 			return s.CompleteReset(ctx, reset, testSecret, otherSecret)
@@ -305,27 +326,6 @@ func TestReplacementAndLogin(t *testing.T) {
 		},
 	}
 	for name, replace := range replacements {
-		t.Run(name+"が先", func(t *testing.T) {
-			s := openTestStore(t)
-			_, user := mustRegister(t, s)
-			oldToken, old := mustLogin(t, s, nil, user.ID, farFuture)
-			token := newTokenHash(t)
-			whileOpen(t, s, func(tx *sqldb.Tx) error {
-				// 置き換える操作の、利用者の行への書き込みまでを、行ったところで、止める。
-				n, err := tx.Exec(ctx, updateSecret, string(user.ID), testSecret.String(), otherSecret.String())
-				if err != nil || n != 1 {
-					t.Errorf("書き換えられない: %d %v", n, err)
-				}
-				return nil
-			}, func() {
-				if _, created, err := s.ReplaceSession(ctx, &old.ID, token, user.ID, testSecret, farFuture); err != nil || created {
-					t.Errorf("以前の秘密で確かめたログイン状態を、作った: %v %v", created, err)
-				}
-			})
-			if sessionExists(t, s, token) || !sessionExists(t, s, oldToken) {
-				t.Error("作れなかったログインが、ログイン状態を変えた")
-			}
-		})
 		t.Run("ログインが先、"+name+"が後", func(t *testing.T) {
 			s := openTestStore(t)
 			_, user := mustRegister(t, s)
