@@ -337,6 +337,44 @@ func TestSendResetCompleted(t *testing.T) {
 	}
 }
 
+// AUTH-09、AUTH-50、LNG-07: 連絡先の変更の案内。行き先と、有効期限の日時(協定世界時)を、渡された言語で示す。
+func TestSendContactChange(t *testing.T) {
+	for name, tt := range map[string]struct {
+		lang    domain.Language
+		subject string
+		body    []string
+	}{
+		"日本語": {domain.Japanese(), "メールアドレスの変更のご案内", []string{
+			"チャットで、このメールアドレスへの、メールアドレスの変更の申し込みがありました。",
+			"",
+			"次の行き先を開いて、変更を完了してください。",
+			testLink,
+			"",
+			"有効期限: 2026/12/29 10:30(協定世界時)",
+			"この案内に、心当たりがない場合は、何もしなくて構いません。このメールアドレスは、登録されません。",
+			"",
+		}},
+		"英語": {domain.English(), "Confirm your new email address", []string{
+			"We received a request to change a Chat account's email address to this address.",
+			"",
+			"Open the link below to complete the change.",
+			testLink,
+			"",
+			"This link expires at: Dec 29, 2026, 10:30 (UTC)",
+			"If you did not make this request, you can ignore this email. This email address will not be registered.",
+			"",
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr, got := startServer(t, behavior{})
+			if err := New(addr, testFrom).SendContactChange(context.Background(), sentAt, contact(t), tt.lang, testLink, expiresAt); err != nil {
+				t.Fatal(err)
+			}
+			wantNotice(t, wantReceived(t, got), tt.subject, tt.body)
+		})
+	}
+}
+
 // wantNotice は、ヘッダー、件名、本文を確かめる。本文が、宛先を含まないことを、合わせて確かめる。
 func wantNotice(t *testing.T, m received, subject string, lines []string) {
 	t.Helper()

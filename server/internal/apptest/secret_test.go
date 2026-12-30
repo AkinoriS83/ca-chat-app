@@ -126,7 +126,7 @@ func TestResetInvalidResponsesAreIdentical(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.store.SaveResetApplication(t.Context(), domain.UserID(e.carol.id), token.Hash(), time.Now().Add(-time.Second)); err != nil {
+	if _, err := e.store.SaveResetApplication(t.Context(), domain.UserID(e.carol.id), domain.RestoreContact(e.carol.contact), token.Hash(), time.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	valid := e.mustApplyReset(e.alice.contact)

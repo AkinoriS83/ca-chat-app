@@ -28,9 +28,12 @@ CREATE TABLE IF NOT EXISTS reset_applications (
 const (
 	selectSecretByID = `SELECT secret FROM users WHERE id = $1`
 
+	// 利用者の行に、連絡先が一致する条件と、共有の排他を付けて読み、当たった場合にだけ、保管する。連絡先の書き換えは、
+	// この排他が解かれるまで待つ。確定していない書き換えがあれば、それを待ち、書き換えた後の値で、条件を評価し直す(ADR-0014)。
 	// 同じ利用者の申し込みが、既にあれば、置き換える。
 	upsertResetApplication = `
-INSERT INTO reset_applications (user_id, token_hash, expires_at) VALUES ($1, $2, $3)
+INSERT INTO reset_applications (user_id, token_hash, expires_at)
+SELECT id, $3, $4 FROM users WHERE id = $1 AND contact = $2 FOR SHARE
 ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at`
 
 	selectResetApplication = `
@@ -38,8 +41,18 @@ SELECT u.id, u.contact, u.secret, r.expires_at
 FROM reset_applications r JOIN users u ON u.id = r.user_id
 WHERE r.token_hash = $1`
 
+	selectResetApplicationExists = `SELECT 1 FROM reset_applications WHERE token_hash = $1`
+
 	// 同時に、同じ行を除こうとしたトランザクションは、先のものが終わるまで待ち、先のものが確定すれば、除けない。
-	deleteResetApplication = `DELETE FROM reset_applications WHERE token_hash = $1 RETURNING user_id`
+	deleteResetApplication = `DELETE FROM reset_applications WHERE token_hash = $1`
+
+	deleteResetApplicationOfUser = `DELETE FROM reset_applications WHERE user_id = $1`
+
+	// 資格に当たる申し込みの利用者の秘密を書き換える。申し込みが、ない場合は、当たらない。
+	updateSecretByReset = `
+UPDATE users SET secret = $3
+WHERE id = (SELECT user_id FROM reset_applications WHERE token_hash = $1) AND secret = $2
+RETURNING id`
 
 	// 同時に、同じ行を書き換えようとしたトランザクションは、先のものが終わるまで待ち、書き換えた後の値で、条件を評価し直す。
 	updateSecret = `UPDATE users SET secret = $3 WHERE id = $1 AND secret = $2`
@@ -69,12 +82,13 @@ func (s *Store) FindSecretByID(ctx context.Context, id domain.UserID) (domain.St
 	return domain.RestoreStoredSecret(secret), true, nil
 }
 
-// SaveResetApplication は、利用者の、再設定の申し込みを保管する。約束は、outport.Accounts にある。
-func (s *Store) SaveResetApplication(ctx context.Context, user domain.UserID, token domain.TokenHash, expiresAt time.Time) error {
-	if _, err := s.db.Exec(ctx, upsertResetApplication, string(user), token[:], expiresAt); err != nil {
-		return fmt.Errorf("pgstore: 再設定の申し込みを保管できなかった: %w", err)
+// SaveResetApplication は、連絡先が一致する場合に、再設定の申し込みを保管する。約束は、outport.Accounts にある。
+func (s *Store) SaveResetApplication(ctx context.Context, user domain.UserID, contact domain.Contact, token domain.TokenHash, expiresAt time.Time) (bool, error) {
+	saved, err := s.db.Exec(ctx, upsertResetApplication, string(user), contact.String(), token[:], expiresAt)
+	if err != nil {
+		return false, fmt.Errorf("pgstore: 再設定の申し込みを保管できなかった: %w", err)
 	}
-	return nil
+	return saved == 1, nil
 }
 
 // FindResetApplication は、資格の計算した値に当たる、再設定の申し込みと、その利用者の、保管した秘密の値を返す。
@@ -94,25 +108,34 @@ func (s *Store) FindResetApplication(ctx context.Context, token domain.TokenHash
 	return reset, domain.RestoreStoredSecret(secret), true, nil
 }
 
-// CompleteReset は、再設定の申し込みを除き、秘密を置き換え、すべてのログイン状態を除く。約束は、outport.Accounts にある。
+// CompleteReset は、秘密を置き換え、再設定の申し込みを除き、すべてのログイン状態を除く。約束は、outport.Accounts にある。
 //
-// 利用者の行を書き換えるのは、ログイン状態の行に触れる文より、先である(ADR-0014)。
+// 利用者の行を書き換えるのは、再設定の申し込みを除く文と、ログイン状態の行に触れる文より、先である(ADR-0014)。
+// 書き換えを待つ間に、連絡先の置き換えか、同じ資格による、別の完了が、先に確定していれば、申し込みを除けない。
 func (s *Store) CompleteReset(ctx context.Context, token domain.TokenHash, expected, replacement domain.StoredSecret) (outport.SecretReplacement, error) {
 	return s.replaceSecret(ctx, func(tx *sqldb.Tx) (outport.SecretReplacement, error) {
 		var user string
-		found, err := tx.QueryRow(ctx, deleteResetApplication, token[:]).Scan(&user)
-		if err != nil {
-			return outport.SecretReplacement{}, fmt.Errorf("pgstore: 再設定の申し込みを除けなかった: %w", err)
-		}
-		if !found {
-			return outport.SecretReplacement{Result: outport.SecretTargetGone}, nil
-		}
-		updated, err := tx.Exec(ctx, updateSecret, user, expected.String(), replacement.String())
+		updated, err := tx.QueryRow(ctx, updateSecretByReset, token[:], expected.String(), replacement.String()).Scan(&user)
 		if err != nil {
 			return outport.SecretReplacement{}, fmt.Errorf("pgstore: 秘密を書き換えられなかった: %w", err)
 		}
-		if updated == 0 {
+		if !updated {
+			var one int
+			found, err := tx.QueryRow(ctx, selectResetApplicationExists, token[:]).Scan(&one)
+			if err != nil {
+				return outport.SecretReplacement{}, fmt.Errorf("pgstore: 再設定の申し込みを引けなかった: %w", err)
+			}
+			if !found {
+				return outport.SecretReplacement{Result: outport.SecretTargetGone}, nil
+			}
 			return outport.SecretReplacement{Result: outport.SecretStale}, nil
+		}
+		deleted, err := tx.Exec(ctx, deleteResetApplication, token[:])
+		if err != nil {
+			return outport.SecretReplacement{}, fmt.Errorf("pgstore: 再設定の申し込みを除けなかった: %w", err)
+		}
+		if deleted == 0 {
+			return outport.SecretReplacement{Result: outport.SecretTargetGone}, nil
 		}
 		var removed []domain.SessionID
 		if err := tx.Query(ctx, collectSessionIDs(&removed), deleteSessionsOfUser, user); err != nil {

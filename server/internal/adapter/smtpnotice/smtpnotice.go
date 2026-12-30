@@ -70,6 +70,11 @@ func (n *Notifier) SendResetCompleted(ctx context.Context, sentAt time.Time, to 
 	return n.send(ctx, sentAt, to, resetCompletedSubject.in(lang), resetCompletedBody.in(lang))
 }
 
+// SendContactChange は、連絡先の変更の案内を、lang の言語で送る。
+func (n *Notifier) SendContactChange(ctx context.Context, sentAt time.Time, to domain.Contact, lang domain.Language, link string, expiresAt time.Time) error {
+	return n.send(ctx, sentAt, to, contactChangeSubject.in(lang), contactChangeText(lang, link, expiresAt))
+}
+
 // send は、1通を送り、受け口が受け付けてから、戻る。
 func (n *Notifier) send(ctx context.Context, sentAt time.Time, to domain.Contact, subject, body string) error {
 	ctx, cancel := context.WithTimeout(ctx, n.timeout)

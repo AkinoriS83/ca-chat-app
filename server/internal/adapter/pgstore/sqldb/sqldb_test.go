@@ -166,6 +166,51 @@ func TestInTx(t *testing.T) {
 	}
 }
 
+// ScanUnique: 書き換える文が、重複を許さない制約に当たった場合は、エラーとせず、conflict が true になる。当たった値は、返らない。
+// ほかのエラーは、エラーのままである。
+func TestScanUnique(t *testing.T) {
+	d := openTestDB(t)
+	if _, err := exec(d, `INSERT INTO sqldb_test_items (name) VALUES ($1), ($2)`, "a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	const rename = `UPDATE sqldb_test_items SET name = $2 WHERE name = $1 RETURNING name`
+	var name string
+	if found, conflict, err := d.QueryRow(ctx, rename, "a", "c").ScanUnique(&name); err != nil || !found || conflict || name != "c" {
+		t.Errorf("書き換えた行を読めない: %v %v %v %q", found, conflict, err, name)
+	}
+	if found, conflict, err := d.QueryRow(ctx, rename, "zzz", "d").ScanUnique(&name); err != nil || found || conflict {
+		t.Errorf("行がない場合の結果が違う: %v %v %v", found, conflict, err)
+	}
+	name = ""
+	if found, conflict, err := d.QueryRow(ctx, rename, "c", "b").ScanUnique(&name); err != nil || found || !conflict || name != "" {
+		t.Errorf("制約に当たった場合の結果が違う: %v %v %v %q", found, conflict, err, name)
+	}
+	if _, conflict, err := d.QueryRow(ctx, `UPDATE sqldb_test_items SET name = NULL RETURNING name`).ScanUnique(&name); err == nil || conflict {
+		t.Errorf("ほかの制約のエラーの扱いが違う: %v %v", conflict, err)
+	}
+
+	// トランザクションの中で当たった場合は、続く文が、受け付けられず、取り消すと、何も残らない。
+	stop := errors.New("取り消す")
+	err := d.InTx(ctx, func(tx *Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO sqldb_test_items (name) VALUES ($1)`, "e"); err != nil {
+			return err
+		}
+		if found, conflict, err := tx.QueryRow(ctx, rename, "e", "b").ScanUnique(&name); err != nil || found || !conflict {
+			t.Errorf("制約に当たった場合の結果が違う: %v %v %v", found, conflict, err)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM sqldb_test_items`); err == nil {
+			t.Error("制約に当たった後の文が、受け付けられた")
+		}
+		return stop
+	})
+	if err != stop {
+		t.Errorf("関数のエラーが、そのまま返らない: %v", err)
+	}
+	if got := names(t, d); len(got) != 2 || got[0] != "c" || got[1] != "b" {
+		t.Errorf("行が違う: %v", got)
+	}
+}
+
 // 接続の指定を読めない場合と、接続できない場合のエラーは、接続の指定の中の秘密と、パスワードを、含めない。
 func TestOpenErrorsHideSecrets(t *testing.T) {
 	const bad = "postgres://user:embedded-password@host:notaport/db"

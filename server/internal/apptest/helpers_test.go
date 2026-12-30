@@ -48,6 +48,10 @@ func (f *fakeNotifier) SendResetCompleted(_ context.Context, _ time.Time, to dom
 	return f.add(to, notice{lang: lang})
 }
 
+func (f *fakeNotifier) SendContactChange(_ context.Context, _ time.Time, to domain.Contact, lang domain.Language, link string, expiresAt time.Time) error {
+	return f.add(to, notice{lang: lang, link: link, expiresAt: expiresAt})
+}
+
 // notice は、送られた案内。登録済みの案内と、再設定の完了の案内では、行き先が、空である。
 type notice struct {
 	lang      domain.Language

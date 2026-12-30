@@ -80,8 +80,13 @@ func (u *ApplyReset) Execute(ctx context.Context, in inport.ApplyResetInput) err
 		return nil
 	}
 	expiresAt := now.Add(resetLifetime)
-	if err := u.accounts.SaveResetApplication(ctx, user.ID, token.Hash(), expiresAt); err != nil {
+	saved, err := u.accounts.SaveResetApplication(ctx, user.ID, contact, token.Hash(), expiresAt)
+	if err != nil {
 		_ = op.fail("再設定の申し込みを保管できなかった", err)
+		return nil
+	}
+	if !saved {
+		// 利用者を引いた後に、連絡先が、置き換えられた。利用者が居ない場合と、同じ結果にする(AUTH-51)。
 		return nil
 	}
 	lang, link := domain.NoticeLanguage(in.Language), u.resetLink(token)

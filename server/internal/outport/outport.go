@@ -65,7 +65,7 @@ type Delivery interface {
 	Terminate(session domain.SessionID)
 }
 
-// Accounts は、利用者と、登録の申し込み、再設定の申し込みを保管する。秘密を置き換える操作は、ログイン状態も除く。
+// Accounts は、利用者と、登録の申し込み、再設定の申し込み、連絡先の変更の申し込みを保管する。秘密を置き換える操作は、ログイン状態も除く。
 // 引数の連絡先と識別名は、検証を通った値である。
 type Accounts interface {
 	// FindByContact は、連絡先に当たる利用者と、保管した秘密の値を返す。居なければ、found が false になる。
@@ -101,9 +101,13 @@ type Accounts interface {
 	// FindSecretByID は、識別子の利用者の、保管した秘密の値を返す。居なければ、found が false になる。
 	FindSecretByID(ctx context.Context, id domain.UserID) (secret domain.StoredSecret, found bool, err error)
 
-	// SaveResetApplication は、利用者の、再設定の申し込みを保管する。同じ利用者の申し込みが、既にあれば、置き換える
-	// (以前の資格は、使えなくなる。AUTH-28)。同時の保管でも、利用者ごとに、1つである。
-	SaveResetApplication(ctx context.Context, user domain.UserID, token domain.TokenHash, expiresAt time.Time) error
+	// SaveResetApplication は、利用者の連絡先が、contact と一致する場合に、再設定の申し込みを保管する。同じ利用者の申し込みが、
+	// 既にあれば、置き換える(以前の資格は、使えなくなる。AUTH-28)。同時の保管でも、利用者ごとに、1つである。
+	//
+	//   - 一致しない場合(利用者を引いた後に、連絡先が、置き換えられた)は、何も変えずに、saved を false で返す(AUTH-51)。
+	//     比べるのは、一致だけである。
+	//   - 確かめてから、確定するまで、その利用者の連絡先を、ほかの操作に、置き換えさせない。
+	SaveResetApplication(ctx context.Context, user domain.UserID, contact domain.Contact, token domain.TokenHash, expiresAt time.Time) (saved bool, err error)
 
 	// FindResetApplication は、資格の計算した値に当たる、再設定の申し込みと、その利用者の、保管した秘密の値を返す。
 	// なければ、found が false になる。期限は、比べない。
@@ -133,7 +137,65 @@ type Accounts interface {
 
 	// DeleteExpiredResetApplications は、期限が、now 以前の、再設定の申し込みを、すべて除く(AUTH-29)。
 	DeleteExpiredResetApplications(ctx context.Context, now time.Time) error
+
+	// UpdateProfile は、利用者の、識別名と表示名のうち、nil でないものを置き換え、置き換えた後の利用者を返す(AUTH-43)。
+	//
+	//   - 1つの文で行う。ProfileUpdated のほかの結果と、失敗では、何も変えない。以前の値は、残さない。
+	//   - 識別名が、ほかの利用者に使われている場合(同時の、編集と、登録の完了を含む)は、ProfileHandleTaken を返す。
+	//     重複は、保管先の制約で確かめる。その利用者の、現在の識別名と同じ値は、当たらない。
+	//   - 入力は、確かめない。両方が nil の呼び出しは、しない(ユースケースが、先に判定する)。
+	//   - 利用者が居ない場合は、エラーを返す。
+	UpdateProfile(ctx context.Context, user domain.UserID, handle *domain.Handle, name *domain.DisplayName) (updated domain.User, result ProfileUpdateResult, err error)
+
+	// SaveContactChange は、利用者の、連絡先の変更の申し込みを保管する。同じ利用者の申し込みが、既にあれば、置き換える
+	// (以前の資格は、使えなくなる。AUTH-49)。同時の保管でも、利用者ごとに、1つである。
+	// newContact が、利用者の連絡先でないことと、保管した秘密は、確かめない。
+	SaveContactChange(ctx context.Context, user domain.UserID, newContact domain.Contact, token domain.TokenHash, expiresAt time.Time) error
+
+	// DeleteContactChange は、利用者の、連絡先の変更の申し込みを除く。ない場合も、エラーにしない(AUTH-49)。
+	DeleteContactChange(ctx context.Context, user domain.UserID) error
+
+	// FindContactChange は、資格の計算した値と、利用者の、両方に当たる申し込みを返す。なければ(ほかの利用者の申し込みの
+	// 資格である場合を含む)、found が false になる(AUTH-57)。期限は、比べない。
+	FindContactChange(ctx context.Context, user domain.UserID, token domain.TokenHash) (change domain.ContactChange, found bool, err error)
+
+	// ReplaceContact は、資格と利用者に当たる申し込みを除き、その利用者の連絡先を、申し込みの新しい連絡先に置き換え、
+	// その利用者の、再設定の申し込みを除く(AUTH-51)。
+	//
+	//   - 1つのトランザクションで行う。ContactReplaced のほかの結果と、失敗では、何も変えない(申し込みは、残る)。
+	//   - 申し込みが、ない場合は、ContactChangeGone を返す。同じ資格による、同時の要求のうち、置き換えるのは、1つである。
+	//   - 新しい連絡先が、利用者に使われている場合(同時の、別の利用者の置き換えと、登録の完了を含む)は、ContactTaken を返す。
+	//   - 確定の前に、同じ利用者について始まった SaveResetApplication は、確定を待ち、保管しない。先に確定していた、
+	//     再設定の申し込みは、除く。以前の連絡先は、残さない。
+	//   - 期限は、確かめない(ユースケースが、先に判定する)。
+	//   - 利用者が居ない場合は、エラーを返す。
+	ReplaceContact(ctx context.Context, user domain.UserID, token domain.TokenHash) (ContactReplaceResult, error)
+
+	// DeleteExpiredContactChanges は、期限が、now 以前の、連絡先の変更の申し込みを、すべて除く(AUTH-50)。
+	DeleteExpiredContactChanges(ctx context.Context, now time.Time) error
 }
+
+// ProfileUpdateResult は、Accounts.UpdateProfile の結果。ゼロ値は、どの結果でもない(エラーとともに返す)。
+type ProfileUpdateResult int
+
+const (
+	// ProfileUpdated は、置き換えた。
+	ProfileUpdated ProfileUpdateResult = iota + 1
+	// ProfileHandleTaken は、識別名が、ほかの利用者に使われている。
+	ProfileHandleTaken
+)
+
+// ContactReplaceResult は、Accounts.ReplaceContact の結果。ゼロ値は、どの結果でもない(エラーとともに返す)。
+type ContactReplaceResult int
+
+const (
+	// ContactReplaced は、置き換えた。
+	ContactReplaced ContactReplaceResult = iota + 1
+	// ContactChangeGone は、資格と利用者に当たる申し込みが、ない。
+	ContactChangeGone
+	// ContactTaken は、新しい連絡先が、利用者に使われている。
+	ContactTaken
+)
 
 // SecretReplacement は、秘密を置き換える操作(Accounts.CompleteReset、Accounts.ChangeSecret)の結果。
 type SecretReplacement struct {
@@ -219,6 +281,10 @@ type Notifier interface {
 
 	// SendResetCompleted は、再設定の完了の案内を送る。
 	SendResetCompleted(ctx context.Context, sentAt time.Time, to domain.Contact, lang domain.Language) error
+
+	// SendContactChange は、連絡先の変更の案内を送る。to は、新しい連絡先である。link は、確認を完了する画面を開く行き先であり、
+	// 変更のための資格を含む。expiresAt は、申し込みの有効期限(AUTH-50)の時点である。
+	SendContactChange(ctx context.Context, sentAt time.Time, to domain.Contact, lang domain.Language, link string, expiresAt time.Time) error
 }
 
 // Limit は、数える単位(Key)と、期間、回数。値は、ユースケースが渡す。
@@ -278,6 +344,18 @@ const (
 	EventSecretChangeFailed EventKind = "secret_change_failed"
 	// EventSecretChangeBlocked は、連続した失敗の制限による、秘密の変更の拒否(AUTH-38)。
 	EventSecretChangeBlocked EventKind = "secret_change_blocked"
+	// EventProfileChanged は、プロフィールの変更(AUTH-43)。
+	EventProfileChanged EventKind = "profile_changed"
+	// EventContactChangeApplied は、連絡先の変更の申し込みの受け付け(AUTH-49)。案内を送るかどうかを、分けない。
+	EventContactChangeApplied EventKind = "contact_change_applied"
+	// EventContactChangeFailed は、照合の失敗による、連絡先の変更の申し込みの拒否(AUTH-54)。
+	EventContactChangeFailed EventKind = "contact_change_failed"
+	// EventContactChangeBlocked は、連続した失敗の制限による、連絡先の変更の申し込みの拒否(AUTH-53)。
+	EventContactChangeBlocked EventKind = "contact_change_blocked"
+	// EventContactReplaced は、連絡先の置き換え(AUTH-51)。
+	EventContactReplaced EventKind = "contact_replaced"
+	// EventContactChangeInvalid は、無効な資格による、連絡先の確認の完了の拒否(AUTH-57)。無効の場合を、分けない。
+	EventContactChangeInvalid EventKind = "contact_change_invalid"
 )
 
 // Event は、記録する出来事。Actor と Subject は、ない場合に、空である。入力の値を、含めない(CMN-04)。

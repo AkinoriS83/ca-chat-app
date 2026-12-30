@@ -15,6 +15,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -46,6 +47,22 @@ func (r Row) Scan(dest ...any) (found bool, err error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// uniqueViolation は、重複を許さない制約に当たったことを示す、PostgreSQL のエラーの符号。
+const uniqueViolation = "23505"
+
+// ScanUnique は、制約のある項目を書き換える文が返す行を、Scan と同じく、dest に読む。
+//
+// 重複を許さない制約に当たった場合は、エラーとせず、conflict を true にする。ドライバのエラーは、当たったキーの値を持つため、
+// 返さない(ADR-0004)。トランザクションの中で当たった場合は、続く文が、受け付けられない。取り消す。
+func (r Row) ScanUnique(dest ...any) (found, conflict bool, err error) {
+	found, err = r.Scan(dest...)
+	var violation *pgconn.PgError
+	if errors.As(err, &violation) && violation.Code == uniqueViolation {
+		return false, true, nil
+	}
+	return found, false, err
 }
 
 // Open は、PostgreSQL を開き、接続できることを確かめる。
