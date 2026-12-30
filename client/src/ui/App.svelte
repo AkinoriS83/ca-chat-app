@@ -61,7 +61,7 @@
     <SignIn {app} {screen} {t} />
   {:else if screen.kind === 'register'}
     <Register {app} {screen} {t} />
-  {:else}
+  {:else if screen.kind === 'home'}
     <Home {app} {screen} {t} />
   {/if}
 </main>

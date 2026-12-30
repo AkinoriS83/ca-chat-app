@@ -3,7 +3,7 @@
 import { mount } from 'svelte';
 
 import { createTransport } from './api/transport';
-import { confirmationFrom, createApp } from './chat/app';
+import { createApp, linkFrom, type NoticeLink } from './chat/app';
 import { createLanguage, type LanguageStore } from './chat/language';
 import App from './ui/App.svelte';
 
@@ -49,23 +49,29 @@ const app = createApp({
   language: () => language.get(),
 });
 
-// takeConfirmation は、断片から、確認のための資格を読み取り、すぐに、アドレスから断片を除く(ADR-0012)。
-function takeConfirmation(): string | null {
-  const confirmation = confirmationFrom(window.location.hash);
-  if (confirmation !== null) {
+// takeLink は、断片から、案内の行き先の資格を読み取り、すぐに、アドレスから断片を除く(ADR-0012)。
+function takeLink(): NoticeLink | null {
+  const link = linkFrom(window.location.hash);
+  if (link !== null) {
     window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
   }
-  return confirmation;
+  return link;
 }
 
-const confirmation = takeConfirmation();
-if (confirmation === null) app.open();
-else app.openConfirmation(confirmation);
+// openLink は、資格の種類に当たる画面を開く。
+function openLink({ kind, credential }: NoticeLink): void {
+  if (kind === 'reset') app.openReset(credential);
+  else app.openConfirmation(credential);
+}
+
+const link = takeLink();
+if (link === null) app.open();
+else openLink(link);
 
 // 開いている画面で、案内の行き先を開くと、替わるのは、断片だけであり、ページは、読み込み直されない(ADR-0012)。
 window.addEventListener('hashchange', () => {
-  const changed = takeConfirmation();
-  if (changed !== null) app.openConfirmation(changed);
+  const changed = takeLink();
+  if (changed !== null) openLink(changed);
 });
 
 mount(App, { target, props: { app, language } });

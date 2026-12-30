@@ -44,6 +44,9 @@ export class FakeTransport implements Transport {
   logouts: { response: Pending<null> }[] = [];
   applications: { contact: string; language: Language; response: Pending<null> }[] = [];
   registrations: { confirmation: string; input: Registration; response: Pending<null> }[] = [];
+  resetApplications: { contact: string; language: Language; response: Pending<null> }[] = [];
+  resets: { reset: string; secret: string; language: Language; response: Pending<null> }[] = [];
+  changes: { current: string; next: string; response: Pending<null> }[] = [];
   streams: { deliver: (delivery: Delivery) => void; endSession: () => void; opened: Pending<null>; closed: boolean }[] =
     [];
   finds: { handle: string; response: Pending<FoundConversation> }[] = [];
@@ -77,6 +80,24 @@ export class FakeTransport implements Transport {
   completeRegistration(confirmation: string, input: Registration): Promise<Result<null>> {
     const response = pending<null>();
     this.registrations.push({ confirmation, input, response });
+    return response.promise;
+  }
+
+  applyReset(contact: string, language: Language): Promise<Result<null>> {
+    const response = pending<null>();
+    this.resetApplications.push({ contact, language, response });
+    return response.promise;
+  }
+
+  completeReset(reset: string, secret: string, language: Language): Promise<Result<null>> {
+    const response = pending<null>();
+    this.resets.push({ reset, secret, language, response });
+    return response.promise;
+  }
+
+  changeSecret(current: string, next: string): Promise<Result<null>> {
+    const response = pending<null>();
+    this.changes.push({ current, next, response });
     return response.promise;
   }
 

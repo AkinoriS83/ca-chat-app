@@ -85,6 +85,12 @@ export interface Transport {
   apply(contact: string, language: Language): Promise<Result<null>>;
   // 登録を完了する(AUTH-11)。confirmation は、確認のための資格である。
   completeRegistration(confirmation: string, input: Registration): Promise<Result<null>>;
+  // 再設定を申し込む(AUTH-28)。language は、apply と同じである。
+  applyReset(contact: string, language: Language): Promise<Result<null>>;
+  // 再設定を完了する(AUTH-30)。reset は、再設定のための資格、secret は、新しい秘密である。
+  completeReset(reset: string, secret: string, language: Language): Promise<Result<null>>;
+  // 認証に用いる秘密を変更する(AUTH-36)。current は、現在の秘密、next は、新しい秘密である。
+  changeSecret(current: string, next: string): Promise<Result<null>>;
   // 配信の接続を開く(MSG-13)。
   // onSessionEnded は、ログイン状態が無効になったために、サーバーが接続を閉じた時に、呼ぶ(AUTH-26)。ほかの閉じ方では、呼ばない。
   openStream(onDelivery: (delivery: Delivery) => void, onSessionEnded: () => void): Stream;
