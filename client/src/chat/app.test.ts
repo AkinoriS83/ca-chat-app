@@ -4,6 +4,7 @@ import {
   createApp,
   linkFrom,
   type App,
+  type ConfirmContactScreen,
   type HomeScreen,
   type RegisterScreen,
   type ResetScreen,
@@ -48,6 +49,12 @@ function reset(): ResetScreen {
   return screen;
 }
 
+function confirmContact(): ConfirmContactScreen {
+  const screen = app.getScreen();
+  if (screen.kind !== 'confirmContact') throw new Error(`確認を完了する画面でない: ${screen.kind}`);
+  return screen;
+}
+
 function home(): HomeScreen {
   const screen = app.getScreen();
   if (screen.kind !== 'home') throw new Error(`ログイン済みの画面でない: ${screen.kind}`);
@@ -87,6 +94,7 @@ describe('断片から、資格の種類と値を取り出す(ADR-0012、AUTH-23
   it.each([
     ['#confirm=abc', { kind: 'confirm', credential: 'abc' }],
     ['#reset=abc', { kind: 'reset', credential: 'abc' }],
+    ['#contact=abc', { kind: 'contact', credential: 'abc' }],
     // 形式は、確かめない。種類を見分けるのは、先頭だけである。
     ['#confirm=ABC=%20', { kind: 'confirm', credential: 'ABC=%20' }],
     ['#reset=#confirm=abc', { kind: 'reset', credential: '#confirm=abc' }],
@@ -95,6 +103,8 @@ describe('断片から、資格の種類と値を取り出す(ADR-0012、AUTH-23
     ['#reset=', null],
     ['#reset', null],
     ['#Reset=abc', null],
+    ['#contact=', null],
+    ['#contact', null],
     ['#other=abc', null],
     ['#', null],
     ['', null],
@@ -478,73 +488,235 @@ describe('再設定の完了(AUTH-30)', () => {
   });
 });
 
-describe('秘密の変更(AUTH-36)', () => {
-  const empty = { current: '', next: '', busy: false, changed: false, notice: null };
-
-  it('変更すると、ログイン済みの画面のまま、入力を空にし、変更したことを、次の入力まで示す', async () => {
-    await openAsAlice();
-    await openBobWithDraft();
-    expect(home().secretChange).toEqual(empty);
-    app.setSecretChange({ current: ' old ' });
-    app.setSecretChange({ next: ' new ' });
-    app.changeSecret();
-    app.changeSecret();
-    app.setSecretChange({ next: 'other' });
-    expect(transport.changes).toHaveLength(1);
-    expect(last(transport.changes)).toMatchObject({ current: ' old ', next: ' new ' });
-    expect(home().secretChange).toMatchObject({ next: ' new ', busy: true });
-
-    last(transport.changes).response.reply(ok(null));
-    await settle();
-    expect(home().secretChange).toEqual({ ...empty, changed: true });
-    // 開いている会話と、配信の接続は、変わらない。
-    expect(home().chat.getState().conversation?.draft).toBe('入力中の本文');
-    expect(last(transport.streams).closed).toBe(false);
-
-    app.setSecretChange({ current: 'a' });
-    expect(home().secretChange).toEqual({ ...empty, current: 'a' });
-  });
-
-  it.each([
-    [rejected('invalid_input'), 'changeRejected'],
-    [rejected('secret_too_short'), 'secretTooShort'],
-    [rejected('secret_too_long'), 'secretTooLong'],
-    [rejected('secret_unchanged'), 'secretUnchanged'],
-    [rejected('change_blocked'), 'tryLater'],
-    [rejected('current_secret_wrong'), 'currentSecretWrong'],
-    [{ kind: 'failed' } as const, 'incomplete'],
-    [{ kind: 'unreachable' } as const, 'incomplete'],
-  ])('完了しなかった場合は、理由を示し、2つの入力を、空にする(%#)', async (result, notice) => {
-    await openAsAlice();
-    app.setSecretChange({ current: 'old', next: 'new' });
-    app.changeSecret();
-    last(transport.changes).response.reply(result);
-    await settle();
-    expect(home().secretChange).toEqual({ ...empty, notice });
-    // ログアウトの部分の表示は、変わらない。
-    expect(home().notice).toBeNull();
-
-    app.changeSecret();
-    expect(home().secretChange).toMatchObject({ busy: true, notice: null });
-  });
-
+describe('ログイン済みの画面の、秘密の変更(AUTH-36)', () => {
   it('ログイン状態が無効であれば、情報を捨てて、ログインを求める(AUTH-26)', async () => {
     await openAsAlice();
-    app.setSecretChange({ current: 'old', next: 'new' });
-    app.changeSecret();
+    const { account } = home();
+    account.setSecretChange({ current: 'old', next: 'new' });
+    account.changeSecret();
     last(transport.changes).response.reply(rejected('login_required'));
     await settle();
     expect(signIn().reason).toBe('loginRequired');
     expect(last(transport.streams).closed).toBe(true);
+    expect(account.getState().secretChange).toMatchObject({ current: '', next: '' });
   });
 
   it('応答を待つ間に、画面が替わると、結果を捨てる', async () => {
     await openAsAlice();
-    app.changeSecret();
+    const { account } = home();
+    account.changeSecret();
     last(transport.streams).endSession();
     last(transport.changes).response.reply(ok(null));
     await settle();
     expect(signIn().reason).toBe('loginRequired');
+    expect(account.getState().secretChange).toMatchObject({ busy: false, changed: false });
+  });
+});
+
+describe('ログイン済みの画面の、プロフィールの編集と、連絡先の変更の申し込み(AUTH-43、AUTH-49)', () => {
+  it('編集すると、ログインしている利用者が、変更後の値になる。会話と、配信の接続は、変わらない(AUTH-44)', async () => {
+    await openAsAlice();
+    await openBobWithDraft();
+    const { account, chat } = home();
+    const changed = { ...alice, displayName: '新しい名前' };
+    account.setProfile({ displayName: changed.displayName });
+    account.editProfile();
+    last(transport.edits).response.reply(ok(changed));
+    await settle();
+    expect(home()).toMatchObject({ me: changed, contactChanged: false });
+    // 会話と、ログイン済みの画面の部分は、作り直さない。
+    expect(home().chat).toBe(chat);
+    expect(home().account).toBe(account);
+    expect(chat.getState().conversation?.draft).toBe('入力中の本文');
+    expect(last(transport.streams).closed).toBe(false);
+  });
+
+  it('相手を特定し直して、会話を開くと、その時点のプロフィールになる(AUTH-44)', async () => {
+    await openAsAlice();
+    await openBobWithDraft();
+    const { chat } = home();
+    const renamed = { ...bob, handle: 'bob2', displayName: '新しい Bob' };
+    chat.setHandle('bob2');
+    chat.find();
+    last(transport.finds).response.reply(ok({ partner: renamed, conversationId: CONV }));
+    await settle();
+    chat.openConversation();
+    expect(chat.getState().conversation?.partner).toEqual(renamed);
+  });
+
+  it.each(['edit', 'contact'] as const)('ログイン状態が無効であれば(%s)、ログインを求める(AUTH-26)', async (operation) => {
+    await openAsAlice();
+    const { account } = home();
+    account.setProfile({ handle: 'alice2' });
+    if (operation === 'edit') {
+      account.editProfile();
+      last(transport.edits).response.reply(rejected('login_required'));
+    } else {
+      account.applyContactChange();
+      last(transport.contactChanges).response.reply(rejected('login_required'));
+    }
+    await settle();
+    expect(signIn().reason).toBe('loginRequired');
+    expect(last(transport.streams).closed).toBe(true);
+    // 前の利用者の情報を、残さない。
+    expect(account.getState().profile).toMatchObject({ handle: '', displayName: '' });
+  });
+});
+
+describe('連絡先の確認の完了(AUTH-51、AUTH-23)', () => {
+  // Alice のログイン状態がある端末で、連絡先の変更の案内の行き先を開いた状態にする。
+  async function openChangeAsAlice(change = 'change-1'): Promise<void> {
+    app.openContactChange(change);
+    last(transport.currentUsers).response.reply(ok(alice));
+    await settle();
+  }
+
+  it('ログイン状態があれば、確認を完了する画面を、ログインしている利用者とともに示し、完了すると、ログイン済みの画面を示す', async () => {
+    app.openContactChange('change-1');
+    expect(app.getScreen()).toEqual({ kind: 'checking' });
+    last(transport.currentUsers).response.reply(ok(alice));
+    await settle();
+    expect(confirmContact()).toEqual({ kind: 'confirmContact', me: alice, busy: false, invalid: false, notice: null });
+    // 開いただけでは、完了を求めない。配信の接続も、開かない。
+    expect(transport.confirmations).toHaveLength(0);
+    expect(transport.streams).toHaveLength(0);
+
+    app.confirmContactChange();
+    app.confirmContactChange();
+    app.cancelContactChange();
+    expect(transport.confirmations).toHaveLength(1);
+    expect(last(transport.confirmations).change).toBe('change-1');
+    expect(confirmContact().busy).toBe(true);
+
+    last(transport.confirmations).response.reply(ok(null));
+    await settle();
+    last(transport.streams).opened.reply(ok(null));
+    await settle();
+    expect(home()).toMatchObject({ me: alice, contactChanged: true });
+
+    // 資格は、残らない。アプリを開き直しても、確認を完了する画面に、ならない。
+    await openAsAlice();
+    expect(home().contactChanged).toBe(false);
+  });
+
+  it('ログイン状態がなければ、ログインを求め、ログインの後に、確認を完了する画面を示す', async () => {
+    app.openContactChange('change-1');
+    last(transport.currentUsers).response.reply(rejected('login_required'));
+    await settle();
+    expect(signIn().reason).toBe('contactChangeLogin');
+    // ログインに失敗しても、資格は、残る。
+    app.login();
+    last(transport.logins).response.reply(rejected('login_failed'));
+    await settle();
+    app.login();
+    last(transport.logins).response.reply(ok(alice));
+    await settle();
+    expect(confirmContact().me).toEqual(alice);
+    app.confirmContactChange();
+    expect(last(transport.confirmations).change).toBe('change-1');
+  });
+
+  it('アプリを開く手順が、完了しなかった場合も、やり直すと、確認を完了する画面を示す', async () => {
+    app.openContactChange('change-1');
+    last(transport.currentUsers).response.reply({ kind: 'unreachable' });
+    await settle();
+    expect(app.getScreen()).toEqual({ kind: 'incomplete' });
+    app.open();
+    last(transport.currentUsers).response.reply(ok(alice));
+    await settle();
+    app.confirmContactChange();
+    expect(last(transport.confirmations).change).toBe('change-1');
+  });
+
+  it('資格を、画面に示す状態に、含めない', async () => {
+    const seen: string[] = [];
+    app.subscribe((screen) => seen.push(JSON.stringify(screen)));
+    app.openContactChange('change-1');
+    last(transport.currentUsers).response.reply(rejected('login_required'));
+    await settle();
+    app.login();
+    last(transport.logins).response.reply(ok(alice));
+    await settle();
+    app.confirmContactChange();
+    expect(seen.length).toBeGreaterThan(3);
+    expect(seen.join()).not.toContain('change-1');
+  });
+
+  it('案内が無効である場合は、そのことを示し、以後、完了を受け付けない。やめると、ログイン済みの画面を示す(AUTH-57)', async () => {
+    await openChangeAsAlice();
+    app.confirmContactChange();
+    last(transport.confirmations).response.reply(rejected('contact_change_invalid'));
+    await settle();
+    expect(confirmContact()).toMatchObject({ busy: false, invalid: true, notice: 'contactChangeInvalid' });
+    app.confirmContactChange();
+    expect(transport.confirmations).toHaveLength(1);
+
+    app.cancelContactChange();
+    last(transport.streams).opened.reply(ok(null));
+    await settle();
+    expect(home()).toMatchObject({ me: alice, contactChanged: false });
+  });
+
+  it.each([
+    [rejected('rate_limited'), 'tryLater'],
+    [{ kind: 'failed' } as const, 'incomplete'],
+    [{ kind: 'unreachable' } as const, 'incomplete'],
+  ])('完了しなかった場合は、理由を示し、同じ資格で、やり直せる(%#)', async (result, notice) => {
+    await openChangeAsAlice();
+    app.confirmContactChange();
+    last(transport.confirmations).response.reply(result);
+    await settle();
+    expect(confirmContact()).toMatchObject({ busy: false, invalid: false, notice });
+    app.confirmContactChange();
+    expect(confirmContact().notice).toBeNull();
+    expect(transport.confirmations.map(({ change }) => change)).toEqual(['change-1', 'change-1']);
+  });
+
+  it('ログイン状態が無効であれば、資格を捨てて、ログインを求める(AUTH-26)', async () => {
+    await openChangeAsAlice();
+    app.confirmContactChange();
+    last(transport.confirmations).response.reply(rejected('login_required'));
+    await settle();
+    expect(signIn().reason).toBe('loginRequired');
+    app.login();
+    last(transport.logins).response.reply(ok(alice));
+    await settle();
+    last(transport.streams).opened.reply(ok(null));
+    await settle();
+    expect(home().contactChanged).toBe(false);
+  });
+
+  it('ログイン済みの画面で、行き先を開くと、接続を閉じ、会話を示すのをやめる。ログアウトは、しない', async () => {
+    await openAsAlice();
+    await openBobWithDraft();
+    const { chat } = home();
+    await openChangeAsAlice();
+    expect(confirmContact().me).toEqual(alice);
+    expect(last(transport.streams).closed).toBe(true);
+    expect(chat.getState().conversation).toBeNull();
+    expect(transport.logouts).toHaveLength(0);
+  });
+
+  it('別の案内の行き先を開くと、前の資格を捨てる', async () => {
+    // 後の、連絡先の変更の案内。
+    await openChangeAsAlice('change-1');
+    app.confirmContactChange();
+    await openChangeAsAlice('change-2');
+    last(transport.confirmations).response.reply(ok(null));
+    await settle();
+    expect(confirmContact().busy).toBe(false);
+    app.confirmContactChange();
+    expect(last(transport.confirmations).change).toBe('change-2');
+
+    // ほかの種類の案内。ログインを求める画面で、待っている間でも、同じである。
+    for (const openOther of [() => app.openConfirmation('confirm-1'), () => app.openReset('reset-1')]) {
+      app.openContactChange('change-3');
+      last(transport.currentUsers).response.reply(rejected('login_required'));
+      await settle();
+      openOther();
+      await openAsAlice();
+      expect(home().contactChanged).toBe(false);
+    }
   });
 });
 

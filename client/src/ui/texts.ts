@@ -42,6 +42,19 @@ export interface Texts {
   changeSecret: string;
   secretChanged: string;
   currentSecret: string;
+  profileHeading: string;
+  editProfile: string;
+  profileChanged: string;
+  contactChangeHeading: string;
+  newContact: string;
+  applyContactChange: string;
+  contactChangeAccepted: string;
+  confirmContactHeading: string;
+  // confirmingContactOf は、確認を完了する画面が示す、連絡先が変わる利用者(AUTH-23)。
+  confirmingContactOf: (me: Profile) => string;
+  confirmContactChange: string;
+  cancel: string;
+  contactChanged: string;
   // replacementSecret は、再設定と変更での、新しい秘密の、入力の名前。
   replacementSecret: string;
   // identity は、利用者を示す表記。表示名と、識別名からなる。
@@ -61,7 +74,7 @@ export interface Texts {
 
   // notices は、完了しなかった操作について、示す文言。
   notices: Record<Notice, string>;
-  // fieldReasons は、正しくない項目について、示す文言(AUTH-16)。
+  // fieldReasons は、正しくない項目について、示す文言(AUTH-16、AUTH-47)。
   fieldReasons: Record<FieldReason, string>;
   // signInReasons は、ログインと、登録の申し込みの画面に替わった理由について、示す文言。
   signInReasons: Record<NonNullable<SignInScreen['reason']>, string>;

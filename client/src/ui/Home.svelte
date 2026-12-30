@@ -22,10 +22,19 @@
     chat.find();
   }
 
-  let change = $derived(screen.secretChange);
+  let account = $derived(screen.account);
+  let forms = $state.raw(untrack(() => screen.account.getState()));
+  $effect(() => {
+    forms = account.getState();
+    return account.subscribe((next) => {
+      forms = next;
+    });
+  });
+
+  let change = $derived(forms.secretChange);
   function submitChange(event: SubmitEvent): void {
     event.preventDefault();
-    app.changeSecret();
+    account.changeSecret();
   }
 </script>
 
@@ -46,7 +55,7 @@
         autocomplete="current-password"
         value={change.current}
         readonly={change.busy}
-        oninput={(event) => app.setSecretChange({ current: event.currentTarget.value })}
+        oninput={(event) => account.setSecretChange({ current: event.currentTarget.value })}
       />
     </label>
     <label>
@@ -56,7 +65,7 @@
         autocomplete="new-password"
         value={change.next}
         readonly={change.busy}
-        oninput={(event) => app.setSecretChange({ next: event.currentTarget.value })}
+        oninput={(event) => account.setSecretChange({ next: event.currentTarget.value })}
       />
     </label>
     <button type="submit" disabled={change.busy}>{t.changeSecret}</button>

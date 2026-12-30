@@ -10,6 +10,7 @@ import type {
   Message,
   Profile,
   ProfileErrors,
+  ProfilePatch,
   Registration,
   Result,
   SendTarget,
@@ -68,7 +69,7 @@ function parseEmpty(value: unknown): null | undefined {
 
 const fieldReasons: readonly FieldReason[] = ['too_short', 'too_long', 'invalid_char', 'empty'];
 
-// parseProfileErrors は、項目ごとの理由(AUTH-16)を読む。定めのない理由は、捨てる。
+// parseProfileErrors は、項目ごとの理由(AUTH-16、AUTH-47)を読む。定めのない理由は、捨てる。
 function parseProfileErrors(value: unknown): ProfileErrors {
   const errors: ProfileErrors = {};
   if (!isRecord(value)) return errors;
@@ -99,7 +100,7 @@ function parseHistory(value: unknown): History | undefined {
 // - 成功の応答は、parse で読む。読めない応答は、失敗として扱う。
 // - 拒否の応答は、符号を返す。符号を読めない応答と、処理の失敗(internal)は、失敗である(CMN-07)。
 async function request<T>(
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   url: URL,
   parse: (value: unknown) => T | undefined,
   body?: unknown,
@@ -149,6 +150,11 @@ export function createTransport(origin: string): Transport {
       request('POST', new URL('/api/secret-resets/completion', origin), parseEmpty, { reset, secret, language }),
     changeSecret: (current: string, next: string) =>
       request('PUT', new URL('/api/secret', origin), parseEmpty, { current, new: next }),
+    editProfile: (patch: ProfilePatch) => request('PATCH', new URL('/api/profile', origin), parseProfile, patch),
+    applyContactChange: (current: string, contact: string, language: Language) =>
+      request('POST', new URL('/api/contact-changes', origin), parseEmpty, { current, contact, language }),
+    confirmContactChange: (change: string) =>
+      request('POST', new URL('/api/contact-changes/completion', origin), parseEmpty, { change }),
 
     openStream(onDelivery: (delivery: Delivery) => void, onSessionEnded: () => void): Stream {
       const url = new URL('/api/stream', origin);

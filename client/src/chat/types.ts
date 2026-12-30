@@ -2,7 +2,8 @@
 
 import type { Language } from './language';
 
-// Profile は、利用者のプロフィール。id は、利用者を識別する値であり、画面には、示さない。相手の指定にも、使えない(CNV-02)。
+// Profile は、利用者のプロフィール。id は、利用者を識別する値であり、画面には、示さない。
+// 会話を求める要求では、相手の指定に使えない(CNV-02)。相手を指定する送信には、識別名とともに添える(MSG-05)。
 export interface Profile {
   id: string;
   handle: string;
@@ -27,10 +28,10 @@ export interface Delivery {
   message: Message;
 }
 
-// FieldReason は、登録の完了の、項目ごとの、拒否の理由(AUTH-16)。
+// FieldReason は、登録の完了と、プロフィールの編集の、項目ごとの、拒否の理由(AUTH-16、AUTH-47)。
 export type FieldReason = 'too_short' | 'too_long' | 'invalid_char' | 'empty';
 
-// ProfileErrors は、正しくない項目と、その理由(AUTH-16)。正しい項目は、含めない。
+// ProfileErrors は、正しくない項目と、その理由(AUTH-16、AUTH-47)。正しい項目は、含めない。
 export interface ProfileErrors {
   handle?: FieldReason;
   displayName?: FieldReason;
@@ -57,8 +58,9 @@ export interface History {
   hasMore: boolean;
 }
 
-// SendTarget は、送信の形(MSG-05)。会話を指定する形か、相手を、識別名で指定する形の、どちらかである。
-export type SendTarget = { conversationId: string } | { partner: string };
+// SendTarget は、送信の形(MSG-05)。会話を指定する形か、相手を、識別名(partner)と、識別する値(partnerId)の、両方で指定する形の、
+// どちらかである。
+export type SendTarget = { conversationId: string } | { partner: string; partnerId: string };
 
 // Registration は、登録の完了の入力(AUTH-11)。
 export interface Registration {
@@ -66,6 +68,9 @@ export interface Registration {
   displayName: string;
   secret: string;
 }
+
+// ProfilePatch は、プロフィールの編集で、書き換える項目(AUTH-43)。ない項目は、変えない。
+export type ProfilePatch = Partial<Pick<Profile, 'handle' | 'displayName'>>;
 
 // Stream は、開こうとしている、または、開いている、配信の接続。
 export interface Stream {
@@ -91,6 +96,12 @@ export interface Transport {
   completeReset(reset: string, secret: string, language: Language): Promise<Result<null>>;
   // 認証に用いる秘密を変更する(AUTH-36)。current は、現在の秘密、next は、新しい秘密である。
   changeSecret(current: string, next: string): Promise<Result<null>>;
+  // プロフィールを編集する(AUTH-43)。結果は、変更後のプロフィールである。
+  editProfile(patch: ProfilePatch): Promise<Result<Profile>>;
+  // 連絡先の変更を申し込む(AUTH-49)。current は、現在の秘密、contact は、新しい連絡先である。language は、apply と同じである。
+  applyContactChange(current: string, contact: string, language: Language): Promise<Result<null>>;
+  // 連絡先の確認を完了する(AUTH-51)。change は、変更のための資格である。
+  confirmContactChange(change: string): Promise<Result<null>>;
   // 配信の接続を開く(MSG-13)。
   // onSessionEnded は、ログイン状態が無効になったために、サーバーが接続を閉じた時に、呼ぶ(AUTH-26)。ほかの閉じ方では、呼ばない。
   openStream(onDelivery: (delivery: Delivery) => void, onSessionEnded: () => void): Stream;
