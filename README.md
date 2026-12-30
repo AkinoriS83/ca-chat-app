@@ -113,3 +113,7 @@ rm "$HOME/.config/ca-chat-app/pg-password"
 sh scripts/new-pg-password.sh "$HOME/.config/ca-chat-app/pg-password"
 docker compose up -d --build
 ```
+
+## 開発の流れを、GitHub の上でつなぐ(リレー)
+
+機能スライスの、仕様作成から、Draft のプルリクエストの作成までを、GitHub Actions の上で、開発者の承認を挟みながら、順につなげます。準備と、使い方は、[.github/relay/README.md](.github/relay/README.md) にあります。使わない場合は、準備も、何も要りません。
