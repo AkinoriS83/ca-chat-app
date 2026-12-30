@@ -29,6 +29,16 @@ var authenticated = map[string]func(f *fixture, caller inport.Caller) error{
 		_, err := f.readHistory(inport.ReadHistoryInput{Caller: caller, ConversationID: "1", Before: ptr("x")})
 		return err
 	},
+	"edit_profile": func(f *fixture, caller inport.Caller) error {
+		_, err := f.editProfile(caller, nil, nil)
+		return err
+	},
+	"apply_contact_change": func(f *fixture, caller inport.Caller) error {
+		return f.applyContactChange(caller, nil, nil, nil)
+	},
+	"confirm_contact_change": func(f *fixture, caller inport.Caller) error {
+		return f.confirmContactChange(caller, nil)
+	},
 	"subscribe": func(f *fixture, caller inport.Caller) error {
 		_, _, err := f.subscribe(caller, &fakeSink{})
 		return err

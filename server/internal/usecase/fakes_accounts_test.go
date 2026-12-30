@@ -46,6 +46,15 @@ type fakeAccounts struct {
 	// result は、CompleteRegistration の結果。ゼロ値の場合は、利用者を作る。
 	result *outport.RegistrationResult
 
+	// resetUnsaved は、SaveResetApplication が、連絡先が変わっていたとして、保管しないこと。
+	resetUnsaved bool
+
+	// changes は、連絡先の変更の申し込み。
+	changes map[domain.TokenHash]domain.ContactChange
+	// updateResult と contactResult は、UpdateProfile と、ReplaceContact の結果。nil の場合は、置き換える。
+	updateResult  *outport.ProfileUpdateResult
+	contactResult *outport.ContactReplaceResult
+
 	deletedAt []time.Time
 }
 
@@ -151,9 +160,12 @@ func (f *fakeAccounts) find(id domain.UserID) *account {
 	return nil
 }
 
-func (f *fakeAccounts) SaveResetApplication(_ context.Context, user domain.UserID, token domain.TokenHash, expiresAt time.Time) error {
+func (f *fakeAccounts) SaveResetApplication(_ context.Context, user domain.UserID, contact domain.Contact, token domain.TokenHash, expiresAt time.Time) (bool, error) {
 	if err := f.called("SaveResetApplication"); err != nil {
-		return err
+		return false, err
+	}
+	if f.resetUnsaved || f.find(user).contact != contact.String() {
+		return false, nil
 	}
 	for hash, reset := range f.resets {
 		if reset.User == user {
@@ -161,7 +173,82 @@ func (f *fakeAccounts) SaveResetApplication(_ context.Context, user domain.UserI
 		}
 	}
 	f.resets[token] = domain.ResetApplication{User: user, ExpiresAt: expiresAt}
+	return true, nil
+}
+
+func (f *fakeAccounts) UpdateProfile(_ context.Context, user domain.UserID, handle *domain.Handle, name *domain.DisplayName) (domain.User, outport.ProfileUpdateResult, error) {
+	if err := f.called("UpdateProfile"); err != nil {
+		return domain.User{}, 0, err
+	}
+	if f.updateResult != nil {
+		return domain.User{}, *f.updateResult, nil
+	}
+	a := f.find(user)
+	if handle != nil {
+		a.user.Handle = *handle
+	}
+	if name != nil {
+		a.user.DisplayName = *name
+	}
+	return a.user, outport.ProfileUpdated, nil
+}
+
+func (f *fakeAccounts) SaveContactChange(_ context.Context, user domain.UserID, newContact domain.Contact, token domain.TokenHash, expiresAt time.Time) error {
+	if err := f.called("SaveContactChange"); err != nil {
+		return err
+	}
+	f.removeChange(user)
+	f.changes[token] = domain.ContactChange{User: user, NewContact: newContact, ExpiresAt: expiresAt}
 	return nil
+}
+
+func (f *fakeAccounts) DeleteContactChange(_ context.Context, user domain.UserID) error {
+	if err := f.called("DeleteContactChange"); err != nil {
+		return err
+	}
+	f.removeChange(user)
+	return nil
+}
+
+func (f *fakeAccounts) removeChange(user domain.UserID) {
+	for hash, change := range f.changes {
+		if change.User == user {
+			delete(f.changes, hash)
+		}
+	}
+}
+
+func (f *fakeAccounts) FindContactChange(_ context.Context, user domain.UserID, token domain.TokenHash) (domain.ContactChange, bool, error) {
+	if err := f.called("FindContactChange"); err != nil {
+		return domain.ContactChange{}, false, err
+	}
+	change, found := f.changes[token]
+	if !found || change.User != user {
+		return domain.ContactChange{}, false, nil
+	}
+	return change, true, nil
+}
+
+func (f *fakeAccounts) ReplaceContact(_ context.Context, user domain.UserID, token domain.TokenHash) (outport.ContactReplaceResult, error) {
+	if err := f.called("ReplaceContact"); err != nil {
+		return 0, err
+	}
+	if f.contactResult != nil {
+		return *f.contactResult, nil
+	}
+	f.find(user).contact = f.changes[token].NewContact.String()
+	delete(f.changes, token)
+	for hash, reset := range f.resets {
+		if reset.User == user {
+			delete(f.resets, hash)
+		}
+	}
+	return outport.ContactReplaced, nil
+}
+
+func (f *fakeAccounts) DeleteExpiredContactChanges(_ context.Context, now time.Time) error {
+	f.deletedAt = append(f.deletedAt, now)
+	return f.called("DeleteExpiredContactChanges")
 }
 
 func (f *fakeAccounts) FindResetApplication(_ context.Context, token domain.TokenHash) (domain.ResetApplication, domain.StoredSecret, bool, error) {
@@ -379,6 +466,10 @@ func (f *fakeNotifier) SendReset(ctx context.Context, sentAt time.Time, to domai
 
 func (f *fakeNotifier) SendResetCompleted(ctx context.Context, sentAt time.Time, to domain.Contact, lang domain.Language) error {
 	return f.detached(ctx, "SendResetCompleted", notice{kind: "再設定の完了", to: to.String(), lang: lang, sentAt: sentAt})
+}
+
+func (f *fakeNotifier) SendContactChange(ctx context.Context, sentAt time.Time, to domain.Contact, lang domain.Language, link string, expiresAt time.Time) error {
+	return f.detached(ctx, "SendContactChange", notice{kind: "連絡先の変更", to: to.String(), lang: lang, link: link, sentAt: sentAt, expiresAt: expiresAt})
 }
 
 // detached は、切り離した処理から呼ばれる送信。文脈が終わっていれば、成果物と同じく、送らずに、失敗する。

@@ -7,6 +7,7 @@ package usecase
 
 import (
 	"context"
+	"time"
 
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/inport"
@@ -47,27 +48,70 @@ func findSession(ctx context.Context, sessions outport.Sessions, rawToken string
 	return sessions.FindSession(ctx, token.Hash())
 }
 
-// findPartner は、識別名から、相手を引く(CNV-02、MSG-05)。完全に一致する識別名だけが、当たる。
+// 現在の秘密の照合での、連続した失敗による制限(AUTH-38)。
+const (
+	currentSecretWindow      = 15 * time.Minute
+	currentSecretMaxAttempts = 5
+)
+
+// currentSecretAttempts は、現在の秘密の照合の失敗を数える単位と、値を返す。秘密の変更(AUTH-38)と、連絡先の変更の申し込み
+// (AUTH-53)が、同じ単位を使い、合わせて数える。
+func currentSecretAttempts(user domain.UserID) outport.Limit {
+	return outport.Limit{Key: "change:user:" + string(user), Window: currentSecretWindow, Max: currentSecretMaxAttempts}
+}
+
+// findPartner は、識別名から、相手を引く(CNV-02)。
 //
-// 識別名が、AUTH-05 に当たらない場合と、居ない場合は、見つからない(CNV-04、MSG-12)。自分自身は、相手にできない(CNV-03、MSG-11)。
-// 自分自身は、必ず居るため、引いた後に比べても、判定の順(CNV-03、CNV-04)と、結果は、同じである。
+// 居ない場合は、見つからない(CNV-04)。自分自身は、相手にできない(CNV-03)。自分自身は、必ず居るため、引いた後に比べても、
+// 判定の順(CNV-03、CNV-04)と、結果は、同じである。
 func findPartner(ctx context.Context, accounts outport.Accounts, op *operation, rawHandle string) (domain.User, domain.Pair, error) {
+	partner, err := findUserByHandle(ctx, accounts, op, rawHandle)
+	if err != nil {
+		return domain.User{}, domain.Pair{}, err
+	}
+	pair, err := pairWithActor(op, partner)
+	return partner, pair, err
+}
+
+// findSpecifiedPartner は、相手を指定する送信のために、識別名の利用者が、rawID の利用者であることを確かめて、
+// 要求を行った利用者との組を返す(MSG-06)。
+//
+// 識別名の利用者が、居ない場合と、rawID の利用者でない場合は、見つからない(MSG-12)。どちらも、自分自身のものである場合だけ、
+// 相手にできないことを示す(MSG-11)。3つの場合は、重ならないため、引いた後に比べても、判定の順と、結果は、同じである。
+func findSpecifiedPartner(ctx context.Context, accounts outport.Accounts, op *operation, rawHandle, rawID string) (domain.Pair, error) {
+	partner, err := findUserByHandle(ctx, accounts, op, rawHandle)
+	if err != nil {
+		return domain.Pair{}, err
+	}
+	if partner.ID != domain.UserID(rawID) {
+		return domain.Pair{}, reject(inport.ReasonNotFound)
+	}
+	return pairWithActor(op, partner)
+}
+
+// findUserByHandle は、識別名に、完全に一致する利用者を引く。識別名が、AUTH-05 に当たらない場合と、居ない場合は、見つからない。
+func findUserByHandle(ctx context.Context, accounts outport.Accounts, op *operation, rawHandle string) (domain.User, error) {
 	handle, err := domain.NewHandle(rawHandle)
 	if err != nil {
-		return domain.User{}, domain.Pair{}, reject(inport.ReasonNotFound)
+		return domain.User{}, reject(inport.ReasonNotFound)
 	}
-	partner, found, err := accounts.FindByHandle(ctx, handle)
+	user, found, err := accounts.FindByHandle(ctx, handle)
 	if err != nil {
-		return domain.User{}, domain.Pair{}, op.fail("相手を引けなかった", err)
+		return domain.User{}, op.fail("相手を引けなかった", err)
 	}
 	if !found {
-		return domain.User{}, domain.Pair{}, reject(inport.ReasonNotFound)
+		return domain.User{}, reject(inport.ReasonNotFound)
 	}
+	return user, nil
+}
+
+// pairWithActor は、要求を行った利用者と、相手の組を作る。自分自身は、相手にできない。
+func pairWithActor(op *operation, partner domain.User) (domain.Pair, error) {
 	pair, err := domain.NewPair(op.actor, partner.ID)
 	if err != nil {
-		return domain.User{}, domain.Pair{}, reject(inport.ReasonPartnerIsSelf)
+		return domain.Pair{}, reject(inport.ReasonPartnerIsSelf)
 	}
-	return partner, pair, nil
+	return pair, nil
 }
 
 // findJoinedConversation は、識別子の会話を引き、要求を行った利用者が、参加者であることを確かめる(CNV-06)。

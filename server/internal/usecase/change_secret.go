@@ -9,12 +9,6 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/outport"
 )
 
-// 秘密の変更での、連続した失敗による制限(AUTH-38)。
-const (
-	changeWindow      = 15 * time.Minute
-	changeMaxAttempts = 5
-)
-
 // ChangeSecret は、認証に用いる秘密を変更する(AUTH-36)。inport.ChangeSecret を実装する。
 type ChangeSecret struct {
 	accounts outport.Accounts
@@ -57,7 +51,7 @@ func (u *ChangeSecret) Execute(ctx context.Context, in inport.ChangeSecretInput)
 	if *in.Current == valueOrEmpty(in.New) {
 		return reject(inport.ReasonSecretUnchanged)
 	}
-	attempts := outport.Limit{Key: "change:user:" + string(session.User), Window: changeWindow, Max: changeMaxAttempts}
+	attempts := currentSecretAttempts(session.User)
 	if !u.limiter.CountAttempt(now, attempts) {
 		op.record(outport.EventSecretChangeBlocked)
 		return reject(inport.ReasonChangeBlocked)

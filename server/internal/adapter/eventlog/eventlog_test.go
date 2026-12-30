@@ -48,6 +48,8 @@ func TestRecordLevel(t *testing.T) {
 		outport.EventFailure: "ERROR", outport.EventLoginSucceeded: "INFO", outport.EventLoginFailed: "WARN",
 		outport.EventSecretReset: "INFO", outport.EventSecretChanged: "INFO",
 		outport.EventSecretChangeFailed: "WARN", outport.EventSecretChangeBlocked: "WARN",
+		outport.EventProfileChanged: "INFO", outport.EventContactChangeApplied: "INFO", outport.EventContactReplaced: "INFO",
+		outport.EventContactChangeFailed: "WARN", outport.EventContactChangeBlocked: "WARN", outport.EventContactChangeInvalid: "WARN",
 	} {
 		if got := record(outport.Event{At: at, Kind: kind}); !strings.Contains(got, " level="+want+" msg="+string(kind)+"\n") {
 			t.Errorf("%s の重さが違う: %q", kind, got)

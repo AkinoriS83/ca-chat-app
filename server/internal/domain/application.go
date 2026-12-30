@@ -21,3 +21,13 @@ type ResetApplication struct {
 
 // ExpiredAt は、now の時点で、有効期限を過ぎているかを返す(AUTH-29)。期限ちょうどは、過ぎたものとする。
 func (a ResetApplication) ExpiredAt(now time.Time) bool { return !now.Before(a.ExpiresAt) }
+
+// ContactChange は、連絡先の変更の申し込み(AUTH-49)。
+type ContactChange struct {
+	User       UserID
+	NewContact Contact
+	ExpiresAt  time.Time
+}
+
+// ExpiredAt は、now の時点で、有効期限を過ぎているかを返す(AUTH-50)。期限ちょうどは、過ぎたものとする。
+func (c ContactChange) ExpiredAt(now time.Time) bool { return !now.Before(c.ExpiresAt) }

@@ -28,6 +28,7 @@ func TestUnreadableSendBody(t *testing.T) {
 		"送信の識別子が数":         `{"sendId":1,"body":"a"}`,
 		"会話の識別子が配列":        `{"conversationId":[],"body":"a"}`,
 		"相手がオブジェクト":        `{"partner":{},"body":"a"}`,
+		"相手を識別する値が数":       `{"partner":"bob","partnerId":1,"body":"a"}`,
 		"本文の項目の重なり":        `{"body":"a","body":"b"}`,
 		"送信の識別子の重なり":       `{"sendId":"` + sendID + `","sendId":"` + sendID + `","body":"a"}`,
 		"知らない項目の重なり":       `{"x":1,"x":2,"body":"a"}`,

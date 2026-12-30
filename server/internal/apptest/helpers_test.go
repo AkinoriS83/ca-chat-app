@@ -48,6 +48,10 @@ func (f *fakeNotifier) SendResetCompleted(_ context.Context, _ time.Time, to dom
 	return f.add(to, notice{lang: lang})
 }
 
+func (f *fakeNotifier) SendContactChange(_ context.Context, _ time.Time, to domain.Contact, lang domain.Language, link string, expiresAt time.Time) error {
+	return f.add(to, notice{lang: lang, link: link, expiresAt: expiresAt})
+}
+
 // notice は、送られた案内。登録済みの案内と、再設定の完了の案内では、行き先が、空である。
 type notice struct {
 	lang      domain.Language
@@ -277,10 +281,10 @@ func (e *env) send(method, target string, actor user, body string, header http.H
 }
 
 // sendBody は、送信の本体を作る。値が空の項目は、含めない。
-func sendBody(t *testing.T, conversationID, partner, sendID, body string) string {
+func sendBody(t *testing.T, conversationID string, partner user, sendID, body string) string {
 	t.Helper()
 	fields := map[string]string{}
-	for name, value := range map[string]string{"conversationId": conversationID, "partner": partner, "sendId": sendID} {
+	for name, value := range map[string]string{"conversationId": conversationID, "partner": partner.handle, "partnerId": partner.id, "sendId": sendID} {
 		if value != "" {
 			fields[name] = value
 		}
@@ -293,8 +297,8 @@ func sendBody(t *testing.T, conversationID, partner, sendID, body string) string
 	return string(data)
 }
 
-// sendTo は、相手を、識別名で指定する形で、送信する。
-func (e *env) sendTo(actor user, partner, sendID, body string) response {
+// sendTo は、相手を、識別名と、識別する値で指定する形で、送信する。
+func (e *env) sendTo(actor, partner user, sendID, body string) response {
 	e.t.Helper()
 	return e.do("POST", "/api/messages", actor, sendBody(e.t, "", partner, sendID, body))
 }
@@ -302,11 +306,11 @@ func (e *env) sendTo(actor user, partner, sendID, body string) response {
 // sendIn は、会話を指定する形で、送信する。
 func (e *env) sendIn(actor user, conversationID, sendID, body string) response {
 	e.t.Helper()
-	return e.do("POST", "/api/messages", actor, sendBody(e.t, conversationID, "", sendID, body))
+	return e.do("POST", "/api/messages", actor, sendBody(e.t, conversationID, nobody, sendID, body))
 }
 
 // mustSendTo は、相手を指定する形の送信が、完了することを確かめて、メッセージを返す。
-func (e *env) mustSendTo(actor user, partner, body string) message {
+func (e *env) mustSendTo(actor, partner user, body string) message {
 	e.t.Helper()
 	return mustMessage(e.t, e.sendTo(actor, partner, newUUID(e.t), body))
 }

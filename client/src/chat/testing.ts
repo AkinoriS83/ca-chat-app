@@ -9,6 +9,7 @@ import type {
   History,
   Message,
   Profile,
+  ProfilePatch,
   Registration,
   Result,
   SendTarget,
@@ -47,6 +48,9 @@ export class FakeTransport implements Transport {
   resetApplications: { contact: string; language: Language; response: Pending<null> }[] = [];
   resets: { reset: string; secret: string; language: Language; response: Pending<null> }[] = [];
   changes: { current: string; next: string; response: Pending<null> }[] = [];
+  edits: { patch: ProfilePatch; response: Pending<Profile> }[] = [];
+  contactChanges: { current: string; contact: string; language: Language; response: Pending<null> }[] = [];
+  confirmations: { change: string; response: Pending<null> }[] = [];
   streams: { deliver: (delivery: Delivery) => void; endSession: () => void; opened: Pending<null>; closed: boolean }[] =
     [];
   finds: { handle: string; response: Pending<FoundConversation> }[] = [];
@@ -98,6 +102,24 @@ export class FakeTransport implements Transport {
   changeSecret(current: string, next: string): Promise<Result<null>> {
     const response = pending<null>();
     this.changes.push({ current, next, response });
+    return response.promise;
+  }
+
+  editProfile(patch: ProfilePatch): Promise<Result<Profile>> {
+    const response = pending<Profile>();
+    this.edits.push({ patch, response });
+    return response.promise;
+  }
+
+  applyContactChange(current: string, contact: string, language: Language): Promise<Result<null>> {
+    const response = pending<null>();
+    this.contactChanges.push({ current, contact, language, response });
+    return response.promise;
+  }
+
+  confirmContactChange(change: string): Promise<Result<null>> {
+    const response = pending<null>();
+    this.confirmations.push({ change, response });
     return response.promise;
   }
 

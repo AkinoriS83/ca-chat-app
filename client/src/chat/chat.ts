@@ -231,7 +231,10 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
     const body = conversation.draft;
     // 本文を変えずに送り直すときは、同じ送信の識別子を添える(MSG-08)。
     const sendId = retry !== null && retry.body === body ? retry.sendId : newSendId();
-    const target = conversationId !== null ? { conversationId } : { partner: conversation.partner.handle };
+    // 相手を指定する形では、特定した時の識別名と、識別する値の、両方を添える。相手が、識別名を変えた後に、その識別名を使う、
+    // 別の利用者へ、届かないようにするためである(MSG-06)。
+    const { partner } = conversation;
+    const target = conversationId !== null ? { conversationId } : { partner: partner.handle, partnerId: partner.id };
     updateConversation({ sending: true, sendNotice: null });
     ask(transport.sendMessage(target, sendId, body), (outcome) => {
       if (gen !== generation) return;

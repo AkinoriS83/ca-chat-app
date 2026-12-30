@@ -41,6 +41,7 @@ func (h *Handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 		Caller:         caller(r),
 		ConversationID: in.ConversationID,
 		Partner:        in.Partner,
+		PartnerID:      in.PartnerID,
 		SendID:         in.SendID,
 		Body:           in.Body,
 	})

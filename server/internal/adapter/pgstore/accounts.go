@@ -58,11 +58,19 @@ ON CONFLICT DO NOTHING`
 
 	selectContactTaken = `SELECT 1 FROM users WHERE contact = $1`
 
+	// 渡されなかった(NULL の)項目は、その時点の値のままとする。
+	updateProfile = `
+UPDATE users SET handle = COALESCE($2, handle), display_name = COALESCE($3, display_name) WHERE id = $1
+RETURNING id, handle, display_name`
+
 	deleteExpiredApplications = `DELETE FROM applications WHERE expires_at <= $1`
 )
 
 // errNotRegistered は、利用者を作らなかったことを、トランザクションの外へ伝え、取り消させる。
 var errNotRegistered = errors.New("pgstore: 利用者を作らなかった")
+
+// errUserMissing は、書き換える利用者が、居ない。利用者は、除かれないため、起きないはずである。
+var errUserMissing = errors.New("pgstore: 書き換える利用者が、居ない")
 
 var _ outport.Accounts = (*Store)(nil)
 
@@ -153,6 +161,31 @@ func (s *Store) CompleteRegistration(ctx context.Context, token domain.TokenHash
 		return 0, err
 	}
 	return result, nil
+}
+
+// UpdateProfile は、識別名と表示名のうち、渡されたものを置き換える。約束は、outport.Accounts にある。
+func (s *Store) UpdateProfile(ctx context.Context, user domain.UserID, handle *domain.Handle, name *domain.DisplayName) (domain.User, outport.ProfileUpdateResult, error) {
+	var newHandle, newName *string
+	if handle != nil {
+		value := handle.String()
+		newHandle = &value
+	}
+	if name != nil {
+		value := name.String()
+		newName = &value
+	}
+	var id, updatedHandle, updatedName string
+	found, conflict, err := s.db.QueryRow(ctx, updateProfile, string(user), newHandle, newName).ScanUnique(&id, &updatedHandle, &updatedName)
+	if err != nil {
+		return domain.User{}, 0, fmt.Errorf("pgstore: プロフィールを書き換えられなかった: %w", err)
+	}
+	if conflict {
+		return domain.User{}, outport.ProfileHandleTaken, nil
+	}
+	if !found {
+		return domain.User{}, 0, errUserMissing
+	}
+	return restoreUser(id, updatedHandle, updatedName), outport.ProfileUpdated, nil
 }
 
 // DeleteExpiredApplications は、期限が、now 以前の申し込みを、すべて除く。

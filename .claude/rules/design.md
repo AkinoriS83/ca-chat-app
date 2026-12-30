@@ -70,7 +70,7 @@ paths:
 - テストのファイルも、同じ規則に従う。テストの置き場所は、テストが `import` するものから決める([ADR-0001](../../docs/adr/0001-server-implementation-and-layers.md)「決定」、[ADR-0006](../../docs/adr/0006-check-and-test-tools.md)「決定」の「テストの割り当て」)。テストだけが使う外部の依存物も、パッケージの表に含める([ADR-0006](../../docs/adr/0006-check-and-test-tools.md)「帰結」)。
 - 機械的に検査されない規則([ADR-0001](../../docs/adr/0001-server-implementation-and-layers.md)「帰結」、[ADR-0002](../../docs/adr/0002-client-implementation.md)「帰結」)に拠る箇所は、レビューで確かめる事項として、その節に挙げる。
 - 端末には、層の表を重ねない。部分と、`import` の向きで示す([ADR-0002](../../docs/adr/0002-client-implementation.md)「決定」)。
-- 構造の規則のために、案を改めた、置き場所に迷った、選び方が決まった場合は、観察記録の対象である([ADR-0008](../../docs/adr/0008-observation-record.md)「対象とする出来事」)。記録は、詳細設計の工程から始まる。
+- 構造の規則のために、案を改めた、置き場所に迷った、選び方が決まった場合は、観察記録の対象である([ADR-0008](../../docs/adr/0008-observation-record.md)「対象とする出来事」)。
 
 ## 実装を、先に書かない
 

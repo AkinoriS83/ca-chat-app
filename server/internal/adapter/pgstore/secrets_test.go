@@ -18,10 +18,20 @@ import (
 func mustApplyReset(t *testing.T, s *Store, user domain.UserID) domain.TokenHash {
 	t.Helper()
 	token := newTokenHash(t)
-	if err := s.SaveResetApplication(ctx, user, token, farFuture); err != nil {
-		t.Fatal(err)
+	if saved, err := s.SaveResetApplication(ctx, user, contactOf(t, s, user), token, farFuture); err != nil || !saved {
+		t.Fatalf("再設定の申し込みを保管できない: %v %v", saved, err)
 	}
 	return token
+}
+
+// contactOf は、利用者の、保管されている連絡先を返す。
+func contactOf(t *testing.T, s *Store, user domain.UserID) domain.Contact {
+	t.Helper()
+	var contact string
+	if found, err := s.db.QueryRow(ctx, `SELECT contact FROM users WHERE id = $1`, string(user)).Scan(&contact); err != nil || !found {
+		t.Fatalf("利用者の連絡先を引けない: %v %v", found, err)
+	}
+	return domain.RestoreContact(contact)
 }
 
 func resetExists(t *testing.T, s *Store, token domain.TokenHash) bool {
@@ -79,17 +89,34 @@ func TestSaveResetApplication(t *testing.T) {
 	}
 }
 
+// AUTH-51: 利用者の連絡先と、一致しない場合は、保管しない。以前の申し込みも、変わらない。
+func TestSaveResetApplicationContactMismatch(t *testing.T) {
+	s := openTestStore(t)
+	_, user := mustRegister(t, s)
+	other, _ := mustRegister(t, s)
+	first := mustApplyReset(t, s, user.ID)
+	for _, contact := range []domain.Contact{newContact(t), other} {
+		token := newTokenHash(t)
+		if saved, err := s.SaveResetApplication(ctx, user.ID, contact, token, farFuture); err != nil || saved {
+			t.Errorf("一致しない連絡先で、保管した: %v %v", saved, err)
+		}
+		if resetExists(t, s, token) || !resetExists(t, s, first) {
+			t.Error("申し込みの有無が違う")
+		}
+	}
+}
+
 // AUTH-28: 同じ利用者の、同時の保管でも、申し込みは、1つである。
 func TestSaveResetApplicationConcurrently(t *testing.T) {
 	s := openTestStore(t)
-	_, user := mustRegister(t, s)
+	contact, user := mustRegister(t, s)
 	tokens := make([]domain.TokenHash, 8)
 	for i := range tokens {
 		tokens[i] = newTokenHash(t)
 	}
 	atOnce(len(tokens), func(i int) {
-		if err := s.SaveResetApplication(ctx, user.ID, tokens[i], farFuture); err != nil {
-			t.Error(err)
+		if saved, err := s.SaveResetApplication(ctx, user.ID, contact, tokens[i], farFuture); err != nil || !saved {
+			t.Errorf("保管できない: %v %v", saved, err)
 		}
 	})
 	remaining := 0
@@ -451,7 +478,7 @@ func TestLoginsDoNotWaitForEachOther(t *testing.T) {
 func TestCompleteResetAndSaveResetApplication(t *testing.T) {
 	s := openTestStore(t)
 	t.Run("完了が先", func(t *testing.T) {
-		_, user := mustRegister(t, s)
+		contact, user := mustRegister(t, s)
 		reset, again := mustApplyReset(t, s, user.ID), newTokenHash(t)
 		whileOpen(t, s, func(tx *sqldb.Tx) error {
 			if n, err := tx.Exec(ctx, deleteResetApplication, reset[:]); err != nil || n != 1 {
@@ -460,8 +487,8 @@ func TestCompleteResetAndSaveResetApplication(t *testing.T) {
 			_, err := tx.Exec(ctx, updateSecret, string(user.ID), testSecret.String(), otherSecret.String())
 			return err
 		}, func() {
-			if err := s.SaveResetApplication(ctx, user.ID, again, farFuture); err != nil {
-				t.Error(err)
+			if saved, err := s.SaveResetApplication(ctx, user.ID, contact, again, farFuture); err != nil || !saved {
+				t.Errorf("保管できない: %v %v", saved, err)
 			}
 		})
 		if resetExists(t, s, reset) || !resetExists(t, s, again) {
@@ -469,10 +496,10 @@ func TestCompleteResetAndSaveResetApplication(t *testing.T) {
 		}
 	})
 	t.Run("申し込みが先", func(t *testing.T) {
-		_, user := mustRegister(t, s)
+		contact, user := mustRegister(t, s)
 		reset, again := mustApplyReset(t, s, user.ID), newTokenHash(t)
 		whileOpen(t, s, func(tx *sqldb.Tx) error {
-			_, err := tx.Exec(ctx, upsertResetApplication, string(user.ID), again[:], farFuture)
+			_, err := tx.Exec(ctx, upsertResetApplication, string(user.ID), contact.String(), again[:], farFuture)
 			return err
 		}, func() {
 			got, err := s.CompleteReset(ctx, reset, testSecret, otherSecret)
@@ -487,7 +514,7 @@ func TestCompleteResetAndSaveResetApplication(t *testing.T) {
 	})
 	t.Run("揃えて始める", func(t *testing.T) {
 		for range 20 {
-			_, user := mustRegister(t, s)
+			contact, user := mustRegister(t, s)
 			reset := mustApplyReset(t, s, user.ID)
 			tokens := []domain.TokenHash{newTokenHash(t), newTokenHash(t), newTokenHash(t)}
 			atOnce(len(tokens)+1, func(i int) {
@@ -495,7 +522,7 @@ func TestCompleteResetAndSaveResetApplication(t *testing.T) {
 				if i == len(tokens) {
 					_, err = s.CompleteReset(ctx, reset, testSecret, otherSecret)
 				} else {
-					err = s.SaveResetApplication(ctx, user.ID, tokens[i], farFuture)
+					_, err = s.SaveResetApplication(ctx, user.ID, contact, tokens[i], farFuture)
 				}
 				if err != nil {
 					t.Error(err)
@@ -511,10 +538,10 @@ func TestDeleteExpiredResetApplications(t *testing.T) {
 	s := openTestStore(t)
 	now := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	save := func(expiresAt time.Time) domain.TokenHash {
-		_, user := mustRegister(t, s)
+		contact, user := mustRegister(t, s)
 		token := newTokenHash(t)
-		if err := s.SaveResetApplication(ctx, user.ID, token, expiresAt); err != nil {
-			t.Fatal(err)
+		if saved, err := s.SaveResetApplication(ctx, user.ID, contact, token, expiresAt); err != nil || !saved {
+			t.Fatalf("保管できない: %v %v", saved, err)
 		}
 		return token
 	}
@@ -536,7 +563,7 @@ func TestDeleteExpiredResetApplications(t *testing.T) {
 // CMN-04: 処理の失敗のエラーの文面に、保管する値を含めない。
 func TestSecretErrorsDoNotContainInput(t *testing.T) {
 	s := openTestStore(t)
-	_, user := mustRegister(t, s)
+	contact, user := mustRegister(t, s)
 	_, session := mustLogin(t, s, nil, user.ID, farFuture)
 	token := newTokenHash(t)
 	if err := s.Close(); err != nil {
@@ -547,12 +574,13 @@ func TestSecretErrorsDoNotContainInput(t *testing.T) {
 	_, _, _, found := s.FindResetApplication(ctx, token)
 	_, _, secret := s.FindSecretByID(ctx, user.ID)
 	_, _, replaced := s.ReplaceSession(ctx, nil, token, user.ID, testSecret, farFuture)
-	saved, purged := s.SaveResetApplication(ctx, user.ID, token, farFuture), s.DeleteExpiredResetApplications(ctx, baseTime)
+	_, saved := s.SaveResetApplication(ctx, user.ID, contact, token, farFuture)
+	purged := s.DeleteExpiredResetApplications(ctx, baseTime)
 	for i, err := range []error{completed, changed, found, secret, replaced, saved, purged} {
 		if err == nil {
 			t.Fatalf("%d 番目が、失敗しなかった", i)
 		}
-		if strings.Contains(err.Error(), testSecret.String()) || strings.Contains(err.Error(), otherSecret.String()) {
+		if strings.Contains(err.Error(), testSecret.String()) || strings.Contains(err.Error(), otherSecret.String()) || strings.Contains(err.Error(), contact.String()) {
 			t.Errorf("エラーの文面が、保管する値を含む: %q", err.Error())
 		}
 	}

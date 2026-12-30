@@ -61,6 +61,7 @@ function takeLink(): NoticeLink | null {
 // openLink は、資格の種類に当たる画面を開く。
 function openLink({ kind, credential }: NoticeLink): void {
   if (kind === 'reset') app.openReset(credential);
+  else if (kind === 'contact') app.openContactChange(credential);
   else app.openConfirmation(credential);
 }
 

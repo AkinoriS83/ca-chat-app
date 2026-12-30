@@ -48,7 +48,7 @@ func TestSendMessage(t *testing.T) {
 		SentAt: time.Date(2026, 12, 27, 21, 30, 45, 120000000, time.FixedZone("JST", 9*60*60)),
 		Body:   "こんにちは\n<b>&\"😀",
 	}
-	body := `{"conversationId":"` + convID + `","partner":"bob","sendId":"` + sendID + `","body":"  こんにちは\n"}`
+	body := `{"conversationId":"` + convID + `","partner":"bob","partnerId":"id-bob","sendId":"` + sendID + `","body":"  こんにちは\n"}`
 	rec := f.do(as(request("POST", "/api/messages", body), "alice"))
 	wantJSON(t, rec, http.StatusOK,
 		`{"conversationId":"`+convID+`","position":12,"senderId":"alice","sentAt":"2026-12-27T12:30:45.120Z","body":"こんにちは\n<b>&\"😀"}`)
@@ -57,18 +57,19 @@ func TestSendMessage(t *testing.T) {
 	}
 	wantPtr(t, "conversationId", f.send.in.ConversationID, ptr(convID))
 	wantPtr(t, "partner", f.send.in.Partner, ptr("bob"))
+	wantPtr(t, "partnerId", f.send.in.PartnerID, ptr("id-bob"))
 	wantPtr(t, "sendId", f.send.in.SendID, ptr(sendID))
 	wantPtr(t, "body", f.send.in.Body, ptr("  こんにちは\n"))
 
 	cases := []struct {
-		name, body                            string
-		conversationID, partner, sendID, text *string
+		name, body                                       string
+		conversationID, partner, partnerID, sendID, text *string
 	}{
 		{name: "項目がない", body: `{}`},
-		{name: "値が null", body: `{"conversationId":null,"partner":null,"sendId":null,"body":null}`},
+		{name: "値が null", body: `{"conversationId":null,"partner":null,"partnerId":null,"sendId":null,"body":null}`},
 		{name: "本体が null", body: `null`},
-		{name: "長さが 0 の値", body: `{"conversationId":"","partner":"","sendId":"","body":""}`,
-			conversationID: ptr(""), partner: ptr(""), sendID: ptr(""), text: ptr("")},
+		{name: "長さが 0 の値", body: `{"conversationId":"","partner":"","partnerId":"","sendId":"","body":""}`,
+			conversationID: ptr(""), partner: ptr(""), partnerID: ptr(""), sendID: ptr(""), text: ptr("")},
 		{name: "形式が正しくない値", body: `{"conversationId":"x","sendId":"y","body":"\u0000"}`,
 			conversationID: ptr("x"), sendID: ptr("y"), text: ptr("\x00")},
 		{name: "知らない項目", body: `{"senderId":"bob","extra":{"a":[1,null]},"body":"a"}`, text: ptr("a")},
@@ -84,6 +85,7 @@ func TestSendMessage(t *testing.T) {
 			}
 			wantPtr(t, "conversationId", f.send.in.ConversationID, c.conversationID)
 			wantPtr(t, "partner", f.send.in.Partner, c.partner)
+			wantPtr(t, "partnerId", f.send.in.PartnerID, c.partnerID)
 			wantPtr(t, "sendId", f.send.in.SendID, c.sendID)
 			wantPtr(t, "body", f.send.in.Body, c.text)
 		})
@@ -158,6 +160,10 @@ func TestUnknownAPIPath(t *testing.T) {
 		{"GET", "/api/secret-resets"},
 		{"PUT", "/api/secret-resets/completion"},
 		{"POST", "/api/secret"},
+		{"GET", "/api/profile"},
+		{"PUT", "/api/profile"},
+		{"GET", "/api/contact-changes"},
+		{"PUT", "/api/contact-changes/completion"},
 	} {
 		rec := f.do(as(request(c.method, c.target, ""), "alice"))
 		t.Run(c.method+" "+c.target, func(t *testing.T) { wantError(t, rec, http.StatusNotFound, "not_found") })

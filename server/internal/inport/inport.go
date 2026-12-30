@@ -49,7 +49,22 @@ type ChangeSecret interface {
 	Execute(ctx context.Context, in ChangeSecretInput) error
 }
 
-// PurgeExpired は、有効期限を過ぎた申し込みと、ログイン状態、期間を過ぎた計数の記録を消す(AUTH-10、AUTH-29)。時間で呼ばれる。
+// EditProfile は、プロフィールを編集する(AUTH-43)。結果は、変更後のプロフィールである。
+type EditProfile interface {
+	Execute(ctx context.Context, in EditProfileInput) (ProfileOutput, error)
+}
+
+// ApplyContactChange は、連絡先の変更を申し込む(AUTH-49)。
+type ApplyContactChange interface {
+	Execute(ctx context.Context, in ApplyContactChangeInput) error
+}
+
+// ConfirmContactChange は、連絡先の確認を完了する(AUTH-51)。
+type ConfirmContactChange interface {
+	Execute(ctx context.Context, in ConfirmContactChangeInput) error
+}
+
+// PurgeExpired は、有効期限を過ぎた申し込みと、ログイン状態、期間を過ぎた計数の記録を消す(AUTH-10、AUTH-29、AUTH-50)。時間で呼ばれる。
 type PurgeExpired interface {
 	Execute(ctx context.Context, in PurgeExpiredInput) error
 }
@@ -162,6 +177,30 @@ type ChangeSecretInput struct {
 	New     *string
 }
 
+// EditProfileInput は、EditProfile の入力。nil は、項目がないことを表す。伴わない項目は、変えない。
+type EditProfileInput struct {
+	Caller
+	Handle      *string
+	DisplayName *string
+}
+
+// ApplyContactChangeInput は、ApplyContactChange の入力。nil は、項目がないことを表す。Language は、ApplyRegistrationInput と同じである。
+type ApplyContactChangeInput struct {
+	Caller
+	// Current は、現在の秘密。
+	Current *string
+	// Contact は、新しい連絡先。
+	Contact  *string
+	Language *string
+}
+
+// ConfirmContactChangeInput は、ConfirmContactChange の入力。nil は、項目がないことを表す。
+type ConfirmContactChangeInput struct {
+	Caller
+	// Change は、変更のための資格。形式は、確かめていない。
+	Change *string
+}
+
 // PurgeExpiredInput は、PurgeExpired の入力。項目は、ない。
 type PurgeExpiredInput struct{}
 
@@ -186,8 +225,10 @@ type SendMessageInput struct {
 	ConversationID *string
 	// Partner は、相手の識別名。
 	Partner *string
-	SendID  *string
-	Body    *string
+	// PartnerID は、相手を識別する値。形式は、確かめていない。
+	PartnerID *string
+	SendID    *string
+	Body      *string
 }
 
 // ReadHistoryInput は、ReadHistory の入力。
@@ -235,7 +276,7 @@ type MessageOutput struct {
 // Reason は、拒否の理由。
 type Reason int
 
-// 拒否の理由。同じ応答にすると、仕様が定めた拒否(AUTH-03、AUTH-15、AUTH-22、AUTH-34、CNV-06、MSG-12、MSG-16。MSG-17 の2つの場合)は、理由を、1つにする。
+// 拒否の理由。同じ応答にすると、仕様が定めた拒否(AUTH-03、AUTH-15、AUTH-22、AUTH-34、AUTH-57、CNV-06、MSG-12、MSG-16。MSG-17 の2つの場合)は、理由を、1つにする。
 const (
 	// ReasonCrossOrigin は、別の出所からの要求である(CMN-03)。ハンドラーが作る。
 	ReasonCrossOrigin Reason = iota + 1
@@ -249,19 +290,19 @@ const (
 	ReasonBodyTooLong
 	// ReasonBodyEmpty は、本文が、空である(MSG-09。MSG-04)。
 	ReasonBodyEmpty
-	// ReasonInvalidInput は、入力が正しくない(AUTH-12、AUTH-20、AUTH-31、AUTH-37、MSG-10、MSG-17)。
+	// ReasonInvalidInput は、入力が正しくない(AUTH-12、AUTH-20、AUTH-31、AUTH-37、AUTH-46、AUTH-52、MSG-10、MSG-17)。
 	ReasonInvalidInput
 	// ReasonPartnerIsSelf は、相手が、自分自身である(CNV-03、MSG-11)。
 	ReasonPartnerIsSelf
 	// ReasonNotFound は、見つからない(CNV-04、CNV-06、MSG-12、MSG-16)。
 	ReasonNotFound
-	// ReasonRateLimited は、頻度の上限を超えた(CMN-11。AUTH-13、AUTH-14、AUTH-32、AUTH-33、CNV-07)。
+	// ReasonRateLimited は、頻度の上限を超えた(CMN-11。AUTH-13、AUTH-14、AUTH-32、AUTH-33、AUTH-45、AUTH-55、AUTH-56、CNV-07)。
 	ReasonRateLimited
 	// ReasonConfirmationInvalid は、確認のための資格が、無効である(AUTH-15)。
 	ReasonConfirmationInvalid
-	// ReasonProfileInvalid は、識別名、表示名、認証に用いる秘密のいずれかが、正しくない(AUTH-16)。Rejection.Profile を伴う。
+	// ReasonProfileInvalid は、識別名、表示名、認証に用いる秘密のいずれかが、正しくない(AUTH-16、AUTH-47)。Rejection.Profile を伴う。
 	ReasonProfileInvalid
-	// ReasonHandleTaken は、識別名が、利用者に使われている(AUTH-17)。
+	// ReasonHandleTaken は、識別名が、利用者に使われている(AUTH-17、AUTH-48)。
 	ReasonHandleTaken
 	// ReasonLoginBlocked は、連続した失敗によって、ログインが制限されている(AUTH-21)。
 	ReasonLoginBlocked
@@ -275,10 +316,14 @@ const (
 	ReasonSecretTooLong
 	// ReasonSecretUnchanged は、新しい秘密が、現在の秘密と、同じ値である(AUTH-41、AUTH-42)。
 	ReasonSecretUnchanged
-	// ReasonChangeBlocked は、連続した失敗によって、秘密の変更が制限されている(AUTH-38)。
+	// ReasonChangeBlocked は、連続した失敗によって、現在の秘密の照合が制限されている(AUTH-38、AUTH-53)。
 	ReasonChangeBlocked
-	// ReasonCurrentSecretWrong は、現在の秘密が、正しくない(AUTH-39)。
+	// ReasonCurrentSecretWrong は、現在の秘密が、正しくない(AUTH-39、AUTH-54)。
 	ReasonCurrentSecretWrong
+	// ReasonContactInvalid は、新しい連絡先が、ないか、正しくない(AUTH-52)。
+	ReasonContactInvalid
+	// ReasonContactChangeInvalid は、変更のための資格が、無効である(AUTH-57)。
+	ReasonContactChangeInvalid
 )
 
 // FieldReason は、項目ごとの、正しくない理由。ゼロ値は、その項目が、正しいことを表す。
@@ -296,7 +341,7 @@ const (
 	FieldEmpty
 )
 
-// ProfileErrors は、登録の完了の、項目ごとの理由(AUTH-16)。
+// ProfileErrors は、登録の完了と、プロフィールの編集の、項目ごとの理由(AUTH-16、AUTH-47)。編集では、Secret は、入らない。
 type ProfileErrors struct {
 	Handle      FieldReason
 	DisplayName FieldReason

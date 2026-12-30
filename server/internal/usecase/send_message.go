@@ -53,8 +53,10 @@ func (u *SendMessage) Execute(ctx context.Context, in inport.SendMessageInput) (
 		}
 	}
 
-	// MSG-10: 会話と相手の、一方だけがある。本文がある。送信の識別子があり、形式が正しい。
-	if (in.ConversationID == nil) == (in.Partner == nil) || in.Body == nil || in.SendID == nil {
+	// MSG-10: 会話と相手の、一方だけがある。相手の指定は、識別名と、相手を識別する値の、両方がある。本文がある。
+	// 送信の識別子があり、形式が正しい。
+	hasPartner := in.Partner != nil || in.PartnerID != nil
+	if (in.ConversationID != nil) == hasPartner || (in.Partner == nil) != (in.PartnerID == nil) || in.Body == nil || in.SendID == nil {
 		return inport.MessageOutput{}, reject(inport.ReasonInvalidInput)
 	}
 	sendID, err := domain.ParseSendID(*in.SendID)
@@ -63,9 +65,10 @@ func (u *SendMessage) Execute(ctx context.Context, in inport.SendMessageInput) (
 	}
 
 	var pair domain.Pair
-	if in.Partner != nil {
-		// 相手を指定する形(MSG-06)。
-		if _, pair, err = findPartner(ctx, u.accounts, op, *in.Partner); err != nil {
+	if hasPartner {
+		// 相手を指定する形(MSG-06)。保管するのは、利用者を識別する値であり、引いた後に、識別名が替わっても、
+		// 届く相手は、変わらない(ADR-0014)。
+		if pair, err = findSpecifiedPartner(ctx, u.accounts, op, *in.Partner, *in.PartnerID); err != nil {
 			return inport.MessageOutput{}, err
 		}
 	} else {

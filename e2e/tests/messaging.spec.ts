@@ -3,7 +3,8 @@ import { expect, test, type APIRequestContext, type Browser, type Locator, type 
 // 2つのブラウザ(状態を共有しない、別のブラウザコンテキスト)の間の、1つの流れ(ADR-0006「テストの割り当て」)。
 // それぞれが、登録し、ログインし、相手を特定して、最初のメッセージの送信から、即時の表示までを通す。
 // 一方は、英語の設定のブラウザで開き、日本語を選んでから、登録を申し込む(LNG-02、LNG-03、LNG-07)。登録の後に、秘密を
-// 再設定して、新しい秘密で、ログインする(AUTH-28、AUTH-30)。
+// 再設定して、新しい秘密で、ログインする(AUTH-28、AUTH-30)。もう一方は、ログインの後に、連絡先を変更し、ログアウトして、
+// 新しい連絡先で、ログインする(AUTH-49、AUTH-51)。
 
 interface Person {
   contact: string;
@@ -18,6 +19,7 @@ const alice: Person = {
   displayName: 'Alice',
   secret: 'e2e alice の、合言葉です',
 };
+const aliceAfterChange: Person = { ...alice, contact: 'alice.new@example.com' };
 const bob: Person = {
   contact: 'bob@example.com',
   handle: 'bob_2',
@@ -27,7 +29,7 @@ const bob: Person = {
 const bobAfterReset: Person = { ...bob, secret: 'e2e bob の、新しい合言葉です。' };
 
 // 連絡先に届いた、その件名の案内を、テストのための受け口から読み、本文を返す(AUTH-09)。
-// 再設定の案内は、応答の後に送られるため、届くまで、取得を繰り返して待つ(ADR-0013)。
+// 再設定と、連絡先の変更の案内は、応答の後に送られるため、届くまで、取得を繰り返して待つ(ADR-0013)。
 async function readNotice(request: APIRequestContext, contact: string, subject: string): Promise<string> {
   const api = `${process.env.CHAT_TEST_MAIL_API}/api/v1`;
   let ids: string[] = [];
@@ -48,7 +50,7 @@ async function readNotice(request: APIRequestContext, contact: string, subject: 
 }
 
 // 案内の本文から、行き先を取り出す。kind は、断片の先頭にある、資格の種類である(ADR-0012)。
-function linkIn(text: string, kind: 'confirm' | 'reset'): string {
+function linkIn(text: string, kind: 'confirm' | 'reset' | 'contact'): string {
   const link = text.split(/\r?\n/).find((line) => line.startsWith(`http://localhost:8080/#${kind}=`));
   if (link === undefined) throw new Error('案内に、行き先がない');
   return link;
@@ -128,6 +130,33 @@ async function logIn(page: Page, person: Person): Promise<void> {
   ).toBeVisible();
 }
 
+// ログインしている person の連絡先を、next の連絡先に変更する。新しい連絡先に届いた案内の行き先を開いて、確認を完了する
+// (AUTH-49、AUTH-51)。
+async function changeContact(page: Page, request: APIRequestContext, person: Person, next: Person): Promise<void> {
+  const application = page.getByRole('region', { name: 'メールアドレスの変更' });
+  await application.getByLabel('新しいメールアドレス').fill(next.contact);
+  await application.getByLabel('現在のパスワード').fill(person.secret);
+  await application.getByRole('button', { name: '変更を申し込む' }).click();
+  await expect(application.getByRole('status')).toHaveText(/^案内を送りました。/);
+
+  await page.goto(linkIn(await readNotice(request, next.contact, 'メールアドレスの変更のご案内'), 'contact'));
+  // ログイン状態があるため、確認を完了する画面が、ログインしている利用者とともに、示される(AUTH-23)。
+  const confirmation = page.getByRole('region', { name: 'メールアドレスの変更の確認' });
+  await expect(
+    confirmation.getByText(`${person.displayName}(@${person.handle})のメールアドレスを、変更します`),
+  ).toBeVisible();
+  // 資格は、アドレスに、残らない(ADR-0012)。
+  expect(new URL(page.url()).hash).toBe('');
+  await confirmation.getByRole('button', { name: '変更を完了する' }).click();
+  await expect(page.getByText('メールアドレスを変更しました。')).toBeVisible();
+}
+
+// ログアウトする(AUTH-25)。
+async function logOut(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'ログアウト' }).click();
+  await expect(page.getByRole('region', { name: 'ログイン' })).toBeVisible();
+}
+
 // 相手を、識別名で特定して、会話を開く(CNV-01)。
 async function openConversation(page: Page, partner: Person): Promise<void> {
   await page.getByLabel('相手の識別名').fill(partner.handle);
@@ -164,6 +193,9 @@ test('2つのブラウザで、登録し、ログインし、相手を特定し�
   const alicePage = await openApp(browser, 'ja-JP');
   await register(alicePage, request, alice);
   await logIn(alicePage, alice);
+  await changeContact(alicePage, request, alice, aliceAfterChange);
+  await logOut(alicePage);
+  await logIn(alicePage, aliceAfterChange);
   const bobPage = await openApp(browser, 'en-US');
   await switchToJapanese(bobPage, bob);
   await register(bobPage, request, bob);

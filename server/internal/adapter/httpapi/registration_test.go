@@ -113,13 +113,14 @@ func TestUnreadableBody(t *testing.T) {
 	for _, route := range []string{
 		"POST /api/registrations", "POST /api/users", "POST /api/session",
 		"POST /api/secret-resets", "POST /api/secret-resets/completion", "PUT /api/secret",
+		"PATCH /api/profile", "POST /api/contact-changes", "POST /api/contact-changes/completion",
 	} {
 		method, target, _ := strings.Cut(route, " ")
 		for name, body := range map[string]string{
 			"本体がない":           ``,
 			"途中で終わる":          `{"contact":"a"`,
 			"配列":              `[]`,
-			"文字列でない":          `{"contact":1,"secret":1,"new":1}`,
+			"文字列でない":          `{"contact":1,"secret":1,"new":1,"handle":1,"change":1}`,
 			"項目の重なり":          `{"x":"a","x":"b"}`,
 			"正しくない UTF-8":     "{\"contact\":\"\xff\",\"secret\":\"\xff\",\"new\":\"\xff\"}",
 			"対にならないサロゲート":     `{"contact":"\ud800","secret":"\ud800","new":"\ud800"}`,

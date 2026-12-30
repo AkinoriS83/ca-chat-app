@@ -1,9 +1,11 @@
 // 画面とログイン状態を扱う、状態と手順(ADR-0002、ADR-0012)。Svelte と、ブラウザの通信の機能に依らない。
 //
 // 示す画面の種類を、状態として持ち、アプリを開く手順(AUTH-23)、登録(AUTH-08、AUTH-11)、ログイン(AUTH-19)、
-// 秘密の再設定(AUTH-28、AUTH-30)と変更(AUTH-36)、ログアウト(AUTH-25)、ログイン状態が無効になった時の扱い(AUTH-26)を担う。
-// 会話は、chat.ts が扱う。
+// 秘密の再設定(AUTH-28、AUTH-30)、連絡先の確認の完了(AUTH-51)、ログアウト(AUTH-25)、ログイン状態が無効になった時の扱い
+// (AUTH-26)を担う。会話は、chat.ts が、ログイン済みの画面の、秘密の変更、プロフィールの編集、連絡先の変更の申し込みは、
+// account.ts が扱う。
 
+import { createAccount, type Account } from './account';
 import { createChat, type Chat } from './chat';
 import type { Language } from './language';
 import { isLoginRequired, noticeFor, withTimeout, type Notice } from './request';
@@ -30,8 +32,9 @@ export interface SignInScreen {
   kind: 'signIn';
   // reason は、この画面に替わった理由のうち、示すもの。
   // loginRequired は、ログイン状態が無効になったこと(AUTH-26)、registered は、登録が完了したこと(AUTH-11)、
-  // resetCompleted は、再設定が完了したこと(AUTH-30)である。
-  reason: 'loginRequired' | 'registered' | 'resetCompleted' | null;
+  // resetCompleted は、再設定が完了したこと(AUTH-30)、contactChangeLogin は、連絡先の変更を完了するには、ログインが要ること
+  // (AUTH-23)である。
+  reason: 'loginRequired' | 'registered' | 'resetCompleted' | 'contactChangeLogin' | null;
   login: LoginForm;
   application: ApplicationForm;
   resetApplication: ApplicationForm;
@@ -60,12 +63,14 @@ export interface ResetScreen {
   notice: Notice | null;
 }
 
-// SecretChangeForm は、秘密の変更の部分(AUTH-36)。changed は、変更したことを示す。次の入力まで、true である。
-export interface SecretChangeForm {
-  current: string;
-  next: string;
+// ConfirmContactScreen は、連絡先の確認を完了する画面(AUTH-51)。
+export interface ConfirmContactScreen {
+  kind: 'confirmContact';
+  // me は、ログインしている利用者。
+  me: Profile;
   busy: boolean;
-  changed: boolean;
+  // invalid は、案内が、無効であることを示す(AUTH-57)。以後、完了を受け付けない。
+  invalid: boolean;
   notice: Notice | null;
 }
 
@@ -74,11 +79,13 @@ export interface HomeScreen {
   kind: 'home';
   me: Profile;
   chat: Chat;
+  account: Account;
+  // contactChanged は、連絡先を変更したことを示す(AUTH-51)。確認を完了した後に、初めて示す画面でだけ、true である。
+  contactChanged: boolean;
   // loggingOut は、ログアウトの応答を待つ間、true である。
   loggingOut: boolean;
   // notice は、ログアウトが、完了しなかった場合に、示すこと。
   notice: Notice | null;
-  secretChange: SecretChangeForm;
 }
 
 // Screen は、示す画面。画面が替わると、前の画面が持っていた情報は、残らない。
@@ -89,6 +96,7 @@ export type Screen =
   | SignInScreen
   | RegisterScreen
   | ResetScreen
+  | ConfirmContactScreen
   | HomeScreen;
 
 export interface App {
@@ -101,6 +109,9 @@ export interface App {
   openConfirmation(confirmation: string): void;
   // 再設定の案内の行き先を開いた。ログイン状態に依らず、再設定を続ける画面を示す(AUTH-23)。
   openReset(reset: string): void;
+  // 連絡先の変更の案内の行き先を開いた。ログイン状態があれば、確認を完了する画面を示す。なければ、ログインを求め、
+  // その画面でのログインの後に、示す(AUTH-23)。
+  openContactChange(change: string): void;
   setLogin(patch: Partial<Pick<LoginForm, 'contact' | 'secret'>>): void;
   login(): void;
   setApplicationContact(text: string): void;
@@ -111,8 +122,9 @@ export interface App {
   applyReset(): void;
   setResetSecret(text: string): void;
   completeReset(): void;
-  setSecretChange(patch: Partial<Pick<SecretChangeForm, 'current' | 'next'>>): void;
-  changeSecret(): void;
+  confirmContactChange(): void;
+  // 連絡先の確認の完了を、やめる。資格を捨てて、ログイン済みの画面を示す。
+  cancelContactChange(): void;
   logout(): void;
 }
 
@@ -124,16 +136,17 @@ export interface AppDeps {
   language: () => Language;
 }
 
-// NoticeLink は、案内の行き先が運ぶ、資格の種類と値。confirm は、確認のための資格、reset は、再設定のための資格である。
+// NoticeLink は、案内の行き先が運ぶ、資格の種類と値。confirm は、確認のための資格、reset は、再設定のための資格、
+// contact は、変更のための資格である。
 export interface NoticeLink {
-  kind: 'confirm' | 'reset';
+  kind: 'confirm' | 'reset' | 'contact';
   credential: string;
 }
 
 // linkFrom は、アドレスの断片から、資格の種類と値を取り出す(ADR-0012)。ない場合は、null である。
 // 種類は、断片の先頭で見分ける。形式は、確かめない。正は、サーバーである。
 export function linkFrom(fragment: string): NoticeLink | null {
-  for (const kind of ['confirm', 'reset'] as const) {
+  for (const kind of ['confirm', 'reset', 'contact'] as const) {
     const prefix = `#${kind}=`;
     if (fragment.startsWith(prefix) && fragment.length > prefix.length) {
       return { kind, credential: fragment.slice(prefix.length) };
@@ -152,9 +165,15 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
   let generation = 0;
   // stream は、開こうとしている、または、開いている、配信の接続。
   let stream: Stream | null = null;
-  // credential は、案内の行き先が運んだ資格(登録を続ける画面では、確認のためのもの、再設定を続ける画面では、
-  // 再設定のためのもの)。保存領域に置かず、記録に出さない(ADR-0012)。
+  // credential は、案内の行き先が運んだ資格(登録を続ける画面では、確認のためのもの、再設定を続ける画面では、再設定のためのもの、
+  // 確認を完了する画面では、変更のためのもの)。画面を離れると、捨てる。保存領域に置かず、記録に出さない(ADR-0012)。
   let credential: string | null = null;
+  // pendingChange は、確認を完了する画面を示すまで、画面を離れても捨てない、変更のための資格。ログイン状態を確かめることと、
+  // ログインを、挟むためである。別の案内の行き先を開くと、捨てる。扱いは、credential と同じである。
+  let pendingChange: string | null = null;
+  // contactChangedOf は、連絡先を変更したことを、まだ示していない利用者の、識別する値。確認を完了した後に、配信の接続が
+  // 成り立たなくても、次にログイン済みの画面を示す時に、示せるようにする。別の利用者には、示さない。
+  let contactChangedOf: string | null = null;
   // sessionEnded は、ログアウトの応答を待つ間に、ログイン状態が無効になったと、分かったことを示す。
   let sessionEnded = false;
 
@@ -170,7 +189,10 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
     stream = null;
     credential = null;
     sessionEnded = false;
-    if (screen.kind === 'home') screen.chat.close();
+    if (screen.kind === 'home') {
+      screen.chat.close();
+      screen.account.close();
+    }
     return generation;
   }
 
@@ -190,31 +212,48 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
     show({ kind: 'checking' });
     void withTimeout(transport.currentUser()).then((outcome) => {
       if (gen !== generation) return;
-      if (outcome.kind === 'ok') connect(outcome.value);
-      else if (isLoginRequired(outcome)) showSignIn(null);
+      if (outcome.kind === 'ok') enter(outcome.value);
+      else if (isLoginRequired(outcome)) showSignIn(pendingChange === null ? null : 'contactChangeLogin');
       else show({ kind: 'incomplete' });
     });
+  }
+
+  // enter は、ログイン状態があることが分かった時に、画面を選ぶ。変更のための資格を持っていれば、確認を完了する画面を、
+  // なければ、ログイン済みの画面を示す(AUTH-23)。
+  function enter(me: Profile): void {
+    if (pendingChange === null) {
+      connect(me);
+      return;
+    }
+    const change = pendingChange;
+    pendingChange = null;
+    leave();
+    credential = change;
+    show({ kind: 'confirmContact', me, busy: false, invalid: false, notice: null });
   }
 
   // connect は、配信の接続を開き、成り立った時点で、ログイン済みの画面を示す(MSG-19)。
   function connect(me: Profile): void {
     const gen = leave();
     show({ kind: 'checking' });
-    const chat = createChat({
+    const onLoginRequired = (): void => {
+      if (gen === generation) endSession();
+    };
+    const chat = createChat({ transport, newSendId, me, onLoginRequired });
+    const account = createAccount({
       transport,
-      newSendId,
+      language,
       me,
-      onLoginRequired: () => {
-        if (gen === generation) endSession();
+      onLoginRequired,
+      onProfileChanged: (changed) => {
+        if (gen === generation && screen.kind === 'home') show({ ...screen, me: changed });
       },
     });
     const opening = transport.openStream(
       (delivery) => {
         if (gen === generation) chat.receive(delivery);
       },
-      () => {
-        if (gen === generation) endSession();
-      },
+      onLoginRequired,
     );
     stream = opening;
     void withTimeout(opening.opened).then((outcome) => {
@@ -225,13 +264,16 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
         show({ kind: 'incomplete' });
         return;
       }
+      const contactChanged = contactChangedOf === me.id;
+      contactChangedOf = null;
       show({
         kind: 'home',
         me,
         chat,
+        account,
+        contactChanged,
         loggingOut: false,
         notice: null,
-        secretChange: { current: '', next: '', busy: false, changed: false, notice: null },
       });
     });
   }
@@ -246,6 +288,7 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
 
   function openConfirmation(value: string): void {
     leave();
+    pendingChange = null;
     credential = value;
     show({
       kind: 'register',
@@ -259,8 +302,14 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
 
   function openReset(value: string): void {
     leave();
+    pendingChange = null;
     credential = value;
     show({ kind: 'reset', secret: '', busy: false, invalid: false, notice: null });
+  }
+
+  function openContactChange(value: string): void {
+    pendingChange = value;
+    open();
   }
 
   function updateLogin(patch: Partial<LoginForm>): void {
@@ -278,7 +327,7 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
     updateLogin({ busy: true, notice: null });
     void withTimeout(transport.login(contact, secret)).then((outcome) => {
       if (gen !== generation) return;
-      if (outcome.kind === 'ok') connect(outcome.value);
+      if (outcome.kind === 'ok') enter(outcome.value);
       else updateLogin({ secret: '', busy: false, notice: noticeFor('login', outcome) });
     });
   }
@@ -358,30 +407,28 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
     });
   }
 
-  function updateSecretChange(patch: Partial<SecretChangeForm>): void {
-    if (screen.kind === 'home') show({ ...screen, secretChange: { ...screen.secretChange, ...patch } });
-  }
-
-  function setSecretChange(patch: Partial<Pick<SecretChangeForm, 'current' | 'next'>>): void {
-    if (screen.kind === 'home' && !screen.secretChange.busy) updateSecretChange({ ...patch, changed: false });
-  }
-
-  function changeSecret(): void {
-    if (screen.kind !== 'home' || screen.secretChange.busy) return;
+  function confirmContactChange(): void {
+    if (screen.kind !== 'confirmContact' || screen.busy || screen.invalid || credential === null) return;
     const gen = generation;
-    const { current, next } = screen.secretChange;
-    updateSecretChange({ busy: true, changed: false, notice: null });
-    void withTimeout(transport.changeSecret(current, next)).then((outcome) => {
-      if (gen !== generation) return;
-      if (isLoginRequired(outcome)) {
-        endSession();
+    show({ ...screen, busy: true, notice: null });
+    void withTimeout(transport.confirmContactChange(credential)).then((outcome) => {
+      if (gen !== generation || screen.kind !== 'confirmContact') return;
+      if (outcome.kind === 'ok') {
+        contactChangedOf = screen.me.id;
+        connect(screen.me);
         return;
       }
-      // 完了したかどうかに依らず、2つの入力を、空にする。
-      const done = { current: '', next: '', busy: false };
-      if (outcome.kind === 'ok') updateSecretChange({ ...done, changed: true });
-      else updateSecretChange({ ...done, notice: noticeFor('changeSecret', outcome) });
+      if (isLoginRequired(outcome)) {
+        showSignIn('loginRequired');
+        return;
+      }
+      const notice = noticeFor('confirmContactChange', outcome);
+      show({ ...screen, busy: false, notice, invalid: notice === 'contactChangeInvalid' });
     });
+  }
+
+  function cancelContactChange(): void {
+    if (screen.kind === 'confirmContact' && !screen.busy) connect(screen.me);
   }
 
   function logout(): void {
@@ -407,6 +454,7 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
     open,
     openConfirmation,
     openReset,
+    openContactChange,
     setLogin,
     login,
     setApplicationContact: (text) => setContact('application', text),
@@ -418,8 +466,8 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
       submitApplication('resetApplication', 'applyReset', (contact, lang) => transport.applyReset(contact, lang)),
     setResetSecret,
     completeReset,
-    setSecretChange,
-    changeSecret,
+    confirmContactChange,
+    cancelContactChange,
     logout,
   };
 }

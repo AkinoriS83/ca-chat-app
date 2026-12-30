@@ -1,14 +1,15 @@
-// Package pgstore は、会話とメッセージ、利用者と申し込み(登録、再設定)、ログイン状態を、PostgreSQL に保管する(出力側のアダプター)。
+// Package pgstore は、会話とメッセージ、利用者と申し込み(登録、再設定、連絡先の変更)、ログイン状態を、PostgreSQL に保管する(出力側のアダプター)。
 // import してよいのは、出力ポート、ドメイン、問い合わせを発行する口(sqldb)である。
 //
 // SQL と、保管先に固有の記述は、このパッケージの外に、出さない(ADR-0004)。文は、定数で書き、値は、すべて、
 // プレースホルダーで渡す。定数の文の中に、値を書かない。
 // ドメインの型について使うのは、値の取り出しと、再現のための関数(Restore…)だけである。規則による判定は、行わない。
-// エラーの文面に、入力の値を含めない(CMN-04)。重複を許さない制約に当たりうる書き込みは、エラーにならない文で書く。
-// 制約のエラーの文面は、キーの値(連絡先など)を含みうるためである。
+// エラーの文面に、入力の値を含めない(CMN-04)。重複を許さない制約に当たりうる書き込みのうち、新しい行を入れるものは、
+// エラーにならない文で書く。既にある行の、制約のある項目を書き換えるものは、口の、制約に当たったことを返す読み方
+// (Row.ScanUnique)で行う。制約のエラーは、キーの値(連絡先など)を持つためである。
 //
 // 会話とメッセージは、このファイルに、利用者と、登録の申し込みは、accounts.go に、再設定の申し込みと、秘密の置き換えは、
-// secrets.go に、ログイン状態は、sessions.go に置く。
+// secrets.go に、連絡先の変更の申し込みと、連絡先の置き換えは、contacts.go に、ログイン状態は、sessions.go に置く。
 package pgstore
 
 import (
@@ -123,7 +124,8 @@ func Open(ctx context.Context, url, password string) (*Store, error) {
 // CREATE TABLE IF NOT EXISTS が、失敗するためである。排他は、トランザクションの終わりに、解かれる。
 //
 // 索引を作る文は、索引が既にある場合も、その表への書き込みを止める排他を取る。ほかのプロセスが動いている間に開いても、
-// デッドロックにならないように、申し込みの表を、ログイン状態の表より、先にする。再設定の完了が書き込む順と、同じである。
+// デッドロックにならないように、複数の表に書き込む操作の順に揃える。連絡先の置き換えは、連絡先の変更の申し込み、
+// 再設定の申し込みの順に、再設定の完了は、再設定の申し込み、ログイン状態の順に、書き込む。
 func createTables(ctx context.Context, db *sqldb.DB) error {
 	return db.InTx(ctx, func(tx *sqldb.Tx) error {
 		if _, err := tx.Exec(ctx, lockSchema, schemaLockKey); err != nil {
@@ -142,6 +144,9 @@ func createTables(ctx context.Context, db *sqldb.DB) error {
 			return err
 		}
 		if _, err := tx.Exec(ctx, createApplicationsIndex); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, createContactChanges); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, createResetApplications); err != nil {

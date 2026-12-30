@@ -88,6 +88,20 @@ func TestApplyResetWithoutUser(t *testing.T) {
 	wantRecorded(t, f.log)
 }
 
+// AUTH-28、AUTH-51: 利用者を引いた後に、連絡先が置き換えられ、保管されなかった場合は、案内を送らずに、同じ結果を返す。
+func TestApplyResetContactReplaced(t *testing.T) {
+	f := newFixture(t)
+	f.accounts.resetUnsaved = true
+	if err := f.applyReset(testSource, ptr("alice@example.com"), nil); err != nil {
+		t.Fatal(err)
+	}
+	wantEvents(t, f.events, "FindByContact", "SaveResetApplication")
+	if len(f.notifier.sent) != 0 {
+		t.Errorf("案内を、送った")
+	}
+	wantRecorded(t, f.log)
+}
+
 // AUTH-28、AC-9: 案内を送り終えるのを、待たない。要求が中断された後も、案内は送られる。
 func TestApplyResetDoesNotWait(t *testing.T) {
 	f := newFixture(t)

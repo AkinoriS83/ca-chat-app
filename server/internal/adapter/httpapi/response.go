@@ -9,30 +9,32 @@ import (
 )
 
 // 拒否と失敗の応答の、符号。応答の本体に、符号のほかを含めない(CMN-02)。
-// 項目ごとの理由を持つ、profile_invalid だけが、例外である(AUTH-16)。
+// 項目ごとの理由を持つ、profile_invalid だけが、例外である(AUTH-16、AUTH-47)。
 const (
-	codeForbidden           = "forbidden"
-	codeUnreadable          = "unreadable"
-	codeLoginRequired       = "login_required"
-	codeLoginBlocked        = "login_blocked"
-	codeLoginFailed         = "login_failed"
-	codeRateLimited         = "rate_limited"
-	codeBodyInvalidChar     = "body_invalid_char"
-	codeBodyTooLong         = "body_too_long"
-	codeBodyEmpty           = "body_empty"
-	codeInvalidInput        = "invalid_input"
-	codeConfirmationInvalid = "confirmation_invalid"
-	codeProfileInvalid      = "profile_invalid"
-	codeHandleTaken         = "handle_taken"
-	codeResetInvalid        = "reset_invalid"
-	codeSecretTooShort      = "secret_too_short"
-	codeSecretTooLong       = "secret_too_long"
-	codeSecretUnchanged     = "secret_unchanged"
-	codeChangeBlocked       = "change_blocked"
-	codeCurrentSecretWrong  = "current_secret_wrong"
-	codePartnerIsSelf       = "partner_is_self"
-	codeNotFound            = "not_found"
-	codeInternal            = "internal"
+	codeForbidden            = "forbidden"
+	codeUnreadable           = "unreadable"
+	codeLoginRequired        = "login_required"
+	codeLoginBlocked         = "login_blocked"
+	codeLoginFailed          = "login_failed"
+	codeRateLimited          = "rate_limited"
+	codeBodyInvalidChar      = "body_invalid_char"
+	codeBodyTooLong          = "body_too_long"
+	codeBodyEmpty            = "body_empty"
+	codeInvalidInput         = "invalid_input"
+	codeConfirmationInvalid  = "confirmation_invalid"
+	codeProfileInvalid       = "profile_invalid"
+	codeHandleTaken          = "handle_taken"
+	codeResetInvalid         = "reset_invalid"
+	codeSecretTooShort       = "secret_too_short"
+	codeSecretTooLong        = "secret_too_long"
+	codeSecretUnchanged      = "secret_unchanged"
+	codeChangeBlocked        = "change_blocked"
+	codeCurrentSecretWrong   = "current_secret_wrong"
+	codeContactInvalid       = "contact_invalid"
+	codeContactChangeInvalid = "contact_change_invalid"
+	codePartnerIsSelf        = "partner_is_self"
+	codeNotFound             = "not_found"
+	codeInternal             = "internal"
 )
 
 // sentAtLayout は、送信の日時の形。協定世界時の、RFC 3339 の形(ミリ秒まで)である。
@@ -45,7 +47,7 @@ type errorJSON struct {
 	Fields *fieldsJSON `json:"fields,omitzero"`
 }
 
-// fieldsJSON は、登録の完了の、正しくない項目と、その理由(AUTH-16)。正しい項目は、含めない。
+// fieldsJSON は、登録の完了と、プロフィールの編集の、正しくない項目と、その理由(AUTH-16、AUTH-47)。正しい項目は、含めない。
 type fieldsJSON struct {
 	Handle      string `json:"handle,omitzero"`
 	DisplayName string `json:"displayName,omitzero"`
@@ -144,6 +146,10 @@ func rejectionResponse(reason inport.Reason) (status int, code string, ok bool) 
 		return http.StatusTooManyRequests, codeChangeBlocked, true
 	case inport.ReasonCurrentSecretWrong:
 		return http.StatusUnprocessableEntity, codeCurrentSecretWrong, true
+	case inport.ReasonContactInvalid:
+		return http.StatusUnprocessableEntity, codeContactInvalid, true
+	case inport.ReasonContactChangeInvalid:
+		return http.StatusUnprocessableEntity, codeContactChangeInvalid, true
 	case inport.ReasonPartnerIsSelf:
 		return http.StatusUnprocessableEntity, codePartnerIsSelf, true
 	case inport.ReasonNotFound:

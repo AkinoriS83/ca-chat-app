@@ -364,7 +364,7 @@ describe('送信(MSG-05、MSG-07、MSG-08)', () => {
     await openEmpty();
     chat.setDraft('最初');
     chat.send();
-    expect(last(transport.sends).target).toEqual({ partner: 'bob' });
+    expect(last(transport.sends).target).toEqual({ partner: 'bob', partnerId: bob.id });
 
     last(transport.sends).response.reply(ok(message(1, { senderId: alice.id, body: '最初' })));
     await settle();
@@ -554,7 +554,7 @@ describe('送信(MSG-05、MSG-07、MSG-08)', () => {
     expect(conversation()).toMatchObject({ draft: '', sendNotice: null });
     chat.setDraft('本文');
     chat.send();
-    expect(last(transport.sends)).toMatchObject({ target: { partner: 'carol' }, sendId: 'send-2' });
+    expect(last(transport.sends)).toMatchObject({ target: { partner: 'carol', partnerId: carol.id }, sendId: 'send-2' });
   });
 
   it('応答を待つ間に、会話を開き直すと、前の会話の、送信の結果を捨てる', async () => {

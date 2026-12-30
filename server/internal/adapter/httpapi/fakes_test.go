@@ -153,6 +153,43 @@ func (f *fakeChangeSecret) Execute(_ context.Context, in inport.ChangeSecretInpu
 	return f.err
 }
 
+type fakeEditProfile struct {
+	calls int
+	in    inport.EditProfileInput
+	out   inport.ProfileOutput
+	err   error
+}
+
+func (f *fakeEditProfile) Execute(_ context.Context, in inport.EditProfileInput) (inport.ProfileOutput, error) {
+	f.calls++
+	f.in = in
+	return f.out, f.err
+}
+
+type fakeApplyContactChange struct {
+	calls int
+	in    inport.ApplyContactChangeInput
+	err   error
+}
+
+func (f *fakeApplyContactChange) Execute(_ context.Context, in inport.ApplyContactChangeInput) error {
+	f.calls++
+	f.in = in
+	return f.err
+}
+
+type fakeConfirmContactChange struct {
+	calls int
+	in    inport.ConfirmContactChangeInput
+	err   error
+}
+
+func (f *fakeConfirmContactChange) Execute(_ context.Context, in inport.ConfirmContactChangeInput) error {
+	f.calls++
+	f.in = in
+	return f.err
+}
+
 type fakeCurrentUser struct {
 	calls int
 	in    inport.CurrentUserInput
@@ -237,6 +274,9 @@ type fixture struct {
 	finish    *fakeCompleteReset
 	change    *fakeChangeSecret
 	current   *fakeCurrentUser
+	edit      *fakeEditProfile
+	contact   *fakeApplyContactChange
+	confirm   *fakeConfirmContactChange
 	find      *fakeFindConversation
 	send      *fakeSendMessage
 	history   *fakeReadHistory
@@ -258,6 +298,9 @@ func newFixture(t *testing.T) *fixture {
 		finish:   &fakeCompleteReset{},
 		change:   &fakeChangeSecret{},
 		current:  &fakeCurrentUser{},
+		edit:     &fakeEditProfile{},
+		contact:  &fakeApplyContactChange{},
+		confirm:  &fakeConfirmContactChange{},
 		find:     &fakeFindConversation{},
 		send:     &fakeSendMessage{},
 		history:  &fakeReadHistory{},
@@ -276,6 +319,9 @@ func newFixture(t *testing.T) *fixture {
 		CompleteReset:        f.finish,
 		ChangeSecret:         f.change,
 		CurrentUser:          f.current,
+		EditProfile:          f.edit,
+		ApplyContactChange:   f.contact,
+		ConfirmContactChange: f.confirm,
 		FindConversation:     f.find,
 		SendMessage:          f.send,
 		ReadHistory:          f.history,
@@ -301,7 +347,7 @@ func writeFile(t *testing.T, name, content string) {
 // portCalls は、口が呼ばれた回数の合計を返す。
 func (f *fixture) portCalls() int {
 	return f.apply.calls + f.complete.calls + f.login.calls + f.logout.calls + f.reset.calls + f.finish.calls + f.change.calls +
-		f.current.calls + f.find.calls + f.send.calls + f.history.calls + f.subscribe.callCount()
+		f.current.calls + f.edit.calls + f.contact.calls + f.confirm.calls + f.find.calls + f.send.calls + f.history.calls + f.subscribe.callCount()
 }
 
 // request は、要求を作る。宛てた名前は、受け付ける名前であり、固定のヘッダーを添える。

@@ -84,6 +84,25 @@ If you did not make this request, you can ignore this email. Your password will 
 If you did not do this, open Chat and request a password reset again.
 `}
 
+	contactChangeSubject = localized{"メールアドレスの変更のご案内", "Confirm your new email address"}
+
+	// 値は、行き先と、有効期限の日時である。
+	contactChangeBody = localized{`チャットで、このメールアドレスへの、メールアドレスの変更の申し込みがありました。
+
+次の行き先を開いて、変更を完了してください。
+%s
+
+有効期限: %s(協定世界時)
+この案内に、心当たりがない場合は、何もしなくて構いません。このメールアドレスは、登録されません。
+`, `We received a request to change a Chat account's email address to this address.
+
+Open the link below to complete the change.
+%s
+
+This link expires at: %s (UTC)
+If you did not make this request, you can ignore this email. This email address will not be registered.
+`}
+
 	// minuteLayout は、分までの日時の書式(LNG-06)。
 	minuteLayout = localized{"2006/01/02 15:04", "Jan 2, 2006, 15:04"}
 )
@@ -96,6 +115,11 @@ func confirmationText(lang domain.Language, link string, expiresAt time.Time) st
 // resetText は、再設定の案内の本文を作る。
 func resetText(lang domain.Language, link string, expiresAt time.Time) string {
 	return fmt.Sprintf(resetBody.in(lang), link, formatMinute(lang, expiresAt))
+}
+
+// contactChangeText は、連絡先の変更の案内の本文を作る。
+func contactChangeText(lang domain.Language, link string, expiresAt time.Time) string {
+	return fmt.Sprintf(contactChangeBody.in(lang), link, formatMinute(lang, expiresAt))
 }
 
 // formatMinute は、日時を、協定世界時の、分までの形(LNG-06)で示す。分に満たない部分は、切り捨てる(AUTH-09)。

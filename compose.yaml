@@ -49,9 +49,15 @@ services:
 
   # 保管先(PostgreSQL)。動作検証と、通常の起動で使う(ADR-0004)。
   # ポートを、端末に公開しない。届くのは、同じ Compose の中のコンテナだけである。ports を、加えない。
-  # 設定は、既定のままとする。書き込みを保つ設定を緩める指定と、値をログに記録させる指定を、加えない(MSG-07、CMN-04)。
+  # 設定は、下の、ログの指定のほかは、既定のままとする。書き込みを保つ設定を緩める指定と、値をログに記録させる指定を、
+  # 加えない(MSG-07、CMN-04)。
   db:
     image: postgres:19.0-bookworm
+    command:
+      # エラーの詳細を、ログに出さない。重複を許さない制約のエラーの詳細は、当たった値(連絡先、識別名)を含むためである
+      # (CMN-04、ADR-0004)。この指定を、外さない。
+      - "-c"
+      - "log_error_verbosity=terse"
     environment:
       POSTGRES_USER: chat
       POSTGRES_DB: chat
@@ -103,6 +109,9 @@ services:
   postgres-test:
     profiles: ["check"]
     image: postgres:19.0-bookworm
+    command:
+      - "-c"
+      - "log_error_verbosity=terse"
     environment:
       POSTGRES_USER: chat
       POSTGRES_DB: chat_test

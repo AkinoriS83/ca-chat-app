@@ -44,6 +44,9 @@ export type Notice =
   | 'secretUnchanged'
   | 'currentSecretWrong'
   | 'changeRejected'
+  | 'profileRejected'
+  | 'contactChangeRejected'
+  | 'contactChangeInvalid'
   | 'partnerIsSelf'
   | 'partnerNotFound'
   | 'conversationNotFound'
@@ -63,6 +66,9 @@ export type Operation =
   | 'applyReset'
   | 'completeReset'
   | 'changeSecret'
+  | 'editProfile'
+  | 'applyContactChange'
+  | 'confirmContactChange'
   | 'find'
   | 'send'
   | 'history';
@@ -92,6 +98,10 @@ export function noticeFor(operation: Operation, outcome: Outcome<unknown>): Noti
       return 'secretUnchanged';
     case 'current_secret_wrong':
       return 'currentSecretWrong';
+    case 'contact_invalid':
+      return 'contactInvalid';
+    case 'contact_change_invalid':
+      return 'contactChangeInvalid';
     case 'partner_is_self':
       return 'partnerIsSelf';
     case 'not_found':
@@ -119,6 +129,10 @@ function invalidInputNotice(operation: Operation): Notice {
       return 'loginRejected';
     case 'changeSecret':
       return 'changeRejected';
+    case 'editProfile':
+      return 'profileRejected';
+    case 'applyContactChange':
+      return 'contactChangeRejected';
     case 'send':
       return 'sendRejected';
     case 'history':
