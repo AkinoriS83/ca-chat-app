@@ -5,6 +5,7 @@
 
   import type { App } from '../chat/app';
   import type { DisplayLanguage } from '../chat/language';
+  import ConfirmContact from './ConfirmContact.svelte';
   import Home from './Home.svelte';
   import Register from './Register.svelte';
   import Reset from './Reset.svelte';
@@ -64,7 +65,9 @@
     <Register {app} {screen} {t} />
   {:else if screen.kind === 'reset'}
     <Reset {app} {screen} {t} />
-  {:else if screen.kind === 'home'}
+  {:else if screen.kind === 'confirmContact'}
+    <ConfirmContact {app} {screen} {t} />
+  {:else}
     <Home {app} {screen} {t} />
   {/if}
 </main>

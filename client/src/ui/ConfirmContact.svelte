@@ -1,0 +1,26 @@
+<script lang="ts">
+  // 連絡先の確認を完了する画面(AUTH-51)。案内が無効であれば(AUTH-57)、完了を受け付けず、やめる操作だけを受け付ける。
+  import type { App, ConfirmContactScreen } from '../chat/app';
+  import type { Texts } from './texts';
+
+  let { app, screen, t }: { app: App; screen: ConfirmContactScreen; t: Texts } = $props();
+</script>
+
+<section aria-labelledby="confirm-contact">
+  <h1 id="confirm-contact">{t.confirmContactHeading}</h1>
+  <!-- 連絡先が変わる利用者を、確かめられるように示す(AUTH-23)。新しい連絡先は、示さない。 -->
+  <p class="target">{t.confirmingContactOf(screen.me)}</p>
+  <button type="button" disabled={screen.busy || screen.invalid} onclick={() => app.confirmContactChange()}>
+    {t.confirmContactChange}
+  </button>
+  <button type="button" disabled={screen.busy} onclick={() => app.cancelContactChange()}>{t.cancel}</button>
+  {#if screen.notice !== null}
+    <p class="notice" role="alert">{t.notices[screen.notice]}</p>
+  {/if}
+</section>
+
+<style>
+  .target {
+    overflow-wrap: anywhere;
+  }
+</style>
