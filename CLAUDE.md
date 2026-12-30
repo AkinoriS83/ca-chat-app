@@ -14,8 +14,8 @@
 
 工程と、機能スライスが完了したときに、この節を更新します。書くのは、済んだ範囲、次に行うこと、保留している判断だけです。
 
-- **済んだ範囲**(2026-12-30 の時点): 企画書と、ユースケース記述(2要素認証を加えた改訂を含む。UC-37、D-14)。ウォーキングスケルトンと、フェーズ1の、登録とログイン(UC-01〜UC-03、UC-08)、多言語対応(UC-36、R-7)、秘密の再設定と変更(UC-04、UC-07)。どれも、仕様の工程から、動作検証、完了の処理までを終え、`main` へマージした。プロフィールの編集と連絡先の変更(UC-05、UC-06。ブランチ `feature/profile-contact-change`)は、仕様、ADR、詳細設計の工程を終え、実装とテストまで済んだ([検討書](docs/slices/profile-contact-change.md)、[詳細設計](docs/design/profile-contact-change.md)。ADRは、新たに起こさず、ADR-0004、ADR-0012、ADR-0013、ADR-0014 を直した)。残した文書は、[仕様](docs/spec.md)、ADR-0001〜0017(すべて active。フェーズ1の完了の処理で、frozen にする。[一覧](docs/adr/index.md))、[アーキテクチャ概要](docs/architecture.md)、[観察記録](docs/observations.md)、[取得する個人データの一覧](docs/personal-data.md)である。完了したスライスの、検討書と、詳細設計は、削除した(`git log -- docs/slices/ docs/design/` で読む)。`make check` が通る。
-- **次**: プロフィールの編集と連絡先の変更の、実装のレビュー(`/slice review implement`)と、動作検証。その後の、フェーズ1のスライスの、分け方と、順は、開発者が決める。
+- **済んだ範囲**(2026-12-30 の時点): 企画書と、ユースケース記述(2要素認証を加えた改訂を含む。UC-37、D-14)。ウォーキングスケルトンと、フェーズ1の、登録とログイン(UC-01〜UC-03、UC-08)、多言語対応(UC-36、R-7)、秘密の再設定と変更(UC-04、UC-07)。どれも、仕様の工程から、動作検証、完了の処理までを終え、`main` へマージした。プロフィールの編集と連絡先の変更(UC-05、UC-06。ブランチ `feature/profile-contact-change`)は、仕様、ADR、詳細設計、実装の工程(実装のレビューを含む)を終えた([検討書](docs/slices/profile-contact-change.md)、[詳細設計](docs/design/profile-contact-change.md)。ADRは、新たに起こさず、ADR-0004、ADR-0012、ADR-0013、ADR-0014 を直した)。残した文書は、[仕様](docs/spec.md)、ADR-0001〜0017(すべて active。フェーズ1の完了の処理で、frozen にする。[一覧](docs/adr/index.md))、[アーキテクチャ概要](docs/architecture.md)、[観察記録](docs/observations.md)、[取得する個人データの一覧](docs/personal-data.md)である。完了したスライスの、検討書と、詳細設計は、削除した(`git log -- docs/slices/ docs/design/` で読む)。`make check` が通る。
+- **次**: プロフィールの編集と連絡先の変更の、開発者による動作検証(検討書「動作検証の手順」)。続けて、完了の処理(`/slice finish`)。その後の、フェーズ1のスライスの、分け方と、順は、開発者が決める。
 - **保留している判断**: なし。
 
 ## 文書
