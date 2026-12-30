@@ -120,7 +120,7 @@ func TestLoginReplacesSession(t *testing.T) {
 	for _, u := range []user{otherDevice, e.bob} {
 		wantOK(t, e.do("GET", "/api/session", u, ""), u.profile(t))
 	}
-	sent := e.mustSendTo(asBob, e.alice.handle, "別の端末へ")
+	sent := e.mustSendTo(asBob, e.alice, "別の端末へ")
 	if got := receive(t, otherStream); got != sent {
 		t.Errorf("別の端末に、届かない: %+v", got)
 	}
@@ -138,7 +138,7 @@ func TestLogout(t *testing.T) {
 	if got := header.Get("Set-Cookie"); !strings.HasPrefix(got, sessionCookie+"=;") || !strings.Contains(got, "Expires=Thu, 01 Jan 1970") {
 		t.Errorf("Cookie を、消していない: %s", got)
 	}
-	sent := e.mustSendTo(e.bob, e.alice.handle, "ログアウトの後")
+	sent := e.mustSendTo(e.bob, e.alice, "ログアウトの後")
 	wantSessionEnded(t, stream)
 	if got := receive(t, otherStream); got != sent {
 		t.Errorf("別の端末に、届かない: %+v", got)

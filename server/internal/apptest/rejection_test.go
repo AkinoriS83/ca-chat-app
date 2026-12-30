@@ -11,7 +11,7 @@ import (
 // AUTH-02、AUTH-03: 有効なログイン状態を伴わない、どの場合も、どの操作でも、ほかの判定より先に、同じ応答で拒否する。
 func TestLoginRequired(t *testing.T) {
 	e := newChatEnv(t)
-	conv := e.mustSendTo(e.alice, e.bob.handle, "成立させる").ConversationID
+	conv := e.mustSendTo(e.alice, e.bob, "成立させる").ConversationID
 	loggedOut := e.login(e.alice)
 	wantOK(t, e.do("DELETE", "/api/session", loggedOut, ""), `{}`)
 
@@ -29,8 +29,8 @@ func TestLoginRequired(t *testing.T) {
 			"ログイン状態を確かめる":   e.do("GET", "/api/session", actor, ""),
 			"会話を求める":        e.do("GET", "/api/conversations?partner="+e.bob.handle, actor, ""),
 			"会話を求める(居ない相手)": e.do("GET", "/api/conversations?partner=x", actor, ""),
-			"送信":            e.sendTo(actor, e.bob.handle, newUUID(t), "本文"),
-			"送信(本文が空)":      e.sendTo(actor, e.bob.handle, newUUID(t), ""),
+			"送信":            e.sendTo(actor, e.bob, newUUID(t), "本文"),
+			"送信(本文が空)":      e.sendTo(actor, e.bob, newUUID(t), ""),
 			"送信(形の誤り)":      e.do("POST", "/api/messages", actor, `{}`),
 			"送信(存在しない会話)":   e.sendIn(actor, newUUID(t), newUUID(t), "本文"),
 			"履歴":            e.do("GET", "/api/conversations/"+conv+"/messages", actor, ""),
@@ -114,7 +114,7 @@ func TestBodyValidation(t *testing.T) {
 	}
 	for _, c := range rejected {
 		t.Run(c.name, func(t *testing.T) {
-			wantError(t, e.sendTo(e.alice, e.bob.handle, newUUID(t), c.body), http.StatusUnprocessableEntity, c.code)
+			wantError(t, e.sendTo(e.alice, e.bob, newUUID(t), c.body), http.StatusUnprocessableEntity, c.code)
 		})
 	}
 	// MSG-01: 正しくない並びは、JSON の文字列として表せないため、本体を、直接書く。
@@ -142,7 +142,7 @@ func TestBodyValidation(t *testing.T) {
 	}
 	for name, body := range accepted {
 		t.Run(name, func(t *testing.T) {
-			if got := e.mustSendTo(e.alice, e.bob.handle, body); got.Body != body {
+			if got := e.mustSendTo(e.alice, e.bob, body); got.Body != body {
 				t.Errorf("本文が、受け取った通りでない: 長さ %d", len(got.Body))
 			}
 		})
@@ -168,25 +168,28 @@ func TestSendShapeAndOrder(t *testing.T) {
 	e := newChatEnv(t)
 	stranger := newHandle(t)
 	sendID := newUUID(t)
-	sent := mustMessage(t, e.sendTo(e.alice, e.bob.handle, sendID, "成立させる"))
+	sent := mustMessage(t, e.sendTo(e.alice, e.bob, sendID, "成立させる"))
 	conv := sent.ConversationID
 	quote := func(s string) string { return `"` + s + `"` }
 
 	invalid := map[string]string{
-		"会話と相手の、両方を指定":    `{"conversationId":` + quote(conv) + `,"partner":` + quote(e.bob.handle) + `,"sendId":` + quote(newUUID(t)) + `,"body":"a"}`,
+		"会話と相手の、両方を指定":    `{"conversationId":` + quote(conv) + `,"partner":` + quote(e.bob.handle) + `,"partnerId":` + quote(e.bob.id) + `,"sendId":` + quote(newUUID(t)) + `,"body":"a"}`,
 		"会話も相手も、指定していない":  `{"sendId":` + quote(newUUID(t)) + `,"body":"a"}`,
-		"本文がない":           `{"partner":` + quote(e.bob.handle) + `,"sendId":` + quote(newUUID(t)) + `}`,
-		"本文が null":        `{"partner":` + quote(e.bob.handle) + `,"sendId":` + quote(newUUID(t)) + `,"body":null}`,
-		"送信の識別子がない":       `{"partner":` + quote(e.bob.handle) + `,"body":"a"}`,
-		"送信の識別子の形式が正しくない": `{"partner":` + quote(e.bob.handle) + `,"sendId":"not-a-uuid","body":"a"}`,
-		"送信の識別子が大文字":      `{"partner":` + quote(e.bob.handle) + `,"sendId":` + quote(strings.ToUpper(newUUID(t))) + `,"body":"a"}`,
-		"送信の識別子が空":        `{"partner":` + quote(e.bob.handle) + `,"sendId":"","body":"a"}`,
+		"相手を識別する値がない":     `{"partner":` + quote(e.bob.handle) + `,"sendId":` + quote(newUUID(t)) + `,"body":"a"}`,
+		"相手の識別名がない":       `{"partnerId":` + quote(e.bob.id) + `,"sendId":` + quote(newUUID(t)) + `,"body":"a"}`,
+		"会話と、相手を識別する値を指定": `{"conversationId":` + quote(conv) + `,"partnerId":` + quote(e.bob.id) + `,"sendId":` + quote(newUUID(t)) + `,"body":"a"}`,
+		"本文がない":           `{"partner":` + quote(e.bob.handle) + `,"partnerId":` + quote(e.bob.id) + `,"sendId":` + quote(newUUID(t)) + `}`,
+		"本文が null":        `{"partner":` + quote(e.bob.handle) + `,"partnerId":` + quote(e.bob.id) + `,"sendId":` + quote(newUUID(t)) + `,"body":null}`,
+		"送信の識別子がない":       `{"partner":` + quote(e.bob.handle) + `,"partnerId":` + quote(e.bob.id) + `,"body":"a"}`,
+		"送信の識別子の形式が正しくない": `{"partner":` + quote(e.bob.handle) + `,"partnerId":` + quote(e.bob.id) + `,"sendId":"not-a-uuid","body":"a"}`,
+		"送信の識別子が大文字":      `{"partner":` + quote(e.bob.handle) + `,"partnerId":` + quote(e.bob.id) + `,"sendId":` + quote(strings.ToUpper(newUUID(t))) + `,"body":"a"}`,
+		"送信の識別子が空":        `{"partner":` + quote(e.bob.handle) + `,"partnerId":` + quote(e.bob.id) + `,"sendId":"","body":"a"}`,
 		"何も指定していない":       `{}`,
 		// MSG-10 は、MSG-11、MSG-12 より先である。
-		"形の誤りと、相手が自分自身":   `{"partner":` + quote(e.alice.handle) + `,"body":"a"}`,
-		"形の誤りと、居ない相手":     `{"partner":` + quote(stranger) + `,"body":"a"}`,
+		"形の誤りと、相手が自分自身":   `{"partner":` + quote(e.alice.handle) + `,"partnerId":` + quote(e.alice.id) + `,"body":"a"}`,
+		"形の誤りと、居ない相手":     `{"partner":` + quote(stranger) + `,"partnerId":` + quote(newUUID(t)) + `,"body":"a"}`,
 		"形の誤りと、存在しない会話":   `{"conversationId":` + quote(newUUID(t)) + `,"body":"a"}`,
-		"両方を指定し、会話が存在しない": `{"conversationId":"x","partner":` + quote(e.bob.handle) + `,"sendId":` + quote(newUUID(t)) + `,"body":"a"}`,
+		"両方を指定し、会話が存在しない": `{"conversationId":"x","partner":` + quote(e.bob.handle) + `,"partnerId":` + quote(e.bob.id) + `,"sendId":` + quote(newUUID(t)) + `,"body":"a"}`,
 	}
 	for name, body := range invalid {
 		t.Run(name, func(t *testing.T) {
@@ -200,11 +203,11 @@ func TestSendShapeAndOrder(t *testing.T) {
 		http.StatusUnprocessableEntity, "body_invalid_char")
 
 	// MSG-11: 相手が、自分自身である。MSG-12(居ない相手)より先に当たるのは、自分自身が、居る利用者であるためである。
-	wantError(t, e.sendTo(e.alice, e.alice.handle, newUUID(t), "a"), http.StatusUnprocessableEntity, "partner_is_self")
+	wantError(t, e.sendTo(e.alice, e.alice, newUUID(t), "a"), http.StatusUnprocessableEntity, "partner_is_self")
 
 	// MSG-11、MSG-12 は、重複より先である。保管済みの送信の識別子を添えても、完了を示さない。
-	wantError(t, e.sendTo(e.alice, e.alice.handle, sendID, "a"), http.StatusUnprocessableEntity, "partner_is_self")
-	wantError(t, e.sendTo(e.alice, stranger, sendID, "a"), http.StatusNotFound, "not_found")
+	wantError(t, e.sendTo(e.alice, e.alice, sendID, "a"), http.StatusUnprocessableEntity, "partner_is_self")
+	wantError(t, e.sendTo(e.alice, user{handle: stranger, id: newUUID(t)}, sendID, "a"), http.StatusNotFound, "not_found")
 	wantError(t, e.sendIn(e.alice, newUUID(t), sendID, "a"), http.StatusNotFound, "not_found")
 
 	// 拒否した送信は、保管していない。
@@ -218,17 +221,21 @@ func TestNotFoundResponsesAreIdentical(t *testing.T) {
 	e := newChatEnv(t)
 	stranger := newHandle(t)
 	// bob と carol の会話。alice は、参加者でない。
-	others := e.mustSendTo(e.bob, e.carol.handle, "alice の参加していない会話").ConversationID
+	others := e.mustSendTo(e.bob, e.carol, "alice の参加していない会話").ConversationID
 	// alice の会話の識別子を、大文字にしたもの(形式が正しくない)。
-	own := e.mustSendTo(e.alice, e.bob.handle, "alice の会話").ConversationID
+	own := e.mustSendTo(e.alice, e.bob, "alice の会話").ConversationID
 
 	responses := map[string]response{
 		"送信: 存在しない会話":       e.sendIn(e.alice, newUUID(t), newUUID(t), "本文"),
 		"送信: 参加していない会話":     e.sendIn(e.alice, others, newUUID(t), "本文"),
 		"送信: 形式が正しくない":      e.sendIn(e.alice, "not-a-uuid", newUUID(t), "本文"),
 		"送信: 大文字の識別子":       e.sendIn(e.alice, strings.ToUpper(own), newUUID(t), "本文"),
-		"送信: 利用者を識別する値の相手":  e.sendTo(e.alice, e.bob.id, newUUID(t), "本文"),
-		"送信: 居ない相手":         e.sendTo(e.alice, stranger, newUUID(t), "本文"),
+		"送信: 利用者を識別する値の相手":  e.sendTo(e.alice, user{handle: e.bob.id, id: e.bob.id}, newUUID(t), "本文"),
+		"送信: 識別名と値が、別の利用者":  e.sendTo(e.alice, user{handle: e.bob.handle, id: e.carol.id}, newUUID(t), "本文"),
+		"送信: 識別名だけが、自分自身":   e.sendTo(e.alice, user{handle: e.alice.handle, id: e.bob.id}, newUUID(t), "本文"),
+		"送信: 値だけが、自分自身":     e.sendTo(e.alice, user{handle: e.bob.handle, id: e.alice.id}, newUUID(t), "本文"),
+		"送信: 値の形式が正しくない":    e.sendTo(e.alice, user{handle: e.bob.handle, id: "x"}, newUUID(t), "本文"),
+		"送信: 居ない相手":         e.sendTo(e.alice, user{handle: stranger, id: newUUID(t)}, newUUID(t), "本文"),
 		"履歴: 存在しない会話":       e.do("GET", "/api/conversations/"+newUUID(t)+"/messages", e.alice, ""),
 		"履歴: 参加していない会話":     e.do("GET", "/api/conversations/"+others+"/messages", e.alice, ""),
 		"履歴: 形式が正しくない":      e.do("GET", "/api/conversations/not-a-uuid/messages", e.alice, ""),
@@ -256,12 +263,12 @@ func TestNotFoundResponsesAreIdentical(t *testing.T) {
 func TestLogs(t *testing.T) {
 	e := newChatEnv(t)
 	const secret = "記録に書かない本文"
-	others := e.mustSendTo(e.bob, e.carol.handle, secret).ConversationID
+	others := e.mustSendTo(e.bob, e.carol, secret).ConversationID
 	e.log.reset()
 
 	// 記録しない拒否。
-	wantError(t, e.sendTo(e.alice, e.bob.handle, newUUID(t), secret+strings.Repeat("a", 2001)), http.StatusUnprocessableEntity, "body_too_long")
-	wantError(t, e.sendTo(e.alice, newHandle(t), newUUID(t), secret), http.StatusNotFound, "not_found")
+	wantError(t, e.sendTo(e.alice, e.bob, newUUID(t), secret+strings.Repeat("a", 2001)), http.StatusUnprocessableEntity, "body_too_long")
+	wantError(t, e.sendTo(e.alice, user{handle: newHandle(t), id: newUUID(t)}, newUUID(t), secret), http.StatusNotFound, "not_found")
 	wantError(t, e.do("POST", "/api/messages", e.alice, `{"body":"`+secret), http.StatusBadRequest, "unreadable")
 	wantError(t, e.do("POST", "/api/messages", e.alice, `{"body":"`+secret+`\ud800"}`), http.StatusUnprocessableEntity, "body_invalid_char")
 	if got := e.log.String(); got != "" {
@@ -269,7 +276,7 @@ func TestLogs(t *testing.T) {
 	}
 
 	// 記録する出来事。1件が、1行である。
-	wantError(t, e.sendTo(nobody.with(e.alice.token+"0"), e.bob.handle, newUUID(t), secret), http.StatusUnauthorized, "login_required")
+	wantError(t, e.sendTo(nobody.with(e.alice.token+"0"), e.bob, newUUID(t), secret), http.StatusUnauthorized, "login_required")
 	wantError(t, e.sendIn(e.alice, others, newUUID(t), secret), http.StatusNotFound, "not_found")
 	wantError(t, e.do("GET", "/api/conversations/"+others+"/messages", e.alice, ""), http.StatusNotFound, "not_found")
 	wantError(t, e.loginWith(nobody, e.alice.contact, testSecret+"違う"), http.StatusUnauthorized, "login_failed")
@@ -279,7 +286,7 @@ func TestLogs(t *testing.T) {
 	if err := e.store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	wantError(t, e.sendTo(e.alice, e.bob.handle, newUUID(t), secret), http.StatusInternalServerError, "internal")
+	wantError(t, e.sendTo(e.alice, e.bob, newUUID(t), secret), http.StatusInternalServerError, "internal")
 	wantError(t, e.loginWith(nobody, e.alice.contact, testSecret), http.StatusInternalServerError, "internal")
 
 	log := e.log.String()

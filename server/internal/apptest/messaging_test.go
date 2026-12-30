@@ -29,7 +29,7 @@ func TestSendAndReadHistory(t *testing.T) {
 	// 相手を指定する形。本文は、受け取った通りに保管する(揃えない)。
 	const body = "  こんにちは\n\t😀  \n"
 	before := time.Now().UTC().Truncate(time.Millisecond)
-	first := e.mustSendTo(e.alice, e.bob.handle, body)
+	first := e.mustSendTo(e.alice, e.bob, body)
 	after := time.Now().UTC()
 	if first.Position != 1 || first.SenderID != e.alice.id || first.Body != body {
 		t.Errorf("完了の応答が違う: %+v", first)
@@ -62,7 +62,7 @@ func TestSendAndReadHistory(t *testing.T) {
 		t.Errorf("会話を指定する送信の応答が違う: %+v", second)
 	}
 	// MSG-06: 成立している相手への、相手を指定する送信は、その会話へのメッセージとして扱う。
-	third := e.mustSendTo(e.bob, e.alice.handle, "相手を指定した、2通目")
+	third := e.mustSendTo(e.bob, e.alice, "相手を指定した、2通目")
 	if third.ConversationID != conv || third.Position != 3 {
 		t.Errorf("成立している相手への送信の応答が違う: %+v", third)
 	}
@@ -89,7 +89,7 @@ func TestDeliveryRecipients(t *testing.T) {
 	bob := e.stream(e.bob)
 	carol := e.stream(e.carol)
 
-	sent := e.mustSendTo(e.alice, e.bob.handle, "alice から bob へ")
+	sent := e.mustSendTo(e.alice, e.bob, "alice から bob へ")
 	for name, conn := range map[string]*websocket.Conn{"送信者の接続": alice1, "送信者の、別の接続": alice2, "相手の接続": bob} {
 		// 届ける内容は、参加者の2人と、完了の応答と同じメッセージである。
 		got := receiveDelivery(t, conn)
@@ -102,7 +102,7 @@ func TestDeliveryRecipients(t *testing.T) {
 	}
 
 	// 参加者でない carol には、届いていない。carol が次に受け取るのは、carol が参加する会話のメッセージである。
-	toCarol := e.mustSendTo(e.bob, e.carol.handle, "bob から carol へ")
+	toCarol := e.mustSendTo(e.bob, e.carol, "bob から carol へ")
 	if got := receive(t, carol); got != toCarol {
 		t.Errorf("参加者でない利用者の接続に、届いた: %+v", got)
 	}
@@ -125,7 +125,7 @@ func TestSameSend(t *testing.T) {
 	alice := e.stream(e.alice)
 	sendID := newUUID(t)
 
-	first := e.sendTo(e.alice, e.bob.handle, sendID, "最初の本文")
+	first := e.sendTo(e.alice, e.bob, sendID, "最初の本文")
 	sent := mustMessage(t, first)
 	if got := receive(t, alice); got != sent {
 		t.Fatalf("配信の内容が違う: %+v", got)
@@ -133,10 +133,10 @@ func TestSameSend(t *testing.T) {
 
 	// 同じ本文。変えた本文。会話を指定する形。別の相手。どれも、最初のメッセージの完了を、同じ応答で示す。
 	for name, resp := range map[string]response{
-		"同じ本文の送り直し": e.sendTo(e.alice, e.bob.handle, sendID, "最初の本文"),
-		"本文を変えた送信":  e.sendTo(e.alice, e.bob.handle, sendID, "変えた本文"),
+		"同じ本文の送り直し": e.sendTo(e.alice, e.bob, sendID, "最初の本文"),
+		"本文を変えた送信":  e.sendTo(e.alice, e.bob, sendID, "変えた本文"),
 		"会話を指定する形":  e.sendIn(e.alice, sent.ConversationID, sendID, "変えた本文"),
-		"別の相手への送信":  e.sendTo(e.alice, e.carol.handle, sendID, "別の相手"),
+		"別の相手への送信":  e.sendTo(e.alice, e.carol, sendID, "別の相手"),
 	} {
 		if resp != first {
 			t.Errorf("%sの応答が、最初の完了と違う: %d %s", name, resp.status, resp.body)
@@ -148,8 +148,8 @@ func TestSameSend(t *testing.T) {
 	}
 
 	// 同じ送信者の、新しい送信の識別子は、別の送信である。送信者が異なれば、同じ送信の識別子でも、別の送信である。
-	second := e.mustSendTo(e.alice, e.bob.handle, "2通目")
-	byBob := mustMessage(t, e.sendTo(e.bob, e.alice.handle, sendID, "bob の送信"))
+	second := e.mustSendTo(e.alice, e.bob, "2通目")
+	byBob := mustMessage(t, e.sendTo(e.bob, e.alice, sendID, "bob の送信"))
 	if second.Position != 2 || byBob.Position != 3 {
 		t.Errorf("別の送信の順序が違う: %d、%d", second.Position, byBob.Position)
 	}
@@ -177,7 +177,7 @@ func TestConcurrentSameSend(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			responses[i] = e.sendTo(e.alice, e.bob.handle, sendID, "同時の、同じ送信")
+			responses[i] = e.sendTo(e.alice, e.bob, sendID, "同時の、同じ送信")
 		}()
 	}
 	wg.Wait()
@@ -194,7 +194,7 @@ func TestConcurrentSameSend(t *testing.T) {
 	if got := receive(t, bob); got != sent {
 		t.Errorf("配信の内容が違う: %+v", got)
 	}
-	next := e.mustSendTo(e.alice, e.bob.handle, "次の送信")
+	next := e.mustSendTo(e.alice, e.bob, "次の送信")
 	if got := receive(t, bob); got != next {
 		t.Errorf("同じ送信を、2回以上、配信した: %+v", got)
 	}
@@ -206,8 +206,8 @@ func TestConcurrentFirstMessages(t *testing.T) {
 	var fromAlice, fromBob response
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); fromAlice = e.sendTo(e.alice, e.bob.handle, newUUID(t), "alice から") }()
-	go func() { defer wg.Done(); fromBob = e.sendTo(e.bob, e.alice.handle, newUUID(t), "bob から") }()
+	go func() { defer wg.Done(); fromAlice = e.sendTo(e.alice, e.bob, newUUID(t), "alice から") }()
+	go func() { defer wg.Done(); fromBob = e.sendTo(e.bob, e.alice, newUUID(t), "bob から") }()
 	wg.Wait()
 
 	a, b := mustMessage(t, fromAlice), mustMessage(t, fromBob)
@@ -228,7 +228,7 @@ func TestConcurrentFirstMessages(t *testing.T) {
 // 新しい側の50件と、残っていることを示し、次の応答が、最も古い1件と、残っていないことを示す。
 func TestHistoryPages(t *testing.T) {
 	e := newChatEnv(t)
-	conv := e.mustSendTo(e.alice, e.bob.handle, "1件目").ConversationID
+	conv := e.mustSendTo(e.alice, e.bob, "1件目").ConversationID
 	for i := 2; i <= 50; i++ {
 		e.mustSendIn(e.bob, conv, strconv.Itoa(i)+"件目")
 	}

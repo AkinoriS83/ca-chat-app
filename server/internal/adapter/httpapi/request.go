@@ -31,8 +31,10 @@ type sendMessageJSON struct {
 	ConversationID *string `json:"conversationId"`
 	// Partner は、相手の識別名。
 	Partner *string `json:"partner"`
-	SendID  *string `json:"sendId"`
-	Body    *string `json:"body"`
+	// PartnerID は、相手を識別する値。
+	PartnerID *string `json:"partnerId"`
+	SendID    *string `json:"sendId"`
+	Body      *string `json:"body"`
 }
 
 // loginJSON は、ログインの本体。値が null の項目と、ない項目は、nil になる。

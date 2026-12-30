@@ -111,7 +111,7 @@ func TestReset(t *testing.T) {
 	}
 	wantError(t, e.completeReset(reset, testSecret), http.StatusUnprocessableEntity, "reset_invalid")
 
-	sent := e.mustSendTo(e.carol, e.bob.handle, "ほかの利用者へ")
+	sent := e.mustSendTo(e.carol, e.bob, "ほかの利用者へ")
 	if got := receive(t, bobStream); got != sent {
 		t.Errorf("ほかの利用者の接続が、変わった: %+v", got)
 	}
@@ -179,7 +179,7 @@ func TestChangeSecret(t *testing.T) {
 	wantSessionEnded(t, otherStream)
 	wantError(t, e.do("GET", "/api/session", other, ""), http.StatusUnauthorized, "login_required")
 	wantOK(t, e.do("GET", "/api/session", e.alice, ""), e.alice.profile(t))
-	sent := e.mustSendTo(e.bob, e.alice.handle, "変更の後")
+	sent := e.mustSendTo(e.bob, e.alice, "変更の後")
 	if got := receive(t, own); got != sent {
 		t.Errorf("操作した端末に、届かない: %+v", got)
 	}
