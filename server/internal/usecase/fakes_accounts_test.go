@@ -31,6 +31,18 @@ type fakeAccounts struct {
 	users        []account
 	applications map[domain.TokenHash]domain.Application
 
+	// resets は、再設定の申し込み。Contact は、引く時に、利用者から入れる。
+	resets map[domain.TokenHash]domain.ResetApplication
+	// sessions は、秘密を置き換える操作が、ログイン状態を除く先。
+	sessions *fakeSessions
+	// stale は、秘密を置き換える操作が、置き換えずに、SecretStale を返す、残りの回数。onStale は、その度に呼ぶ。nil でもよい。
+	stale   int
+	onStale func()
+	// replaceResult は、秘密を置き換える操作の結果。nil の場合は、置き換える。
+	replaceResult *outport.SecretReplacement
+	// replacing は、秘密を置き換える操作に渡された、判定に使った値。
+	replacing []domain.StoredSecret
+
 	// result は、CompleteRegistration の結果。ゼロ値の場合は、利用者を作る。
 	result *outport.RegistrationResult
 
@@ -120,6 +132,102 @@ func (f *fakeAccounts) DeleteExpiredApplications(_ context.Context, now time.Tim
 	return f.called("DeleteExpiredApplications")
 }
 
+func (f *fakeAccounts) FindSecretByID(_ context.Context, id domain.UserID) (domain.StoredSecret, bool, error) {
+	if err := f.called("FindSecretByID"); err != nil {
+		return domain.StoredSecret{}, false, err
+	}
+	if a := f.find(id); a != nil {
+		return a.secret, true, nil
+	}
+	return domain.StoredSecret{}, false, nil
+}
+
+func (f *fakeAccounts) find(id domain.UserID) *account {
+	for i := range f.users {
+		if f.users[i].user.ID == id {
+			return &f.users[i]
+		}
+	}
+	return nil
+}
+
+func (f *fakeAccounts) SaveResetApplication(_ context.Context, user domain.UserID, token domain.TokenHash, expiresAt time.Time) error {
+	if err := f.called("SaveResetApplication"); err != nil {
+		return err
+	}
+	for hash, reset := range f.resets {
+		if reset.User == user {
+			delete(f.resets, hash)
+		}
+	}
+	f.resets[token] = domain.ResetApplication{User: user, ExpiresAt: expiresAt}
+	return nil
+}
+
+func (f *fakeAccounts) FindResetApplication(_ context.Context, token domain.TokenHash) (domain.ResetApplication, domain.StoredSecret, bool, error) {
+	if err := f.called("FindResetApplication"); err != nil {
+		return domain.ResetApplication{}, domain.StoredSecret{}, false, err
+	}
+	reset, found := f.resets[token]
+	if !found {
+		return domain.ResetApplication{}, domain.StoredSecret{}, false, nil
+	}
+	a := f.find(reset.User)
+	reset.Contact = domain.RestoreContact(a.contact)
+	return reset, a.secret, true, nil
+}
+
+func (f *fakeAccounts) CompleteReset(_ context.Context, token domain.TokenHash, expected, replacement domain.StoredSecret) (outport.SecretReplacement, error) {
+	return f.replaceSecret("CompleteReset", expected, func() outport.SecretReplacement {
+		reset, found := f.resets[token]
+		if !found {
+			return outport.SecretReplacement{Result: outport.SecretTargetGone}
+		}
+		a := f.find(reset.User)
+		if a.secret != expected {
+			return outport.SecretReplacement{Result: outport.SecretStale}
+		}
+		a.secret = replacement
+		delete(f.resets, token)
+		return outport.SecretReplacement{Result: outport.SecretReplaced, Removed: f.sessions.removeOf(reset.User, nil)}
+	})
+}
+
+func (f *fakeAccounts) ChangeSecret(_ context.Context, user domain.UserID, keep domain.SessionID, expected, replacement domain.StoredSecret) (outport.SecretReplacement, error) {
+	return f.replaceSecret("ChangeSecret", expected, func() outport.SecretReplacement {
+		a := f.find(user)
+		if a.secret != expected {
+			return outport.SecretReplacement{Result: outport.SecretStale}
+		}
+		a.secret = replacement
+		return outport.SecretReplacement{Result: outport.SecretReplaced, Removed: f.sessions.removeOf(user, &keep)}
+	})
+}
+
+// replaceSecret は、秘密を置き換える操作に、共通の部分。返す結果が指定されていれば、置き換えずに、それを返す。
+func (f *fakeAccounts) replaceSecret(name string, expected domain.StoredSecret, replace func() outport.SecretReplacement) (outport.SecretReplacement, error) {
+	if err := f.called(name); err != nil {
+		return outport.SecretReplacement{}, err
+	}
+	f.replacing = append(f.replacing, expected)
+	if f.stale > 0 {
+		f.stale--
+		if f.onStale != nil {
+			f.onStale()
+		}
+		return outport.SecretReplacement{Result: outport.SecretStale}, nil
+	}
+	if f.replaceResult != nil {
+		return *f.replaceResult, nil
+	}
+	return replace(), nil
+}
+
+func (f *fakeAccounts) DeleteExpiredResetApplications(_ context.Context, now time.Time) error {
+	f.deletedAt = append(f.deletedAt, now)
+	return f.called("DeleteExpiredResetApplications")
+}
+
 // fakeSessions は、出力ポート Sessions の、偽の実装。
 type fakeSessions struct {
 	events *[]string
@@ -129,6 +237,11 @@ type fakeSessions struct {
 	sessions  map[domain.TokenHash]domain.Session
 	created   int
 	deletedAt []time.Time
+
+	// stale は、ReplaceSession が、秘密が変わっていたとして、作らないこと。
+	stale bool
+	// expected は、ReplaceSession に渡された、照合に使った秘密。
+	expected []domain.StoredSecret
 }
 
 func (f *fakeSessions) called(name string) error {
@@ -154,11 +267,29 @@ func (f *fakeSessions) remove(id domain.SessionID) {
 	}
 }
 
-func (f *fakeSessions) ReplaceSession(_ context.Context, old *domain.SessionID, token domain.TokenHash, user domain.UserID, expiresAt time.Time) (domain.Session, error) {
+// removeOf は、keep を除く、利用者のログイン状態を除き、その識別子を返す。
+func (f *fakeSessions) removeOf(user domain.UserID, keep *domain.SessionID) []domain.SessionID {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var removed []domain.SessionID
+	for hash, session := range f.sessions {
+		if session.User == user && (keep == nil || session.ID != *keep) {
+			delete(f.sessions, hash)
+			removed = append(removed, session.ID)
+		}
+	}
+	return removed
+}
+
+func (f *fakeSessions) ReplaceSession(_ context.Context, old *domain.SessionID, token domain.TokenHash, user domain.UserID, expected domain.StoredSecret, expiresAt time.Time) (domain.Session, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.called("ReplaceSession"); err != nil {
-		return domain.Session{}, err
+		return domain.Session{}, false, err
+	}
+	f.expected = append(f.expected, expected)
+	if f.stale {
+		return domain.Session{}, false, nil
 	}
 	if old != nil {
 		f.remove(*old)
@@ -166,7 +297,7 @@ func (f *fakeSessions) ReplaceSession(_ context.Context, old *domain.SessionID, 
 	f.created++
 	session := domain.Session{ID: domain.RestoreSessionID("new-" + strconv.Itoa(f.created)), User: user, ExpiresAt: expiresAt}
 	f.sessions[token] = session
-	return session, nil
+	return session, true, nil
 }
 
 func (f *fakeSessions) DeleteSession(_ context.Context, id domain.SessionID) error {
@@ -222,6 +353,8 @@ type fakeNotifier struct {
 	events *[]string
 	err    error
 	sent   []notice
+	// hold は、切り離した処理での送信を、閉じるまで、待たせる。nil の場合は、待たせない。
+	hold chan struct{}
 }
 
 func (f *fakeNotifier) SendConfirmation(_ context.Context, sentAt time.Time, to domain.Contact, lang domain.Language, link string, expiresAt time.Time) error {
@@ -233,6 +366,27 @@ func (f *fakeNotifier) SendConfirmation(_ context.Context, sentAt time.Time, to 
 func (f *fakeNotifier) SendAlreadyRegistered(_ context.Context, sentAt time.Time, to domain.Contact, lang domain.Language) error {
 	*f.events = append(*f.events, "SendAlreadyRegistered")
 	f.sent = append(f.sent, notice{kind: "登録済み", to: to.String(), lang: lang, sentAt: sentAt})
+	return f.err
+}
+
+func (f *fakeNotifier) SendReset(ctx context.Context, sentAt time.Time, to domain.Contact, lang domain.Language, link string, expiresAt time.Time) error {
+	return f.detached(ctx, "SendReset", notice{kind: "再設定", to: to.String(), lang: lang, link: link, sentAt: sentAt, expiresAt: expiresAt})
+}
+
+func (f *fakeNotifier) SendResetCompleted(ctx context.Context, sentAt time.Time, to domain.Contact, lang domain.Language) error {
+	return f.detached(ctx, "SendResetCompleted", notice{kind: "再設定の完了", to: to.String(), lang: lang, sentAt: sentAt})
+}
+
+// detached は、切り離した処理から呼ばれる送信。文脈が終わっていれば、成果物と同じく、送らずに、失敗する。
+func (f *fakeNotifier) detached(ctx context.Context, name string, n notice) error {
+	if f.hold != nil {
+		<-f.hold
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	*f.events = append(*f.events, name)
+	f.sent = append(f.sent, n)
 	return f.err
 }
 

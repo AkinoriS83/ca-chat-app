@@ -40,7 +40,15 @@ type fakeNotifier struct {
 
 var _ outport.Notifier = (*fakeNotifier)(nil)
 
-// notice は、送られた案内。登録済みの案内では、行き先が、空である。
+func (f *fakeNotifier) SendReset(_ context.Context, _ time.Time, to domain.Contact, lang domain.Language, link string, expiresAt time.Time) error {
+	return f.add(to, notice{lang: lang, link: link, expiresAt: expiresAt})
+}
+
+func (f *fakeNotifier) SendResetCompleted(_ context.Context, _ time.Time, to domain.Contact, lang domain.Language) error {
+	return f.add(to, notice{lang: lang})
+}
+
+// notice は、送られた案内。登録済みの案内と、再設定の完了の案内では、行き先が、空である。
 type notice struct {
 	lang      domain.Language
 	link      string

@@ -46,7 +46,7 @@ func level(kind outport.EventKind) slog.Level {
 	switch kind {
 	case outport.EventFailure:
 		return slog.LevelError
-	case outport.EventLoginSucceeded:
+	case outport.EventLoginSucceeded, outport.EventSecretReset, outport.EventSecretChanged:
 		return slog.LevelInfo
 	default:
 		return slog.LevelWarn

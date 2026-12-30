@@ -76,11 +76,16 @@ func (d *DB) QueryRow(ctx context.Context, query statement, args ...any) Row {
 }
 
 // Query は、複数の行を、行ごとに、each に渡し、読み終えて、閉じてから、戻る。each が、エラーを返した場合は、そこで、やめる。
-func (d *DB) Query(ctx context.Context, each func(scan func(dest ...any) error) error, query statement, args ...any) (err error) {
+func (d *DB) Query(ctx context.Context, each func(scan func(dest ...any) error) error, query statement, args ...any) error {
 	rows, err := d.db.QueryContext(ctx, string(query), args...)
 	if err != nil {
 		return err
 	}
+	return readRows(rows, each)
+}
+
+// readRows は、行ごとに、each に渡し、閉じてから、戻る。
+func readRows(rows *sql.Rows, each func(scan func(dest ...any) error) error) (err error) {
 	defer func() {
 		if cerr := rows.Close(); cerr != nil && err == nil {
 			err = cerr
@@ -134,4 +139,13 @@ func (t *Tx) Exec(ctx context.Context, query statement, args ...any) (affected i
 // QueryRow は、1行を読む。読むのは、戻り値の Scan を呼んだ時点である。
 func (t *Tx) QueryRow(ctx context.Context, query statement, args ...any) Row {
 	return Row{row: t.tx.QueryRowContext(ctx, string(query), args...)}
+}
+
+// Query は、複数の行を、DB.Query と同じ形で読む。読み終えて、閉じてから、戻るため、続けて、次の文を発行できる。
+func (t *Tx) Query(ctx context.Context, each func(scan func(dest ...any) error) error, query statement, args ...any) error {
+	rows, err := t.tx.QueryContext(ctx, string(query), args...)
+	if err != nil {
+		return err
+	}
+	return readRows(rows, each)
 }

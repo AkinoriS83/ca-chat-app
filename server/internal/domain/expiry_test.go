@@ -5,10 +5,11 @@ import (
 	"time"
 )
 
-// 申し込みと、ログイン状態は、期限より前である間だけ、有効である。期限ちょうどは、過ぎたものとする(AUTH-10、AUTH-24)。
+// 申し込みと、ログイン状態は、期限より前である間だけ、有効である。期限ちょうどは、過ぎたものとする(AUTH-10、AUTH-24、AUTH-29)。
 func TestExpiredAt(t *testing.T) {
 	expires := time.Date(2026, 12, 29, 10, 30, 0, 0, time.UTC)
 	app := Application{ExpiresAt: expires}
+	reset := ResetApplication{ExpiresAt: expires}
 	session := Session{ExpiresAt: expires}
 	for _, tt := range []struct {
 		name string
@@ -22,6 +23,9 @@ func TestExpiredAt(t *testing.T) {
 	} {
 		if got := app.ExpiredAt(tt.now); got != tt.want {
 			t.Errorf("申し込み、%s: got %v, want %v", tt.name, got, tt.want)
+		}
+		if got := reset.ExpiredAt(tt.now); got != tt.want {
+			t.Errorf("再設定の申し込み、%s: got %v, want %v", tt.name, got, tt.want)
 		}
 		if got := session.ExpiredAt(tt.now); got != tt.want {
 			t.Errorf("ログイン状態、%s: got %v, want %v", tt.name, got, tt.want)

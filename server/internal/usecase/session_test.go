@@ -225,7 +225,31 @@ func TestConcurrentLoginAttempts(t *testing.T) {
 	}
 }
 
-// CMN-07: 処理の失敗。照合が、処理の失敗で終わった要求は、数えたままである。
+// AUTH-40、AUTH-22: 照合した後に、秘密が置き換えられていれば、照合の失敗として拒否し、失敗に数えたままにする。
+func TestLoginWithReplacedSecret(t *testing.T) {
+	f := newFixture(t)
+	f.sessions.stale = true
+	for i := range 5 {
+		_, err := f.login(as(bob).Token, ptr("alice@example.com"), ptr(validSecret))
+		if err != error(inport.Rejection{Reason: inport.ReasonLoginFailed}) {
+			t.Fatalf("%d 回目: %v", i+1, err)
+		}
+	}
+	if len(f.sessions.sessions) != 3 || len(f.delivery.terminated) != 0 || len(f.limiter.cleared) != 0 {
+		t.Errorf("作れなかったログインで、ログイン状態か、回数を変えた")
+	}
+	if got := f.log.recorded[0]; got != f.loginEvent(outport.EventLoginFailed, bob, alice) {
+		t.Errorf("記録が違う: %+v", got)
+	}
+	if f.sessions.expected[0] != fakeHash(validSecret) {
+		t.Errorf("照合に使った秘密を、渡していない")
+	}
+	f.sessions.stale = false
+	_, err := f.login("", ptr("alice@example.com"), ptr(validSecret))
+	wantRejection(t, err, inport.ReasonLoginBlocked)
+}
+
+// CMN-07: 処理の失敗。処理の失敗で終わった要求は、照合に成功した後のものも、数えたままである。
 func TestLoginFailures(t *testing.T) {
 	for name, tt := range map[string]struct {
 		inject  func(f *fixture)
@@ -249,15 +273,21 @@ func TestLoginFailures(t *testing.T) {
 			}
 		})
 	}
-	f := newFixture(t)
-	f.hasher.err = errInjected
-	for range 5 {
-		_, err := f.login("", ptr("alice@example.com"), ptr(validSecret))
-		wantFailure(t, err)
+	for name, set := range map[string]func(f *fixture, err error){
+		"照合できない":        func(f *fixture, err error) { f.hasher.err = err },
+		"ログイン状態を保管できない": func(f *fixture, err error) { f.sessions.errs["ReplaceSession"] = err },
+	} {
+		f := newFixture(t)
+		set(f, errInjected)
+		for range 5 {
+			_, err := f.login("", ptr("alice@example.com"), ptr(validSecret))
+			wantFailure(t, err)
+		}
+		set(f, nil)
+		if _, err := f.login("", ptr("alice@example.com"), ptr(validSecret)); err != error(inport.Rejection{Reason: inport.ReasonLoginBlocked}) {
+			t.Errorf("%s: 数えたままでない: %v", name, err)
+		}
 	}
-	f.hasher.err = nil
-	_, err := f.login("", ptr("alice@example.com"), ptr(validSecret))
-	wantRejection(t, err, inport.ReasonLoginBlocked)
 }
 
 // AUTH-25、AUTH-26: 伴うログイン状態だけを、無効にしてから、その口を終わらせる。

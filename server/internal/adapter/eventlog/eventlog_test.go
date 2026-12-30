@@ -42,6 +42,19 @@ func TestRecordOmitsAbsentItems(t *testing.T) {
 	}
 }
 
+// 記録の重さ。成功した操作は INFO、処理の失敗は ERROR、拒否は WARN とする。
+func TestRecordLevel(t *testing.T) {
+	for kind, want := range map[outport.EventKind]string{
+		outport.EventFailure: "ERROR", outport.EventLoginSucceeded: "INFO", outport.EventLoginFailed: "WARN",
+		outport.EventSecretReset: "INFO", outport.EventSecretChanged: "INFO",
+		outport.EventSecretChangeFailed: "WARN", outport.EventSecretChangeBlocked: "WARN",
+	} {
+		if got := record(outport.Event{At: at, Kind: kind}); !strings.Contains(got, " level="+want+" msg="+string(kind)+"\n") {
+			t.Errorf("%s の重さが違う: %q", kind, got)
+		}
+	}
+}
+
 // 空白、改行、引用符、「=」を含む値は、引用され、1件が、1行のままである。値から、別の項目や、別の行を、作れない。
 func TestRecordKeepsOneLine(t *testing.T) {
 	got := record(

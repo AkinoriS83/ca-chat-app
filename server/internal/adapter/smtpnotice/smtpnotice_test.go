@@ -269,6 +269,90 @@ func TestSendAlreadyRegistered(t *testing.T) {
 	}
 }
 
+// AUTH-09、AUTH-29、LNG-07: 再設定の案内。行き先と、有効期限の日時(協定世界時)を、渡された言語で示す。
+func TestSendReset(t *testing.T) {
+	for name, tt := range map[string]struct {
+		lang    domain.Language
+		subject string
+		body    []string
+	}{
+		"日本語": {domain.Japanese(), "パスワードの再設定のご案内", []string{
+			"チャットの、パスワードの再設定の申し込みがありました。",
+			"",
+			"次の行き先を開いて、新しいパスワードを設定してください。",
+			testLink,
+			"",
+			"有効期限: 2026/12/29 10:30(協定世界時)",
+			"この案内に、心当たりがない場合は、何もしなくて構いません。パスワードは、変わりません。",
+			"",
+		}},
+		"英語": {domain.English(), "Reset your password", []string{
+			"We received a request to reset your Chat password.",
+			"",
+			"Open the link below to set a new password.",
+			testLink,
+			"",
+			"This link expires at: Dec 29, 2026, 10:30 (UTC)",
+			"If you did not make this request, you can ignore this email. Your password will not change.",
+			"",
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr, got := startServer(t, behavior{})
+			if err := New(addr, testFrom).SendReset(context.Background(), sentAt, contact(t), tt.lang, testLink, expiresAt); err != nil {
+				t.Fatal(err)
+			}
+			wantNotice(t, wantReceived(t, got), tt.subject, tt.body)
+		})
+	}
+}
+
+// AUTH-09、AUTH-30、LNG-07: 再設定の完了の案内。行き先を、含まない。
+func TestSendResetCompleted(t *testing.T) {
+	for name, tt := range map[string]struct {
+		lang    domain.Language
+		subject string
+		body    []string
+	}{
+		"日本語": {domain.Japanese(), "パスワードが再設定されました", []string{
+			"チャットのパスワードが、再設定されました。",
+			"",
+			"この再設定に、心当たりがない場合は、チャットを開いて、パスワードの再設定を、申し込み直してください。",
+			"",
+		}},
+		"英語": {domain.English(), "Your password was reset", []string{
+			"Your Chat password was reset.",
+			"",
+			"If you did not do this, open Chat and request a password reset again.",
+			"",
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr, got := startServer(t, behavior{})
+			if err := New(addr, testFrom).SendResetCompleted(context.Background(), sentAt, contact(t), tt.lang); err != nil {
+				t.Fatal(err)
+			}
+			wantNotice(t, wantReceived(t, got), tt.subject, tt.body)
+		})
+	}
+}
+
+// wantNotice は、ヘッダー、件名、本文を確かめる。本文が、宛先を含まないことを、合わせて確かめる。
+func wantNotice(t *testing.T, m received, subject string, lines []string) {
+	t.Helper()
+	header, gotSubject, body := parse(t, m.data)
+	wantHeader(t, header)
+	if gotSubject != subject {
+		t.Errorf("件名が違う: %q", gotSubject)
+	}
+	if want := strings.Join(lines, "\r\n"); body != want {
+		t.Errorf("本文が違う:\ngot  %q\nwant %q", body, want)
+	}
+	if strings.Contains(body, testTo) {
+		t.Error("本文が、宛先を含む")
+	}
+}
+
 // LNG-06、AUTH-09: 日時の表記。協定世界時で示し、分に満たない部分を、切り捨てる。
 func TestFormatMinute(t *testing.T) {
 	jst := time.FixedZone("JST", 9*60*60)

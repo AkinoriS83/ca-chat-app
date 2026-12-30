@@ -171,6 +171,7 @@ func newFixture(t *testing.T) *fixture {
 	f.delivery = &fakeDelivery{events: &f.events}
 	f.accounts = &fakeAccounts{events: &f.events, errs: map[string]error{}, applications: map[domain.TokenHash]domain.Application{}}
 	f.sessions = &fakeSessions{events: &f.events, errs: map[string]error{}, sessions: map[domain.TokenHash]domain.Session{}}
+	f.accounts.resets, f.accounts.sessions = map[domain.TokenHash]domain.ResetApplication{}, f.sessions
 	for _, user := range []domain.UserID{alice, bob, carol} {
 		f.addUser(t, handleOf(user)+"@example.com", user, validSecret)
 		f.sessions.sessions[tokenOf(user).Hash()] = domain.Session{ID: sessionOf(user), User: user, ExpiresAt: f.now.Add(time.Hour)}
