@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  confirmationFrom,
   createApp,
+  linkFrom,
   type App,
   type HomeScreen,
   type RegisterScreen,
+  type ResetScreen,
   type SignInScreen,
 } from './app';
 import type { Language } from './language';
@@ -38,6 +39,12 @@ function signIn(): SignInScreen {
 function register(): RegisterScreen {
   const screen = app.getScreen();
   if (screen.kind !== 'register') throw new Error(`登録を続ける画面でない: ${screen.kind}`);
+  return screen;
+}
+
+function reset(): ResetScreen {
+  const screen = app.getScreen();
+  if (screen.kind !== 'reset') throw new Error(`再設定を続ける画面でない: ${screen.kind}`);
   return screen;
 }
 
@@ -76,18 +83,23 @@ async function openBobWithDraft(): Promise<void> {
   chat.setDraft('入力中の本文');
 }
 
-describe('断片から、確認のための資格を取り出す(ADR-0012)', () => {
+describe('断片から、資格の種類と値を取り出す(ADR-0012、AUTH-23)', () => {
   it.each([
-    ['#confirm=abc', 'abc'],
-    // 形式は、確かめない。
-    ['#confirm=ABC=%20', 'ABC=%20'],
+    ['#confirm=abc', { kind: 'confirm', credential: 'abc' }],
+    ['#reset=abc', { kind: 'reset', credential: 'abc' }],
+    // 形式は、確かめない。種類を見分けるのは、先頭だけである。
+    ['#confirm=ABC=%20', { kind: 'confirm', credential: 'ABC=%20' }],
+    ['#reset=#confirm=abc', { kind: 'reset', credential: '#confirm=abc' }],
     ['#confirm=', null],
     ['#confirm', null],
+    ['#reset=', null],
+    ['#reset', null],
+    ['#Reset=abc', null],
     ['#other=abc', null],
     ['#', null],
     ['', null],
-  ])('%s は、%s', (fragment, expected) => {
-    expect(confirmationFrom(fragment)).toBe(expected);
+  ])('%s は、%o', (fragment, expected) => {
+    expect(linkFrom(fragment)).toEqual(expected);
   });
 });
 
@@ -328,6 +340,211 @@ describe('登録の完了(AUTH-11)', () => {
     await settle();
     expect(app.getScreen().kind).toBe('register');
     expect(transport.streams).toHaveLength(0);
+  });
+});
+
+describe('再設定の申し込み(AUTH-28)', () => {
+  it('申し込むと、案内を送ったことを示す。応答を待つ間は、次の申し込みと、書き換えを、受け付けない', async () => {
+    await openSignedOut();
+    app.setApplicationContact('other@example.com');
+    app.setResetContact(' A@example.com');
+    app.applyReset();
+    app.applyReset();
+    app.setResetContact('b@example.com');
+    expect(transport.resetApplications).toHaveLength(1);
+    expect(last(transport.resetApplications)).toMatchObject({ contact: ' A@example.com', language: 'ja' });
+    expect(signIn().resetApplication).toMatchObject({ contact: ' A@example.com', busy: true, accepted: false });
+
+    last(transport.resetApplications).response.reply(ok(null));
+    await settle();
+    expect(signIn().resetApplication).toMatchObject({ busy: false, accepted: true, notice: null });
+    // 登録の申し込みの部分は、変わらない。
+    expect(signIn().application).toEqual({ contact: 'other@example.com', busy: false, accepted: false, notice: null });
+    expect(transport.applications).toHaveLength(0);
+
+    // その時点の表示言語を添える(LNG-07)。
+    language = 'en';
+    app.applyReset();
+    expect(signIn().resetApplication.accepted).toBe(false);
+    expect(last(transport.resetApplications).language).toBe('en');
+  });
+
+  it.each([
+    [rejected('invalid_input'), 'contactInvalid'],
+    [rejected('rate_limited'), 'tryLater'],
+    [{ kind: 'failed' } as const, 'incomplete'],
+    [{ kind: 'unreachable' } as const, 'incomplete'],
+  ])('完了しなかった場合は、理由を示す(%#)', async (result, notice) => {
+    await openSignedOut();
+    app.setResetContact('a');
+    app.applyReset();
+    last(transport.resetApplications).response.reply(result);
+    await settle();
+    expect(signIn().resetApplication).toEqual({ contact: 'a', busy: false, accepted: false, notice });
+    expect(signIn().application.notice).toBeNull();
+  });
+});
+
+describe('再設定の完了(AUTH-30)', () => {
+  it('行き先から開くと、ログイン状態を確かめずに、再設定を続ける画面を示し、完了すると、ログインを求める', async () => {
+    app.openReset('token-1');
+    expect(transport.currentUsers).toHaveLength(0);
+    expect(reset()).toEqual({ kind: 'reset', secret: '', busy: false, invalid: false, notice: null });
+
+    language = 'en';
+    app.setResetSecret(' new secret ');
+    app.completeReset();
+    app.completeReset();
+    app.setResetSecret('other');
+    expect(transport.resets).toHaveLength(1);
+    expect(last(transport.resets)).toMatchObject({ reset: 'token-1', secret: ' new secret ', language: 'en' });
+    // 資格を、画面に示す状態に、含めない。
+    expect(JSON.stringify(app.getScreen())).not.toContain('token-1');
+
+    last(transport.resets).response.reply(ok(null));
+    await settle();
+    expect(signIn()).toMatchObject({ reason: 'resetCompleted', login: { contact: '', secret: '' } });
+    // ログイン状態は、与えられない。
+    expect(transport.currentUsers).toHaveLength(0);
+    expect(transport.streams).toHaveLength(0);
+  });
+
+  it.each([
+    [rejected('secret_too_short'), 'secretTooShort'],
+    [rejected('secret_too_long'), 'secretTooLong'],
+    [rejected('secret_unchanged'), 'secretUnchanged'],
+    [rejected('rate_limited'), 'tryLater'],
+    [rejected('invalid_input'), 'incomplete'],
+    [{ kind: 'failed' } as const, 'incomplete'],
+    [{ kind: 'unreachable' } as const, 'incomplete'],
+  ])('完了しなかった場合は、理由を示し、入力を空にする。同じ資格で、やり直せる(%#)', async (result, notice) => {
+    app.openReset('token-1');
+    app.setResetSecret('secret-1');
+    app.completeReset();
+    last(transport.resets).response.reply(result);
+    await settle();
+    expect(reset()).toEqual({ kind: 'reset', secret: '', busy: false, invalid: false, notice });
+
+    app.setResetSecret('secret-2');
+    app.completeReset();
+    expect(reset().notice).toBeNull();
+    expect(last(transport.resets)).toMatchObject({ reset: 'token-1', secret: 'secret-2' });
+  });
+
+  it('案内が無効である場合は、そのことを示し、以後、入力を受け付けない(AUTH-34)', async () => {
+    app.openReset('token-1');
+    app.setResetSecret('secret-1');
+    app.completeReset();
+    last(transport.resets).response.reply(rejected('reset_invalid'));
+    await settle();
+    expect(reset()).toEqual({ kind: 'reset', secret: '', busy: false, invalid: true, notice: 'resetInvalid' });
+    app.setResetSecret('secret-2');
+    app.completeReset();
+    expect(reset().secret).toBe('');
+    expect(transport.resets).toHaveLength(1);
+
+    // 別の案内の行き先を開けば、入力できる。
+    app.openReset('token-2');
+    expect(reset()).toMatchObject({ invalid: false, notice: null });
+  });
+
+  it('ログイン済みの画面で、行き先を開くと、接続を閉じ、前の画面の情報を捨てる。ログアウトは、しない', async () => {
+    await openAsAlice();
+    await openBobWithDraft();
+    const { chat } = home();
+    app.openReset('token-1');
+    expect(app.getScreen().kind).toBe('reset');
+    expect(last(transport.streams).closed).toBe(true);
+    expect(chat.getState().conversation).toBeNull();
+    expect(transport.logouts).toHaveLength(0);
+  });
+
+  it('登録を続ける画面と、互いに替わり、前の画面の結果と、資格を捨てる', async () => {
+    app.openConfirmation('confirm-1');
+    app.completeRegistration();
+    app.openReset('reset-1');
+    last(transport.registrations).response.reply(ok(null));
+    await settle();
+    expect(app.getScreen().kind).toBe('reset');
+    app.completeReset();
+    expect(last(transport.resets).reset).toBe('reset-1');
+
+    app.openConfirmation('confirm-2');
+    last(transport.resets).response.reply(ok(null));
+    await settle();
+    expect(app.getScreen().kind).toBe('register');
+    app.completeRegistration();
+    expect(last(transport.registrations).confirmation).toBe('confirm-2');
+  });
+});
+
+describe('秘密の変更(AUTH-36)', () => {
+  const empty = { current: '', next: '', busy: false, changed: false, notice: null };
+
+  it('変更すると、ログイン済みの画面のまま、入力を空にし、変更したことを、次の入力まで示す', async () => {
+    await openAsAlice();
+    await openBobWithDraft();
+    expect(home().secretChange).toEqual(empty);
+    app.setSecretChange({ current: ' old ' });
+    app.setSecretChange({ next: ' new ' });
+    app.changeSecret();
+    app.changeSecret();
+    app.setSecretChange({ next: 'other' });
+    expect(transport.changes).toHaveLength(1);
+    expect(last(transport.changes)).toMatchObject({ current: ' old ', next: ' new ' });
+    expect(home().secretChange).toMatchObject({ next: ' new ', busy: true });
+
+    last(transport.changes).response.reply(ok(null));
+    await settle();
+    expect(home().secretChange).toEqual({ ...empty, changed: true });
+    // 開いている会話と、配信の接続は、変わらない。
+    expect(home().chat.getState().conversation?.draft).toBe('入力中の本文');
+    expect(last(transport.streams).closed).toBe(false);
+
+    app.setSecretChange({ current: 'a' });
+    expect(home().secretChange).toEqual({ ...empty, current: 'a' });
+  });
+
+  it.each([
+    [rejected('invalid_input'), 'changeRejected'],
+    [rejected('secret_too_short'), 'secretTooShort'],
+    [rejected('secret_too_long'), 'secretTooLong'],
+    [rejected('secret_unchanged'), 'secretUnchanged'],
+    [rejected('change_blocked'), 'tryLater'],
+    [rejected('current_secret_wrong'), 'currentSecretWrong'],
+    [{ kind: 'failed' } as const, 'incomplete'],
+    [{ kind: 'unreachable' } as const, 'incomplete'],
+  ])('完了しなかった場合は、理由を示し、2つの入力を、空にする(%#)', async (result, notice) => {
+    await openAsAlice();
+    app.setSecretChange({ current: 'old', next: 'new' });
+    app.changeSecret();
+    last(transport.changes).response.reply(result);
+    await settle();
+    expect(home().secretChange).toEqual({ ...empty, notice });
+    // ログアウトの部分の表示は、変わらない。
+    expect(home().notice).toBeNull();
+
+    app.changeSecret();
+    expect(home().secretChange).toMatchObject({ busy: true, notice: null });
+  });
+
+  it('ログイン状態が無効であれば、情報を捨てて、ログインを求める(AUTH-26)', async () => {
+    await openAsAlice();
+    app.setSecretChange({ current: 'old', next: 'new' });
+    app.changeSecret();
+    last(transport.changes).response.reply(rejected('login_required'));
+    await settle();
+    expect(signIn().reason).toBe('loginRequired');
+    expect(last(transport.streams).closed).toBe(true);
+  });
+
+  it('応答を待つ間に、画面が替わると、結果を捨てる', async () => {
+    await openAsAlice();
+    app.changeSecret();
+    last(transport.streams).endSession();
+    last(transport.changes).response.reply(ok(null));
+    await settle();
+    expect(signIn().reason).toBe('loginRequired');
   });
 });
 

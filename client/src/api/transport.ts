@@ -99,7 +99,7 @@ function parseHistory(value: unknown): History | undefined {
 // - 成功の応答は、parse で読む。読めない応答は、失敗として扱う。
 // - 拒否の応答は、符号を返す。符号を読めない応答と、処理の失敗(internal)は、失敗である(CMN-07)。
 async function request<T>(
-  method: 'GET' | 'POST' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   url: URL,
   parse: (value: unknown) => T | undefined,
   body?: unknown,
@@ -143,6 +143,12 @@ export function createTransport(origin: string): Transport {
       request('POST', new URL('/api/registrations', origin), parseEmpty, { contact, language }),
     completeRegistration: (confirmation: string, input: Registration) =>
       request('POST', new URL('/api/users', origin), parseEmpty, { confirmation, ...input }),
+    applyReset: (contact: string, language: Language) =>
+      request('POST', new URL('/api/secret-resets', origin), parseEmpty, { contact, language }),
+    completeReset: (reset: string, secret: string, language: Language) =>
+      request('POST', new URL('/api/secret-resets/completion', origin), parseEmpty, { reset, secret, language }),
+    changeSecret: (current: string, next: string) =>
+      request('PUT', new URL('/api/secret', origin), parseEmpty, { current, new: next }),
 
     openStream(onDelivery: (delivery: Delivery) => void, onSessionEnded: () => void): Stream {
       const url = new URL('/api/stream', origin);

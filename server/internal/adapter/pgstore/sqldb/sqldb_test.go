@@ -129,6 +129,15 @@ func TestInTx(t *testing.T) {
 		if found, err := tx.QueryRow(ctx, `SELECT name FROM sqldb_test_items`).Scan(&name); err != nil || !found || name != "committed" {
 			t.Errorf("トランザクションの中で、読めない: %v %v %q", found, err, name)
 		}
+		// 書き込む文が返す、複数の行を読み、続けて、次の文を発行できる。
+		var got []string
+		if err := tx.Query(ctx, scanNames(&got), `INSERT INTO sqldb_test_items (name) VALUES ($1), ($2) RETURNING name`, "x", "y"); err != nil || len(got) != 2 {
+			t.Errorf("書き込む文の結果を、読めない: %v %v", got, err)
+		}
+		got = nil
+		if err := tx.Query(ctx, scanNames(&got), `DELETE FROM sqldb_test_items WHERE name <> $1 RETURNING name`, "committed"); err != nil || len(got) != 2 {
+			t.Errorf("除いた行を、読めない: %v %v", got, err)
+		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)

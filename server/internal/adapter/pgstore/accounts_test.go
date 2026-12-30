@@ -53,7 +53,12 @@ func mustDisplayName(t *testing.T, raw string) domain.DisplayName {
 	return name
 }
 
-var testSecret = domain.RestoreStoredSecret("$test$計算した値の代わり")
+// 保管する秘密の値。mustRegister が作る利用者の秘密は、testSecret である。
+var (
+	testSecret  = domain.RestoreStoredSecret("$test$計算した値の代わり")
+	otherSecret = domain.RestoreStoredSecret("$test$別の値")
+	thirdSecret = domain.RestoreStoredSecret("$test$さらに別の値")
+)
 
 // mustApply は、申し込みを保管して、その資格の計算した値を返す。
 func mustApply(t *testing.T, s *Store, contact domain.Contact) domain.TokenHash {

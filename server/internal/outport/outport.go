@@ -65,7 +65,8 @@ type Delivery interface {
 	Terminate(session domain.SessionID)
 }
 
-// Accounts は、利用者と、登録の申し込みを保管する。引数の連絡先と識別名は、検証を通った値である。
+// Accounts は、利用者と、登録の申し込み、再設定の申し込みを保管する。秘密を置き換える操作は、ログイン状態も除く。
+// 引数の連絡先と識別名は、検証を通った値である。
 type Accounts interface {
 	// FindByContact は、連絡先に当たる利用者と、保管した秘密の値を返す。居なければ、found が false になる。
 	FindByContact(ctx context.Context, contact domain.Contact) (user domain.User, secret domain.StoredSecret, found bool, err error)
@@ -96,7 +97,62 @@ type Accounts interface {
 
 	// DeleteExpiredApplications は、期限が、now 以前の申し込みを、すべて除く(AUTH-10)。
 	DeleteExpiredApplications(ctx context.Context, now time.Time) error
+
+	// FindSecretByID は、識別子の利用者の、保管した秘密の値を返す。居なければ、found が false になる。
+	FindSecretByID(ctx context.Context, id domain.UserID) (secret domain.StoredSecret, found bool, err error)
+
+	// SaveResetApplication は、利用者の、再設定の申し込みを保管する。同じ利用者の申し込みが、既にあれば、置き換える
+	// (以前の資格は、使えなくなる。AUTH-28)。同時の保管でも、利用者ごとに、1つである。
+	SaveResetApplication(ctx context.Context, user domain.UserID, token domain.TokenHash, expiresAt time.Time) error
+
+	// FindResetApplication は、資格の計算した値に当たる、再設定の申し込みと、その利用者の、保管した秘密の値を返す。
+	// なければ、found が false になる。期限は、比べない。
+	FindResetApplication(ctx context.Context, token domain.TokenHash) (reset domain.ResetApplication, secret domain.StoredSecret, found bool, err error)
+
+	// CompleteReset は、再設定の申し込みを除き、その利用者の秘密を、replacement に置き換え、その利用者の、
+	// すべてのログイン状態を除く(AUTH-30)。
+	//
+	//   - 1つのトランザクションで行う。SecretReplaced のほかの結果と、失敗では、何も変えない(申し込みは、残る)。
+	//   - 申し込みが、ない場合は、SecretTargetGone を返す。同じ資格による、同時の要求のうち、置き換えるのは、
+	//     1つである(AUTH-40)。
+	//   - 保管している秘密が、expected と一致しない場合は、SecretStale を返す。比べるのは、一致だけである。
+	//   - 確かめてから、確定するまで、その利用者の秘密を、ほかの操作に、置き換えさせない。確定の前に、同じ利用者について
+	//     始まった ReplaceSession は、確定を待ち、ログイン状態を作らない(AUTH-40)。
+	//   - Removed は、除いたログイン状態である。
+	//   - 期限と、入力は、確かめない(ユースケースが、先に判定する)。
+	CompleteReset(ctx context.Context, token domain.TokenHash, expected, replacement domain.StoredSecret) (SecretReplacement, error)
+
+	// ChangeSecret は、利用者の秘密を、replacement に置き換え、keep を除く、その利用者の、すべてのログイン状態を除く(AUTH-36)。
+	//
+	//   - 1つのトランザクションで行う。SecretReplaced のほかの結果と、失敗では、何も変えない。
+	//   - 保管している秘密が、expected と一致しない場合は、SecretStale を返す。
+	//   - keep が、その利用者のログイン状態として、ない場合は、SecretTargetGone を返す。両方に当たる場合は、
+	//     SecretStale である。
+	//   - 排他と、Removed は、CompleteReset と同じである。keep は、Removed に含まれない。
+	ChangeSecret(ctx context.Context, user domain.UserID, keep domain.SessionID, expected, replacement domain.StoredSecret) (SecretReplacement, error)
+
+	// DeleteExpiredResetApplications は、期限が、now 以前の、再設定の申し込みを、すべて除く(AUTH-29)。
+	DeleteExpiredResetApplications(ctx context.Context, now time.Time) error
 }
+
+// SecretReplacement は、秘密を置き換える操作(Accounts.CompleteReset、Accounts.ChangeSecret)の結果。
+type SecretReplacement struct {
+	Result SecretReplaceResult
+	// Removed は、除いたログイン状態。Result が SecretReplaced の場合にだけ、入る。
+	Removed []domain.SessionID
+}
+
+// SecretReplaceResult は、秘密を置き換えたかどうか。ゼロ値は、どの結果でもない(エラーとともに返す)。
+type SecretReplaceResult int
+
+const (
+	// SecretReplaced は、置き換えた。
+	SecretReplaced SecretReplaceResult = iota + 1
+	// SecretTargetGone は、判定の前提にした対象(再設定の申し込み、操作した端末のログイン状態)が、ない。
+	SecretTargetGone
+	// SecretStale は、保管している秘密が、判定に使った値と、一致しない。
+	SecretStale
+)
 
 // RegistrationResult は、Accounts.CompleteRegistration の結果。ゼロ値は、どの結果でもない(エラーとともに返す)。
 type RegistrationResult int
@@ -117,9 +173,13 @@ type Sessions interface {
 	// FindSession は、資格の計算した値に当たるログイン状態を返す。なければ、found が false になる。期限は、比べない。
 	FindSession(ctx context.Context, token domain.TokenHash) (session domain.Session, found bool, err error)
 
-	// ReplaceSession は、old があれば、除き、新しいログイン状態を作って、返す。1つのトランザクションで行う(AUTH-23)。
-	// old が、既にない場合も、作る。
-	ReplaceSession(ctx context.Context, old *domain.SessionID, token domain.TokenHash, user domain.UserID, expiresAt time.Time) (domain.Session, error)
+	// ReplaceSession は、利用者の、保管している秘密が、expected と一致する場合に、old があれば、除き、新しいログイン状態を
+	// 作って、返す。1つのトランザクションで行う(AUTH-23)。old が、既にない場合も、作る。
+	//
+	//   - 一致しない場合は、何も変えずに、created を false で返す(AUTH-40)。
+	//   - 確かめてから、確定するまで、その利用者の秘密を、ほかの操作に、置き換えさせない。同じ利用者の ReplaceSession どうしは、
+	//     待たない。
+	ReplaceSession(ctx context.Context, old *domain.SessionID, token domain.TokenHash, user domain.UserID, expected domain.StoredSecret, expiresAt time.Time) (session domain.Session, created bool, err error)
 
 	// DeleteSession は、ログイン状態を除く。既にない場合も、エラーにしない。
 	DeleteSession(ctx context.Context, id domain.SessionID) error
@@ -152,6 +212,13 @@ type Notifier interface {
 
 	// SendAlreadyRegistered は、登録済みの案内を送る。
 	SendAlreadyRegistered(ctx context.Context, sentAt time.Time, to domain.Contact, lang domain.Language) error
+
+	// SendReset は、再設定の案内を送る。link は、再設定を続ける画面を開く行き先であり、再設定のための資格を含む。
+	// expiresAt は、申し込みの有効期限(AUTH-29)の時点である。
+	SendReset(ctx context.Context, sentAt time.Time, to domain.Contact, lang domain.Language, link string, expiresAt time.Time) error
+
+	// SendResetCompleted は、再設定の完了の案内を送る。
+	SendResetCompleted(ctx context.Context, sentAt time.Time, to domain.Contact, lang domain.Language) error
 }
 
 // Limit は、数える単位(Key)と、期間、回数。値は、ユースケースが渡す。
@@ -203,6 +270,14 @@ const (
 	EventConversationDenied EventKind = "conversation_denied"
 	// EventRateLimited は、頻度の上限の超過(CMN-11)。
 	EventRateLimited EventKind = "rate_limited"
+	// EventSecretReset は、再設定の完了(AUTH-30)。
+	EventSecretReset EventKind = "secret_reset"
+	// EventSecretChanged は、秘密の変更(AUTH-36)。
+	EventSecretChanged EventKind = "secret_changed"
+	// EventSecretChangeFailed は、照合の失敗による、秘密の変更の拒否(AUTH-39)。
+	EventSecretChangeFailed EventKind = "secret_change_failed"
+	// EventSecretChangeBlocked は、連続した失敗の制限による、秘密の変更の拒否(AUTH-38)。
+	EventSecretChangeBlocked EventKind = "secret_change_blocked"
 )
 
 // Event は、記録する出来事。Actor と Subject は、ない場合に、空である。入力の値を、含めない(CMN-04)。
@@ -212,6 +287,6 @@ type Event struct {
 	Operation string        // 操作の名前(定数)
 	Source    string        // 送信元。時間で呼ばれた操作では、空である
 	Actor     domain.UserID // 要求を行った利用者
-	Subject   domain.UserID // ログインした利用者、または、入力された連絡先に当たる利用者
+	Subject   domain.UserID // ログインした利用者、入力された連絡先に当たる利用者、または、秘密を置き換えた利用者(再設定の完了)
 	Err       error         // 処理の失敗の場合の、エラー
 }

@@ -19,6 +19,12 @@ const (
 	loginMaxAttempts = 5
 )
 
+// loginAttemptsKey は、ログインの、連続した失敗を数える単位(AUTH-21)。contact は、揃えた後の値である。
+// 再設定の完了も、同じ単位を、0 に戻す。
+func loginAttemptsKey(contact string) string {
+	return "login:contact:" + domain.ContactDigest(contact)
+}
+
 // Login は、ログインする(AUTH-19)。inport.Login を実装する。
 type Login struct {
 	accounts outport.Accounts
@@ -41,7 +47,9 @@ func NewLogin(accounts outport.Accounts, sessions outport.Sessions, hasher outpo
 // Execute は、照合に成功した場合に、新しいログイン状態を与え、伴っていたログイン状態を、無効にする(AUTH-23)。
 //
 //   - 判定の順は、項目の有無(AUTH-20)、連続した失敗の制限(AUTH-21)、照合(AUTH-22)である。
-//   - 照合の前に、試行を、1回数え、成功した時に、0 に戻す。失敗の後に数えると、同時の要求が、すべて、照合に進むためである。
+//   - 照合の前に、試行を、1回数え、ログイン状態を作った後に、0 に戻す。失敗の後に数えると、同時の要求が、すべて、
+//     照合に進むためである。照合に成功した後の、処理の失敗では、数えたままになる。
+//   - 照合に使った秘密が、ログイン状態を作るまでに、置き換えられていた場合は、照合の失敗として、拒否する(AUTH-40)。
 //   - 利用者が居ない場合も、居る場合と同じ計算を行い、同じ理由で拒否する。応答の内容と、時間から、区別させないためである。
 //   - 口を終わらせるのは、ログイン状態を無効にした後である(ADR-0011)。
 func (u *Login) Execute(ctx context.Context, in inport.LoginInput) (inport.LoginOutput, error) {
@@ -67,7 +75,7 @@ func (u *Login) Execute(ctx context.Context, in inport.LoginInput) (inport.Login
 	}
 
 	attempts := outport.Limit{
-		Key:    "login:contact:" + domain.ContactDigest(domain.NormalizeContact(*in.Contact)),
+		Key:    loginAttemptsKey(domain.NormalizeContact(*in.Contact)),
 		Window: loginWindow,
 		Max:    loginMaxAttempts,
 	}
@@ -84,7 +92,6 @@ func (u *Login) Execute(ctx context.Context, in inport.LoginInput) (inport.Login
 		op.record(outport.EventLoginFailed)
 		return inport.LoginOutput{}, reject(inport.ReasonLoginFailed)
 	}
-	u.limiter.Clear(attempts.Key)
 
 	// 伴っていたログイン状態。期限を過ぎたものも、除く。
 	previous, hadPrevious, err := findSession(ctx, u.sessions, in.Token)
@@ -103,10 +110,16 @@ func (u *Login) Execute(ctx context.Context, in inport.LoginInput) (inport.Login
 	if err != nil {
 		return inport.LoginOutput{}, op.fail("ログイン状態を示す資格を作れなかった", err)
 	}
-	session, err := u.sessions.ReplaceSession(ctx, old, token.Hash(), user.ID, now.Add(sessionLifetime))
+	session, created, err := u.sessions.ReplaceSession(ctx, old, token.Hash(), user.ID, stored, now.Add(sessionLifetime))
 	if err != nil {
 		return inport.LoginOutput{}, op.fail("ログイン状態を保管できなかった", err)
 	}
+	if !created {
+		// 照合した後に、秘密が、置き換えられた。以前の秘密での、照合の失敗として扱う(AUTH-40)。
+		op.record(outport.EventLoginFailed)
+		return inport.LoginOutput{}, reject(inport.ReasonLoginFailed)
+	}
+	u.limiter.Clear(attempts.Key)
 	if hadPrevious {
 		u.delivery.Terminate(previous.ID)
 	}

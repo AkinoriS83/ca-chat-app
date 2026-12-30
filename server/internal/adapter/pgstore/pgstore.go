@@ -1,4 +1,4 @@
-// Package pgstore は、会話とメッセージ、利用者と登録の申し込み、ログイン状態を、PostgreSQL に保管する(出力側のアダプター)。
+// Package pgstore は、会話とメッセージ、利用者と申し込み(登録、再設定)、ログイン状態を、PostgreSQL に保管する(出力側のアダプター)。
 // import してよいのは、出力ポート、ドメイン、問い合わせを発行する口(sqldb)である。
 //
 // SQL と、保管先に固有の記述は、このパッケージの外に、出さない(ADR-0004)。文は、定数で書き、値は、すべて、
@@ -7,7 +7,8 @@
 // エラーの文面に、入力の値を含めない(CMN-04)。重複を許さない制約に当たりうる書き込みは、エラーにならない文で書く。
 // 制約のエラーの文面は、キーの値(連絡先など)を含みうるためである。
 //
-// 会話とメッセージは、このファイルに、利用者と申し込みは、accounts.go に、ログイン状態は、sessions.go に置く。
+// 会話とメッセージは、このファイルに、利用者と、登録の申し込みは、accounts.go に、再設定の申し込みと、秘密の置き換えは、
+// secrets.go に、ログイン状態は、sessions.go に置く。
 package pgstore
 
 import (
@@ -120,6 +121,9 @@ func Open(ctx context.Context, url, password string) (*Store, error) {
 //
 // 1つのトランザクションの中で、保管先の排他を取ってから作る。複数のプロセスが、同時に開いた場合に、
 // CREATE TABLE IF NOT EXISTS が、失敗するためである。排他は、トランザクションの終わりに、解かれる。
+//
+// 索引を作る文は、索引が既にある場合も、その表への書き込みを止める排他を取る。ほかのプロセスが動いている間に開いても、
+// デッドロックにならないように、申し込みの表を、ログイン状態の表より、先にする。再設定の完了が書き込む順と、同じである。
 func createTables(ctx context.Context, db *sqldb.DB) error {
 	return db.InTx(ctx, func(tx *sqldb.Tx) error {
 		if _, err := tx.Exec(ctx, lockSchema, schemaLockKey); err != nil {
@@ -140,10 +144,19 @@ func createTables(ctx context.Context, db *sqldb.DB) error {
 		if _, err := tx.Exec(ctx, createApplicationsIndex); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, createResetApplications); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, createResetApplicationsIndex); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, createSessions); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, createSessionsIndex)
+		if _, err := tx.Exec(ctx, createSessionsIndex); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, createSessionsUserIndex)
 		return err
 	})
 }

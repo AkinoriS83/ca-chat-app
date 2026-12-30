@@ -60,6 +60,16 @@ func (n *Notifier) SendAlreadyRegistered(ctx context.Context, sentAt time.Time, 
 	return n.send(ctx, sentAt, to, alreadyRegisteredSubject.in(lang), alreadyRegisteredBody.in(lang))
 }
 
+// SendReset は、再設定の案内を、lang の言語で送る。
+func (n *Notifier) SendReset(ctx context.Context, sentAt time.Time, to domain.Contact, lang domain.Language, link string, expiresAt time.Time) error {
+	return n.send(ctx, sentAt, to, resetSubject.in(lang), resetText(lang, link, expiresAt))
+}
+
+// SendResetCompleted は、再設定の完了の案内を、lang の言語で送る。
+func (n *Notifier) SendResetCompleted(ctx context.Context, sentAt time.Time, to domain.Contact, lang domain.Language) error {
+	return n.send(ctx, sentAt, to, resetCompletedSubject.in(lang), resetCompletedBody.in(lang))
+}
+
 // send は、1通を送り、受け口が受け付けてから、戻る。
 func (n *Notifier) send(ctx context.Context, sentAt time.Time, to domain.Contact, subject, body string) error {
 	ctx, cancel := context.WithTimeout(ctx, n.timeout)

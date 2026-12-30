@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,6 +27,16 @@ const (
 )
 
 var errInjected = errors.New("注入した失敗")
+
+// eventsMu は、呼ばれた操作の並びを守る。同時の要求と、切り離した処理からも、呼ばれるためである。
+var eventsMu sync.Mutex
+
+// noteEvent は、呼ばれた操作を、順に覚える。
+func noteEvent(events *[]string, name string) {
+	eventsMu.Lock()
+	defer eventsMu.Unlock()
+	*events = append(*events, name)
+}
 
 // fakeStore は、出力ポート MessageStore の、偽の実装。呼ばれた操作と、引数を覚える。
 type fakeStore struct {
@@ -50,7 +61,7 @@ type fakeStore struct {
 }
 
 func (f *fakeStore) FindByPair(_ context.Context, pair domain.Pair) (domain.Conversation, bool, error) {
-	*f.events = append(*f.events, "FindByPair")
+	noteEvent(f.events, "FindByPair")
 	if f.findErr != nil {
 		return domain.Conversation{}, false, f.findErr
 	}
@@ -63,7 +74,7 @@ func (f *fakeStore) FindByPair(_ context.Context, pair domain.Pair) (domain.Conv
 }
 
 func (f *fakeStore) Find(_ context.Context, id domain.ConversationID) (domain.Conversation, bool, error) {
-	*f.events = append(*f.events, "Find")
+	noteEvent(f.events, "Find")
 	if f.findErr != nil {
 		return domain.Conversation{}, false, f.findErr
 	}
@@ -76,7 +87,7 @@ func (f *fakeStore) Find(_ context.Context, id domain.ConversationID) (domain.Co
 }
 
 func (f *fakeStore) Save(_ context.Context, pair domain.Pair, draft domain.Draft) (domain.Message, bool, error) {
-	*f.events = append(*f.events, "Save")
+	noteEvent(f.events, "Save")
 	f.savedPair, f.savedDraft = pair, draft
 	if f.saveErr != nil {
 		return domain.Message{}, false, f.saveErr
@@ -94,7 +105,7 @@ func (f *fakeStore) Save(_ context.Context, pair domain.Pair, draft domain.Draft
 }
 
 func (f *fakeStore) History(_ context.Context, id domain.ConversationID, before *domain.Position, limit int) ([]domain.Message, bool, bool, error) {
-	*f.events = append(*f.events, "History")
+	noteEvent(f.events, "History")
 	f.historyID, f.historyBefore, f.historyLimit = id, before, limit
 	return f.historyMsgs, f.historyMore, f.historyAnchorFound, f.historyErr
 }
@@ -118,7 +129,7 @@ type fakeDelivery struct {
 }
 
 func (f *fakeDelivery) Register(user domain.UserID, session domain.SessionID, sink outport.MessageSink) func() {
-	*f.events = append(*f.events, "Register")
+	noteEvent(f.events, "Register")
 	f.registeredUser, f.registeredSession, f.registeredSink = user, session, sink
 	if f.onRegister != nil {
 		f.onRegister()
@@ -127,12 +138,12 @@ func (f *fakeDelivery) Register(user domain.UserID, session domain.SessionID, si
 }
 
 func (f *fakeDelivery) Deliver(recipients []domain.UserID, conv domain.Conversation, msg domain.Message) {
-	*f.events = append(*f.events, "Deliver")
+	noteEvent(f.events, "Deliver")
 	f.deliveredTo, f.deliveredConv, f.deliveredMsg = recipients, conv, msg
 }
 
 func (f *fakeDelivery) Terminate(session domain.SessionID) {
-	*f.events = append(*f.events, "Terminate")
+	noteEvent(f.events, "Terminate")
 	f.terminated = append(f.terminated, session)
 }
 
@@ -149,6 +160,7 @@ type fixture struct {
 	limiter  *fakeLimiter
 	log      *fakeLog
 	random   *fakeRandom
+	detached *Detached
 	nowCalls int
 	now      time.Time
 }
@@ -171,6 +183,7 @@ func newFixture(t *testing.T) *fixture {
 	f.delivery = &fakeDelivery{events: &f.events}
 	f.accounts = &fakeAccounts{events: &f.events, errs: map[string]error{}, applications: map[domain.TokenHash]domain.Application{}}
 	f.sessions = &fakeSessions{events: &f.events, errs: map[string]error{}, sessions: map[domain.TokenHash]domain.Session{}}
+	f.accounts.resets, f.accounts.sessions = map[domain.TokenHash]domain.ResetApplication{}, f.sessions
 	for _, user := range []domain.UserID{alice, bob, carol} {
 		f.addUser(t, handleOf(user)+"@example.com", user, validSecret)
 		f.sessions.sessions[tokenOf(user).Hash()] = domain.Session{ID: sessionOf(user), User: user, ExpiresAt: f.now.Add(time.Hour)}
@@ -180,6 +193,7 @@ func newFixture(t *testing.T) *fixture {
 	f.limiter = &fakeLimiter{requests: map[string][]time.Time{}, attempts: map[string][]time.Time{}}
 	f.log = &fakeLog{}
 	f.random = &fakeRandom{}
+	f.detached = &Detached{}
 	return f
 }
 
@@ -237,6 +251,7 @@ func wantRejection(t *testing.T, err error, reason inport.Reason) {
 		domain.ErrSelfPair, domain.ErrConversationIDInvalid, domain.ErrSendIDInvalid, domain.ErrPositionInvalid,
 		domain.ErrBodyInvalidChar, domain.ErrBodyTooLong, domain.ErrBodyEmpty,
 		domain.ErrTokenInvalid, domain.ErrContactInvalid, domain.ErrHandleTooShort, domain.ErrHandleTooLong, domain.ErrHandleInvalidChar,
+		domain.ErrSecretTooShort, domain.ErrSecretTooLong,
 	} {
 		if errors.Is(err, domainErr) {
 			t.Fatalf("ドメインのエラーの値を、返している: %v", domainErr)

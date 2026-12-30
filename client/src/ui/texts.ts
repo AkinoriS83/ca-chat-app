@@ -33,6 +33,17 @@ export interface Texts {
   newDisplayName: string;
   newSecret: string;
   register: string;
+  resetApplicationHeading: string;
+  applyReset: string;
+  resetAccepted: string;
+  resetHeading: string;
+  completeReset: string;
+  changeHeading: string;
+  changeSecret: string;
+  secretChanged: string;
+  currentSecret: string;
+  // replacementSecret は、再設定と変更での、新しい秘密の、入力の名前。
+  replacementSecret: string;
   // identity は、利用者を示す表記。表示名と、識別名からなる。
   identity: (profile: Profile) => string;
   loggedInAs: (me: Profile) => string;

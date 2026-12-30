@@ -85,8 +85,12 @@ func (e *env) saveSession(u user, expiresAt time.Time) string {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	if _, err := e.store.ReplaceSession(e.t.Context(), nil, token.Hash(), domain.UserID(u.id), expiresAt); err != nil {
+	secret, _, err := e.store.FindSecretByID(e.t.Context(), domain.UserID(u.id))
+	if err != nil {
 		e.t.Fatal(err)
+	}
+	if _, created, err := e.store.ReplaceSession(e.t.Context(), nil, token.Hash(), domain.UserID(u.id), secret, expiresAt); err != nil || !created {
+		e.t.Fatalf("ログイン状態を作れない: %v %v", created, err)
 	}
 	return token.Reveal()
 }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // ログイン済みの画面(AUTH-23)。ログインしている利用者、相手の特定、開いている会話からなる。
+  // ログイン済みの画面(AUTH-23)。ログインしている利用者、秘密の変更、相手の特定、開いている会話からなる。
   import { untrack } from 'svelte';
 
   import type { App, HomeScreen } from '../chat/app';
@@ -21,6 +21,12 @@
     event.preventDefault();
     chat.find();
   }
+
+  let change = $derived(screen.secretChange);
+  function submitChange(event: SubmitEvent): void {
+    event.preventDefault();
+    app.changeSecret();
+  }
 </script>
 
 <p class="me">{t.loggedInAs(screen.me)}</p>
@@ -28,6 +34,40 @@
 {#if screen.notice !== null}
   <p class="notice" role="alert">{t.notices[screen.notice]}</p>
 {/if}
+
+<!-- 秘密の変更(AUTH-36)。 -->
+<section aria-labelledby="change">
+  <h2 id="change">{t.changeHeading}</h2>
+  <form class="fields" onsubmit={submitChange}>
+    <label>
+      {t.currentSecret}
+      <input
+        type="password"
+        autocomplete="current-password"
+        value={change.current}
+        readonly={change.busy}
+        oninput={(event) => app.setSecretChange({ current: event.currentTarget.value })}
+      />
+    </label>
+    <label>
+      {t.replacementSecret}
+      <input
+        type="password"
+        autocomplete="new-password"
+        value={change.next}
+        readonly={change.busy}
+        oninput={(event) => app.setSecretChange({ next: event.currentTarget.value })}
+      />
+    </label>
+    <button type="submit" disabled={change.busy}>{t.changeSecret}</button>
+    {#if change.changed}
+      <p role="status">{t.secretChanged}</p>
+    {/if}
+    {#if change.notice !== null}
+      <p class="notice" role="alert">{t.notices[change.notice]}</p>
+    {/if}
+  </form>
+</section>
 
 <!-- 相手の特定(CNV-01)。 -->
 <form class="fields find" onsubmit={submit}>

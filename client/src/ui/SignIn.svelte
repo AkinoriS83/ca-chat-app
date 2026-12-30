@@ -1,5 +1,5 @@
 <script lang="ts">
-  // ログインと、登録の申し込みの画面(AUTH-23)。ログインを求める表示(AUTH-26)を兼ねる。
+  // ログインと、登録の申し込みの画面(AUTH-23)。再設定の申し込み(AUTH-28)の部分を含む。ログインを求める表示(AUTH-26)を兼ねる。
   import type { App, SignInScreen } from '../chat/app';
   import type { Texts } from './texts';
 
@@ -13,6 +13,11 @@
   function submitApplication(event: SubmitEvent): void {
     event.preventDefault();
     app.apply();
+  }
+
+  function submitReset(event: SubmitEvent): void {
+    event.preventDefault();
+    app.applyReset();
   }
 </script>
 
@@ -76,6 +81,32 @@
     {/if}
     {#if screen.application.notice !== null}
       <p class="notice" role="alert">{t.notices[screen.application.notice]}</p>
+    {/if}
+  </form>
+</section>
+
+<section aria-labelledby="reset-application">
+  <h2 id="reset-application">{t.resetApplicationHeading}</h2>
+  <form class="fields" onsubmit={submitReset}>
+    <label>
+      {t.contact}
+      <input
+        type="text"
+        inputmode="email"
+        autocomplete="email"
+        autocapitalize="off"
+        spellcheck="false"
+        value={screen.resetApplication.contact}
+        readonly={screen.resetApplication.busy}
+        oninput={(event) => app.setResetContact(event.currentTarget.value)}
+      />
+    </label>
+    <button type="submit" disabled={screen.resetApplication.busy}>{t.applyReset}</button>
+    {#if screen.resetApplication.accepted}
+      <p role="status">{t.resetAccepted}</p>
+    {/if}
+    {#if screen.resetApplication.notice !== null}
+      <p class="notice" role="alert">{t.notices[screen.resetApplication.notice]}</p>
     {/if}
   </form>
 </section>

@@ -38,6 +38,12 @@ export type Notice =
   | 'tryLater'
   | 'confirmationInvalid'
   | 'handleTaken'
+  | 'resetInvalid'
+  | 'secretTooShort'
+  | 'secretTooLong'
+  | 'secretUnchanged'
+  | 'currentSecretWrong'
+  | 'changeRejected'
   | 'partnerIsSelf'
   | 'partnerNotFound'
   | 'conversationNotFound'
@@ -49,7 +55,17 @@ export type Notice =
   | 'incomplete';
 
 // Operation は、利用者の操作から送る要求の種類。
-export type Operation = 'apply' | 'register' | 'login' | 'logout' | 'find' | 'send' | 'history';
+export type Operation =
+  | 'apply'
+  | 'register'
+  | 'login'
+  | 'logout'
+  | 'applyReset'
+  | 'completeReset'
+  | 'changeSecret'
+  | 'find'
+  | 'send'
+  | 'history';
 
 // noticeFor は、成功でない結果から、示すことを決める。
 // 定めのない符号、失敗、応答を待つ時間、到達できない場合は、操作を完了できなかったことを示す(CMN-07〜10)。
@@ -58,6 +74,7 @@ export function noticeFor(operation: Operation, outcome: Outcome<unknown>): Noti
   switch (outcome.code) {
     case 'rate_limited':
     case 'login_blocked':
+    case 'change_blocked':
       return 'tryLater';
     case 'login_failed':
       return 'loginFailed';
@@ -65,6 +82,16 @@ export function noticeFor(operation: Operation, outcome: Outcome<unknown>): Noti
       return 'confirmationInvalid';
     case 'handle_taken':
       return 'handleTaken';
+    case 'reset_invalid':
+      return 'resetInvalid';
+    case 'secret_too_short':
+      return 'secretTooShort';
+    case 'secret_too_long':
+      return 'secretTooLong';
+    case 'secret_unchanged':
+      return 'secretUnchanged';
+    case 'current_secret_wrong':
+      return 'currentSecretWrong';
     case 'partner_is_self':
       return 'partnerIsSelf';
     case 'not_found':
@@ -86,9 +113,12 @@ export function noticeFor(operation: Operation, outcome: Outcome<unknown>): Noti
 function invalidInputNotice(operation: Operation): Notice {
   switch (operation) {
     case 'apply':
+    case 'applyReset':
       return 'contactInvalid';
     case 'login':
       return 'loginRejected';
+    case 'changeSecret':
+      return 'changeRejected';
     case 'send':
       return 'sendRejected';
     case 'history':

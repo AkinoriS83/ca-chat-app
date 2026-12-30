@@ -63,7 +63,7 @@ func serve(ctx context.Context, opts options, log *slog.Logger, logw io.Writer) 
 	}
 	defer func() { _ = store.Close() }()
 
-	handler, closeStreams, runPurge := app.New(app.Config{
+	handler, closeStreams, runPurge, waitDetached := app.New(app.Config{
 		Accounts:    store,
 		Sessions:    store,
 		Messages:    store,
@@ -97,12 +97,14 @@ func serve(ctx context.Context, opts options, log *slog.Logger, logw io.Writer) 
 	case <-ctx.Done():
 	}
 
-	// 受け付けをやめ、処理の途中の要求を待ってから、配信の接続を閉じる。保管先は、最後に閉じる。
+	// 受け付けをやめ、処理の途中の要求を待ってから、配信の接続を閉じる。続けて、切り離した処理の終わりを待つ。
+	// 保管先は、最後に閉じる。
 	log.Info("終了の合図を、受けた")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	err = server.Shutdown(shutdownCtx)
 	closeStreams()
+	waitDetached()
 	if err != nil {
 		return fmt.Errorf("待ち受けを、止められなかった: %w", err)
 	}

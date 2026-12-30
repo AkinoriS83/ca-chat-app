@@ -39,7 +39,7 @@ func NewSecret(raw string) (Secret, error) {
 	return Secret{value: raw}, nil
 }
 
-// Reveal は、受け取った通りの値を返す。保管する値の計算にだけ使う。
+// Reveal は、受け取った通りの値を返す。保管する値の計算と、保管した値との照合にだけ使う。
 func (s Secret) Reveal() string { return s.value }
 
 // Format は、どの書式の指定でも、値を出さない。

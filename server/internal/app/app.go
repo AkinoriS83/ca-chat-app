@@ -30,7 +30,7 @@ const purgeInterval = 10 * time.Minute
 //
 // 出力側のアダプターは、出力ポートの型で受ける。
 type Config struct {
-	// Accounts は、利用者と、登録の申し込みを保管する部品。
+	// Accounts は、利用者と、申し込み(登録、再設定)を保管する部品。
 	Accounts outport.Accounts
 	// Sessions は、ログイン状態を保管する部品。
 	Sessions outport.Sessions
@@ -52,7 +52,9 @@ type Config struct {
 //
 // closeStreams は、配信の接続を、すべて閉じさせる。サーバーが停止する時に呼ぶ。
 // runPurge は、期限を過ぎたものを、時間で消す。ctx が終わるまで、戻らない。
-func New(cfg Config) (handler http.Handler, closeStreams func(), runPurge func(ctx context.Context)) {
+// waitDetached は、要求の処理から切り離した処理(案内の送信。ADR-0013)が、すべて終わるまで待つ。受け付けを止めた後、
+// 保管先を閉じる前に呼ぶ。待つのは、案内の送信の期限までである。
+func New(cfg Config) (handler http.Handler, closeStreams func(), runPurge func(ctx context.Context), waitDetached func()) {
 	var (
 		delivery outport.Delivery     = memdelivery.New()
 		hasher   outport.SecretHasher = secrethash.New()
@@ -61,12 +63,16 @@ func New(cfg Config) (handler http.Handler, closeStreams func(), runPurge func(c
 	)
 	// 時刻には、標準の時計を、資格には、暗号に使える乱数を使う。
 	now, random := time.Now, rand.Reader
+	detached := &usecase.Detached{}
 
 	h := httpapi.New(httpapi.Config{
 		ApplyRegistration:    usecase.NewApplyRegistration(cfg.Accounts, cfg.Notifier, limiter, log, now, random, cfg.AppURL),
 		CompleteRegistration: usecase.NewCompleteRegistration(cfg.Accounts, hasher, limiter, log, now),
 		Login:                usecase.NewLogin(cfg.Accounts, cfg.Sessions, hasher, limiter, delivery, log, now, random),
 		Logout:               usecase.NewLogout(cfg.Sessions, delivery, log, now),
+		ApplyReset:           usecase.NewApplyReset(cfg.Accounts, cfg.Notifier, limiter, log, detached, now, random, cfg.AppURL),
+		CompleteReset:        usecase.NewCompleteReset(cfg.Accounts, hasher, limiter, delivery, cfg.Notifier, log, detached, now),
+		ChangeSecret:         usecase.NewChangeSecret(cfg.Accounts, cfg.Sessions, hasher, limiter, delivery, log, now),
 		CurrentUser:          usecase.NewCurrentUser(cfg.Sessions, cfg.Accounts, log, now),
 		FindConversation:     usecase.NewFindConversation(cfg.Sessions, cfg.Accounts, cfg.Messages, limiter, log, now),
 		SendMessage:          usecase.NewSendMessage(cfg.Sessions, cfg.Accounts, cfg.Messages, delivery, log, now),
@@ -80,5 +86,5 @@ func New(cfg Config) (handler http.Handler, closeStreams func(), runPurge func(c
 		PurgeExpired: usecase.NewPurgeExpired(cfg.Accounts, cfg.Sessions, limiter, log, now),
 		Interval:     purgeInterval,
 	})
-	return h, h.Close, purger.Run
+	return h, h.Close, purger.Run, detached.Wait
 }
