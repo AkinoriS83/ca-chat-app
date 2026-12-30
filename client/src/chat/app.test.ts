@@ -599,6 +599,39 @@ describe('連絡先の確認の完了(AUTH-51、AUTH-23)', () => {
     expect(home().contactChanged).toBe(false);
   });
 
+  // 確認を完了し、その後の配信の接続が、成り立たなかった状態にする。
+  async function changeWithoutStream(): Promise<void> {
+    await openChangeAsAlice();
+    app.confirmContactChange();
+    last(transport.confirmations).response.reply(ok(null));
+    await settle();
+    last(transport.streams).opened.reply({ kind: 'unreachable' });
+    await settle();
+    expect(app.getScreen()).toEqual({ kind: 'incomplete' });
+  }
+
+  it('完了の後に、配信の接続が成り立たなくても、次に示すログイン済みの画面で、1度だけ、変更したことを示す', async () => {
+    await changeWithoutStream();
+    await openAsAlice();
+    expect(home().contactChanged).toBe(true);
+    await openAsAlice();
+    expect(home().contactChanged).toBe(false);
+  });
+
+  it.each([
+    [alice, true],
+    [bob, false],
+  ])('接続が成り立たなかった後に、ログインし直した場合は、変更した利用者にだけ、示す(%#)', async (person, shown) => {
+    await changeWithoutStream();
+    await openSignedOut();
+    app.login();
+    last(transport.logins).response.reply(ok(person));
+    await settle();
+    last(transport.streams).opened.reply(ok(null));
+    await settle();
+    expect(home()).toMatchObject({ me: person, contactChanged: shown });
+  });
+
   it('ログイン状態がなければ、ログインを求め、ログインの後に、確認を完了する画面を示す', async () => {
     app.openContactChange('change-1');
     last(transport.currentUsers).response.reply(rejected('login_required'));

@@ -80,7 +80,7 @@ export interface HomeScreen {
   me: Profile;
   chat: Chat;
   account: Account;
-  // contactChanged は、連絡先を変更したことを示す(AUTH-51)。確認を完了して、替わった画面でだけ、true である。
+  // contactChanged は、連絡先を変更したことを示す(AUTH-51)。確認を完了した後に、初めて示す画面でだけ、true である。
   contactChanged: boolean;
   // loggingOut は、ログアウトの応答を待つ間、true である。
   loggingOut: boolean;
@@ -171,6 +171,9 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
   // pendingChange は、確認を完了する画面を示すまで、画面を離れても捨てない、変更のための資格。ログイン状態を確かめることと、
   // ログインを、挟むためである。別の案内の行き先を開くと、捨てる。扱いは、credential と同じである。
   let pendingChange: string | null = null;
+  // contactChangedOf は、連絡先を変更したことを、まだ示していない利用者の、識別する値。確認を完了した後に、配信の接続が
+  // 成り立たなくても、次にログイン済みの画面を示す時に、示せるようにする。別の利用者には、示さない。
+  let contactChangedOf: string | null = null;
   // sessionEnded は、ログアウトの応答を待つ間に、ログイン状態が無効になったと、分かったことを示す。
   let sessionEnded = false;
 
@@ -230,7 +233,7 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
   }
 
   // connect は、配信の接続を開き、成り立った時点で、ログイン済みの画面を示す(MSG-19)。
-  function connect(me: Profile, contactChanged = false): void {
+  function connect(me: Profile): void {
     const gen = leave();
     show({ kind: 'checking' });
     const onLoginRequired = (): void => {
@@ -261,6 +264,8 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
         show({ kind: 'incomplete' });
         return;
       }
+      const contactChanged = contactChangedOf === me.id;
+      contactChangedOf = null;
       show({
         kind: 'home',
         me,
@@ -409,7 +414,8 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
     void withTimeout(transport.confirmContactChange(credential)).then((outcome) => {
       if (gen !== generation || screen.kind !== 'confirmContact') return;
       if (outcome.kind === 'ok') {
-        connect(screen.me, true);
+        contactChangedOf = screen.me.id;
+        connect(screen.me);
         return;
       }
       if (isLoginRequired(outcome)) {
