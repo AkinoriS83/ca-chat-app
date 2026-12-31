@@ -35,6 +35,10 @@ func TestLoginRequired(t *testing.T) {
 			"送信(存在しない会話)":       e.sendIn(actor, newUUID(t), newUUID(t), "本文"),
 			"履歴":                e.do("GET", "/api/conversations/"+conv+"/messages", actor, ""),
 			"履歴(存在しない会話)":       e.do("GET", "/api/conversations/"+newUUID(t)+"/messages", actor, ""),
+			"会話の一覧":             e.do("GET", "/api/conversation-list", actor, ""),
+			"会話の一覧(正しくない位置)":    e.do("GET", "/api/conversation-list?after=x", actor, ""),
+			"一覧の1件分":            e.do("GET", "/api/conversation-list/"+conv, actor, ""),
+			"一覧の1件分(存在しない会話)":   e.do("GET", "/api/conversation-list/"+newUUID(t), actor, ""),
 			"配信の接続":             e.do("GET", "/api/stream", actor, ""),
 			"秘密の変更":             e.changeSecret(actor, testSecret, newSecret),
 			"秘密の変更(形の誤り)":       e.do("PUT", "/api/secret", actor, `{}`),
@@ -63,7 +67,7 @@ func TestLoginRequired(t *testing.T) {
 // CMN-03: 固定のヘッダーがない要求を、AUTH-03 と、読み取りより先に、拒否する。
 func TestRequiresClientHeader(t *testing.T) {
 	e := newEnv(t)
-	for _, target := range []string{"POST /api/registrations", "POST /api/users", "POST /api/session", "DELETE /api/session", "GET /api/session", "POST /api/secret-resets", "POST /api/secret-resets/completion", "PUT /api/secret", "PATCH /api/profile", "POST /api/contact-changes", "POST /api/contact-changes/completion", "GET /api/conversations", "POST /api/messages", "GET /api/unknown"} {
+	for _, target := range []string{"POST /api/registrations", "POST /api/users", "POST /api/session", "DELETE /api/session", "GET /api/session", "POST /api/secret-resets", "POST /api/secret-resets/completion", "PUT /api/secret", "PATCH /api/profile", "POST /api/contact-changes", "POST /api/contact-changes/completion", "GET /api/conversations", "GET /api/conversation-list", "GET /api/conversation-list/x", "POST /api/messages", "GET /api/unknown"} {
 		method, path, _ := strings.Cut(target, " ")
 		resp, _ := e.send(method, path, nobody, `{`, http.Header{})
 		wantError(t, resp, http.StatusForbidden, "forbidden")
@@ -221,7 +225,7 @@ func TestSendShapeAndOrder(t *testing.T) {
 	wantPositions(t, msgs, 1, 1)
 }
 
-// CNV-06、MSG-12、MSG-16: 存在しない会話、参加していない会話、正しくない形式、居ない相手への送信の応答が、
+// CNV-06、CNV-14、MSG-12、MSG-16: 存在しない会話、参加していない会話、正しくない形式、居ない相手への送信の応答が、
 // 状態コードと本体まで、同じである。
 func TestNotFoundResponsesAreIdentical(t *testing.T) {
 	e := newChatEnv(t)
@@ -249,6 +253,10 @@ func TestNotFoundResponsesAreIdentical(t *testing.T) {
 		"履歴: 参加していない会話と、起点": e.do("GET", "/api/conversations/"+others+"/messages?before=1", e.alice, ""),
 		// MSG-16 は、MSG-17 より先である。
 		"履歴: 存在しない会話と、正しくない起点": e.do("GET", "/api/conversations/"+newUUID(t)+"/messages?before=abc", e.alice, ""),
+		"一覧の1件分: 存在しない会話":      e.do("GET", "/api/conversation-list/"+newUUID(t), e.alice, ""),
+		"一覧の1件分: 参加していない会話":    e.do("GET", "/api/conversation-list/"+others, e.alice, ""),
+		"一覧の1件分: 形式が正しくない":     e.do("GET", "/api/conversation-list/not-a-uuid", e.alice, ""),
+		"一覧の1件分: 大文字の識別子":      e.do("GET", "/api/conversation-list/"+strings.ToUpper(own), e.alice, ""),
 	}
 	want := response{status: http.StatusNotFound, body: `{"error":"not_found"}`}
 	for name, resp := range responses {
@@ -285,6 +293,7 @@ func TestLogs(t *testing.T) {
 	wantError(t, e.sendTo(nobody.with(e.alice.token+"0"), e.bob, newUUID(t), secret), http.StatusUnauthorized, "login_required")
 	wantError(t, e.sendIn(e.alice, others, newUUID(t), secret), http.StatusNotFound, "not_found")
 	wantError(t, e.do("GET", "/api/conversations/"+others+"/messages", e.alice, ""), http.StatusNotFound, "not_found")
+	wantError(t, e.do("GET", "/api/conversation-list/"+others, e.alice, ""), http.StatusNotFound, "not_found")
 	wantError(t, e.loginWith(nobody, e.alice.contact, testSecret+"違う"), http.StatusUnauthorized, "login_failed")
 	wantError(t, e.loginWith(nobody, newContact(t), testSecret), http.StatusUnauthorized, "login_failed")
 	again := e.login(e.alice)
@@ -301,6 +310,7 @@ func TestLogs(t *testing.T) {
 		"msg=login_required operation=send_message source=127.0.0.1",
 		"msg=conversation_denied operation=send_message source=127.0.0.1 actor=" + e.alice.id,
 		"msg=conversation_denied operation=read_history source=127.0.0.1 actor=" + e.alice.id,
+		"msg=conversation_denied operation=read_listed_conversation source=127.0.0.1 actor=" + e.alice.id,
 		"msg=login_failed operation=login source=127.0.0.1 subject=" + e.alice.id,
 		"msg=login_failed operation=login source=127.0.0.1",
 		"msg=login_succeeded operation=login source=127.0.0.1 subject=" + e.alice.id,
