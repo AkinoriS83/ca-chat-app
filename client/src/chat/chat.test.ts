@@ -924,6 +924,23 @@ describe('一覧を取得できなかった場合(CNV-12)', () => {
     expect(chat.getState().list).toMatchObject({ conversations: [listed(bob, 4), listed(carol, 1)], failed: false });
   });
 
+  it('1件分の取得が、完了しなかった会話を、一覧の応答が示すと、届いた日時で加え、表示を除く', async () => {
+    chat.loadList();
+    arrive(bob, 3);
+    last(transport.listed).response.reply({ kind: 'failed' });
+    await settle();
+    expect(chat.getState().list.failed).toBe(true);
+
+    // 一覧の応答は、届いたメッセージが保管される前の姿である。
+    last(transport.lists).response.reply(ok({ conversations: [listed(carol, 2), listed(bob, 1)], next: null }));
+    await settle();
+    expect(chat.getState().list).toMatchObject({ conversations: [listed(bob, 3), listed(carol, 2)], failed: false });
+
+    // やり直すものは、ない。
+    chat.retryList();
+    expect(transport.listed).toHaveLength(1);
+  });
+
   it('完了しなかった取得を、すべて求め直し、すべてが完了するまで、表示を保つ', async () => {
     chat.loadList();
     arrive(bob, 3);

@@ -21,7 +21,12 @@
   {#if list.hasMore === true}
     <button type="button" disabled={list.loading} onclick={() => chat.loadMoreList()}>{t.loadMoreConversations}</button>
   {:else if list.hasMore === false}
-    <p class="end">{list.conversations.length > 0 ? t.noMoreConversations : t.noConversations}</p>
+    {#if list.conversations.length > 0}
+      <p class="end">{t.noMoreConversations}</p>
+    {:else if !list.failed}
+      <!-- 1件分の取得が、完了しなかった間は、会話があるため、示さない。 -->
+      <p class="end">{t.noConversations}</p>
+    {/if}
   {/if}
   {#if list.failed}
     <p class="notice" role="alert">{t.conversationsIncomplete}</p>

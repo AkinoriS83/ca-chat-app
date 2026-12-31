@@ -249,7 +249,13 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
       const { conversations, next } = outcome.value;
       pageFailed = false;
       after = next;
-      updateList({ entries: admit(conversations), loading: false, hasMore: next !== null });
+      const entries = admit(conversations);
+      // 1件分の取得が、完了しなかった会話も、一覧に加わったため、求め直さない。応答を待つものは、その結果に任せる。
+      for (const { conversationId: id } of conversations) {
+        const single = singles.get(id);
+        if (single !== undefined && single.failed && !single.waiting) singles.delete(id);
+      }
+      updateList({ entries, loading: false, hasMore: next !== null });
     });
   }
 
