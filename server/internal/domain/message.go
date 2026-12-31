@@ -25,3 +25,15 @@ type Message struct {
 	Body         Body
 	SentAt       time.Time
 }
+
+// ListedConversation は、会話の一覧の1件のうち、保管から求まるもの(CNV-08)。
+type ListedConversation struct {
+	Conversation Conversation
+	// LastSentAt は、最後の送信の日時。その会話のメッセージの、送信の日時のうち、最も新しいものである。
+	LastSentAt time.Time
+}
+
+// Position は、一覧の並びの中の、この会話の位置を返す。
+func (l ListedConversation) Position() ListPosition {
+	return ListPosition{LastSentAt: l.LastSentAt, ID: l.Conversation.ID}
+}

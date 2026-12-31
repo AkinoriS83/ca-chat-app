@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS conversations (
   UNIQUE (user_low, user_high)                -- 同じ2人の会話を、1つにする(CNV-05)
 )`
 
+	// 後の側の利用者から、会話を引く索引(CNV-08)。先の側からは、2人の組の制約の索引で引ける。
+	createConversationsUserHighIndex = `CREATE INDEX IF NOT EXISTS conversations_user_high ON conversations (user_high)`
+
 	createMessages = `
 CREATE TABLE IF NOT EXISTS messages (
   conversation_id UUID        NOT NULL REFERENCES conversations (id),
@@ -46,6 +49,9 @@ CREATE TABLE IF NOT EXISTS messages (
   PRIMARY KEY (conversation_id, position),    -- 順序と、履歴の取得の索引(MSG-07、MSG-15)
   UNIQUE (sender_id, send_id)                 -- 同じ送信を、1つにする(MSG-08)
 )`
+
+	// 会話の、最後の送信の日時を求める索引(CNV-08)。
+	createMessagesSentAtIndex = `CREATE INDEX IF NOT EXISTS messages_conversation_id_sent_at ON messages (conversation_id, sent_at)`
 )
 
 // schemaLockKey は、表を作る間に取る、保管先の排他の番号。このアプリが、表を作るためにだけ使う。
@@ -91,6 +97,24 @@ ORDER BY position DESC LIMIT $2`
 SELECT position, sender_id, body, sent_at FROM messages
 WHERE conversation_id = $1 AND position < $2
 ORDER BY position DESC LIMIT $3`
+
+	// 利用者が参加者である会話と、その最後の送信の日時。最大は、会話ごとに、副問い合わせで引く。
+	// 結合して、集約する書き方では、メッセージの表の、全件を読む。
+	listedConversations = `
+SELECT id, user_low, user_high, last_sent_at FROM (
+  SELECT c.id, c.user_low, c.user_high,
+    (SELECT MAX(m.sent_at) FROM messages m WHERE m.conversation_id = c.id) AS last_sent_at
+  FROM conversations c WHERE c.user_low = $1 OR c.user_high = $1
+) AS listed`
+
+	selectFirstListed = listedConversations + `
+ORDER BY last_sent_at DESC, id DESC LIMIT $2`
+
+	selectListedAfter = listedConversations + `
+WHERE (last_sent_at, id) < ($2, $3)
+ORDER BY last_sent_at DESC, id DESC LIMIT $4`
+
+	selectLastSentAt = `SELECT sent_at FROM messages WHERE conversation_id = $1 ORDER BY sent_at DESC LIMIT 1`
 )
 
 // errDuplicateSend は、同じ送信のメッセージを、既に保管していたことを、トランザクションの外へ伝える。
@@ -125,7 +149,8 @@ func Open(ctx context.Context, url, password string) (*Store, error) {
 //
 // 索引を作る文は、索引が既にある場合も、その表への書き込みを止める排他を取る。ほかのプロセスが動いている間に開いても、
 // デッドロックにならないように、複数の表に書き込む操作の順に揃える。連絡先の置き換えは、連絡先の変更の申し込み、
-// 再設定の申し込みの順に、再設定の完了は、再設定の申し込み、ログイン状態の順に、書き込む。
+// 再設定の申し込みの順に、再設定の完了は、再設定の申し込み、ログイン状態の順に、メッセージの保管は、会話、メッセージの順に、
+// 書き込む。
 func createTables(ctx context.Context, db *sqldb.DB) error {
 	return db.InTx(ctx, func(tx *sqldb.Tx) error {
 		if _, err := tx.Exec(ctx, lockSchema, schemaLockKey); err != nil {
@@ -134,7 +159,13 @@ func createTables(ctx context.Context, db *sqldb.DB) error {
 		if _, err := tx.Exec(ctx, createConversations); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, createConversationsUserHighIndex); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, createMessages); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, createMessagesSentAtIndex); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, createUsers); err != nil {
@@ -308,6 +339,58 @@ func (s *Store) History(ctx context.Context, id domain.ConversationID, before *d
 	// 新しい側から引いたものを、順序の昇順に並べ直す。
 	slices.Reverse(msgs)
 	return msgs, more, true, nil
+}
+
+// ListByParticipant は、利用者が参加者である会話を、一覧の並びで返す。約束は、outport.MessageStore にある。
+func (s *Store) ListByParticipant(ctx context.Context, user domain.UserID, after *domain.ListPosition, limit int) ([]domain.ListedConversation, bool, error) {
+	var listed []domain.ListedConversation
+	each := func(scan func(dest ...any) error) error {
+		var (
+			id, low, high string
+			lastSentAt    time.Time
+		)
+		if err := scan(&id, &low, &high, &lastSentAt); err != nil {
+			return err
+		}
+		listed = append(listed, domain.ListedConversation{
+			Conversation: domain.Conversation{
+				ID:   domain.RestoreConversationID(id),
+				Pair: domain.RestorePair(domain.UserID(low), domain.UserID(high)),
+			},
+			LastSentAt: lastSentAt.UTC(),
+		})
+		return nil
+	}
+
+	// limit より1件多く引いて、より後ろの会話が、残っているかを決める。
+	var err error
+	if after == nil {
+		err = s.db.Query(ctx, each, selectFirstListed, string(user), limit+1)
+	} else {
+		err = s.db.Query(ctx, each, selectListedAfter, string(user), after.LastSentAt, after.ID.String(), limit+1)
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("pgstore: 会話の一覧を、引けなかった: %w", err)
+	}
+
+	more := len(listed) > limit
+	if more {
+		listed = listed[:limit]
+	}
+	return listed, more, nil
+}
+
+// LastSentAt は、会話の、最後の送信の日時を返す。約束は、outport.MessageStore にある。
+func (s *Store) LastSentAt(ctx context.Context, id domain.ConversationID) (time.Time, bool, error) {
+	var at time.Time
+	found, err := s.db.QueryRow(ctx, selectLastSentAt, id.String()).Scan(&at)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("pgstore: 最後の送信の日時を、引けなかった: %w", err)
+	}
+	if !found {
+		return time.Time{}, false, nil
+	}
+	return at.UTC(), true, nil
 }
 
 // restoreMessage は、保管した値から、メッセージを再現する。検証を、やり直さない。

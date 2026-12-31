@@ -4,7 +4,8 @@ import { expect, test, type APIRequestContext, type Browser, type Locator, type 
 // それぞれが、登録し、ログインし、相手を特定して、最初のメッセージの送信から、即時の表示までを通す。
 // 一方は、英語の設定のブラウザで開き、日本語を選んでから、登録を申し込む(LNG-02、LNG-03、LNG-07)。登録の後に、秘密を
 // 再設定して、新しい秘密で、ログインする(AUTH-28、AUTH-30)。もう一方は、ログインの後に、連絡先を変更し、ログアウトして、
-// 新しい連絡先で、ログインする(AUTH-49、AUTH-51)。
+// 新しい連絡先で、ログインする(AUTH-49、AUTH-51)。最初のメッセージで、受け取った側の一覧に、会話が現れ、アプリを
+// 開き直した後に、一覧から、その会話を開く(CNV-09、CNV-10)。
 
 interface Person {
   contact: string;
@@ -166,6 +167,14 @@ async function openConversation(page: Page, partner: Person): Promise<void> {
   await page.getByRole('button', { name: '会話を開く' }).click();
 }
 
+// 会話の一覧が示す、会話を開くボタン(CNV-09)。表示名は、文字として示される(AUTH-27)。
+function listed(page: Page, partner: Person): Locator {
+  return page
+    .getByRole('region', { name: '会話', exact: true })
+    .getByRole('listitem')
+    .getByRole('button', { name: `${partner.displayName}(@${partner.handle})`, exact: true });
+}
+
 function messages(page: Page): Locator {
   return page.getByRole('list', { name: 'メッセージ' }).getByRole('listitem');
 }
@@ -202,6 +211,10 @@ test('2つのブラウザで、登録し、ログインし、相手を特定し�
   await resetSecret(bobPage, request, bobAfterReset);
   await logIn(bobPage, bobAfterReset);
 
+  // 会話のない利用者には、会話がないことが示される(CNV-08)。
+  await expect(alicePage.getByText('会話は、まだありません')).toBeVisible();
+  await expect(bobPage.getByText('会話は、まだありません')).toBeVisible();
+
   // 成立していない会話は、メッセージのない会話として示される(CNV-02)。
   await openConversation(alicePage, bob);
   await expect(alicePage.getByText('メッセージは、まだありません')).toBeVisible();
@@ -215,10 +228,18 @@ test('2つのブラウザで、登録し、ログインし、相手を特定し�
   await expect(alicePage.getByRole('textbox', { name: '本文' })).toHaveValue('');
   // 成立していない会話を開いていた Bob に、操作をしなくても、示される(MSG-13、MSG-14)。
   await expectMessages(bobPage, first);
+  // 双方の一覧に、操作をしなくても、相手が現れる(CNV-10)。
+  await expect(listed(bobPage, alice)).toBeVisible();
+  await expect(listed(alicePage, bob)).toBeVisible();
 
   // Bob が、返信する。双方に、同じ順序で示される(MSG-18)。
   await send(bobPage, 'こんばんは');
   const second = [...first, { sender: bob, body: 'こんばんは' }];
   await expectMessages(bobPage, second);
   await expectMessages(alicePage, second);
+
+  // Bob が、アプリを開き直して、一覧から、会話を開く。履歴が示される(CNV-08、CNV-09)。
+  await bobPage.reload();
+  await listed(bobPage, alice).click();
+  await expectMessages(bobPage, second);
 });

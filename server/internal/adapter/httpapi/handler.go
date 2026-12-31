@@ -20,21 +20,23 @@ import (
 
 // Config は、ハンドラーが使うもの。すべて、指定する。
 type Config struct {
-	ApplyRegistration    inport.ApplyRegistration
-	CompleteRegistration inport.CompleteRegistration
-	Login                inport.Login
-	Logout               inport.Logout
-	ApplyReset           inport.ApplyReset
-	CompleteReset        inport.CompleteReset
-	ChangeSecret         inport.ChangeSecret
-	CurrentUser          inport.CurrentUser
-	EditProfile          inport.EditProfile
-	ApplyContactChange   inport.ApplyContactChange
-	ConfirmContactChange inport.ConfirmContactChange
-	FindConversation     inport.FindConversation
-	SendMessage          inport.SendMessage
-	ReadHistory          inport.ReadHistory
-	Subscribe            inport.Subscribe
+	ApplyRegistration      inport.ApplyRegistration
+	CompleteRegistration   inport.CompleteRegistration
+	Login                  inport.Login
+	Logout                 inport.Logout
+	ApplyReset             inport.ApplyReset
+	CompleteReset          inport.CompleteReset
+	ChangeSecret           inport.ChangeSecret
+	CurrentUser            inport.CurrentUser
+	EditProfile            inport.EditProfile
+	ApplyContactChange     inport.ApplyContactChange
+	ConfirmContactChange   inport.ConfirmContactChange
+	FindConversation       inport.FindConversation
+	SendMessage            inport.SendMessage
+	ReadHistory            inport.ReadHistory
+	ListConversations      inport.ListConversations
+	ReadListedConversation inport.ReadListedConversation
+	Subscribe              inport.Subscribe
 	// StaticDir は、端末の配布物の置き場所。
 	StaticDir string
 	// AllowedHost は、受け付ける名前(CMN-03)。ポートを、含めない。
@@ -77,6 +79,8 @@ func New(cfg Config) *Handler {
 	mux.Handle("GET /api/conversations", h.api(h.findConversation))
 	mux.Handle("POST /api/messages", h.api(h.sendMessage))
 	mux.Handle("GET /api/conversations/{conversationId}/messages", h.api(h.readHistory))
+	mux.Handle("GET /api/conversation-list", h.api(h.listConversations))
+	mux.Handle("GET /api/conversation-list/{conversationId}", h.api(h.readListedConversation))
 	// 配信の接続だけは、固定のヘッダーを要さない。ブラウザの WebSocket は、ヘッダーを加えられないためである。
 	mux.Handle("GET /api/stream", h.sameOriginOnly(h.stream))
 	// 上のほかの /api/ は、方式が違う要求を含めて、見つからないことを示す。

@@ -3,12 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createChat, type Chat, type ConversationState } from './chat';
 import {
   alice,
+  at,
   bob,
   carol,
   CONV,
   delivery,
   FakeTransport,
   last,
+  listed,
   message,
   ok,
   OTHER,
@@ -16,7 +18,7 @@ import {
   sendIds,
   settle,
 } from './testing';
-import type { Message, Profile } from './types';
+import type { ListedConversation, Message, Profile, Result } from './types';
 
 // 会話を扱う、状態と手順のテスト。通信を、偽の実装に替え、時計を進める(ADR-0006「テストの割り当て」)。
 // ログインしている利用者は、Alice である。
@@ -213,7 +215,7 @@ describe('届いたメッセージ(MSG-14、MSG-19)', () => {
     expect(positions()).toEqual([1, 2]);
   });
 
-  it('会話を開いていない間に届いたメッセージは、何も起こさない', () => {
+  it('会話を開いていない間に届いたメッセージは、会話を開かず、会話と履歴を求めない', () => {
     deliver(message(1));
     expect(chat.getState()).toMatchObject({ partner: null, conversation: null });
     expect(transport.finds).toHaveLength(0);
@@ -634,6 +636,387 @@ describe('過去へ遡る(MSG-15、MSG-17)', () => {
     await openEmpty();
     chat.loadOlder();
     expect(transport.histories).toHaveLength(0);
+  });
+});
+
+// 一覧に示される、会話の識別子。
+function listedIds(): string[] {
+  return chat.getState().list.conversations.map((item) => item.conversationId);
+}
+
+// 一覧の、最初の取得が、完了した状態にする。
+async function loadList(conversations: ListedConversation[], next: string | null = null): Promise<void> {
+  chat.loadList();
+  last(transport.lists).response.reply(ok({ conversations, next }));
+  await settle();
+}
+
+// partner との会話の、日時 n のメッセージが、届く。
+function arrive(partner: Profile, n: number): void {
+  const item = message(n, { conversationId: `conv-alice-${partner.handle}`, senderId: partner.id, sentAt: at(n) });
+  chat.receive(delivery(item, [alice.id, partner.id]));
+}
+
+const dave: Profile = { id: 'id-dave', handle: 'dave', displayName: 'Dave' };
+const DAVE = 'conv-alice-dave';
+
+// 取得が、完了しない場合。応答を待つ時間は、別に確かめる。
+const incompletes: [string, Result<never>][] = [
+  ['失敗', { kind: 'failed' }],
+  ['到達できない', { kind: 'unreachable' }],
+  ['拒否', rejected('not_found')],
+  ['入力の拒否', rejected('invalid_input')],
+];
+
+describe('会話の一覧の取得(CNV-08)', () => {
+  it('応答の並びで示す。応答を待つ間は、重ねて求めない', async () => {
+    expect(chat.getState().list).toEqual({ conversations: [], loading: false, hasMore: null, failed: false });
+    chat.loadList();
+    chat.loadList();
+    expect(transport.lists).toHaveLength(1);
+    expect(last(transport.lists).after).toBeNull();
+    expect(chat.getState().list).toMatchObject({ loading: true, hasMore: null });
+
+    const conversations = [listed(carol, 2), listed(bob, 1)];
+    last(transport.lists).response.reply(ok({ conversations, next: null }));
+    await settle();
+    expect(chat.getState().list).toEqual({ conversations, loading: false, hasMore: false, failed: false });
+  });
+
+  it('会話がない場合は、0件と、残っていないことを示す', async () => {
+    await loadList([]);
+    expect(chat.getState().list).toEqual({ conversations: [], loading: false, hasMore: false, failed: false });
+  });
+
+  it('続きは、応答が添えた値を、そのまま指定して求め、取得済みの会話に合わせる', async () => {
+    await loadList([listed(bob, 3)], '3_値');
+    expect(chat.getState().list.hasMore).toBe(true);
+    chat.loadMoreList();
+    chat.loadMoreList();
+    expect(transport.lists).toHaveLength(2);
+    expect(last(transport.lists).after).toBe('3_値');
+    last(transport.lists).response.reply(ok({ conversations: [listed(carol, 2)], next: '2_値' }));
+    await settle();
+    expect(listedIds()).toEqual([CONV, OTHER]);
+
+    chat.loadMoreList();
+    expect(last(transport.lists).after).toBe('2_値');
+    // 既にある会話が、重ねて示されても、1回だけ示す。
+    last(transport.lists).response.reply(ok({ conversations: [listed(carol, 2), listed(dave, 1)], next: null }));
+    await settle();
+    expect(listedIds()).toEqual([CONV, OTHER, DAVE]);
+    expect(chat.getState().list.hasMore).toBe(false);
+
+    // 残っていなければ、求めない。
+    chat.loadMoreList();
+    expect(transport.lists).toHaveLength(3);
+  });
+});
+
+describe('一覧の会話を開く(CNV-09)', () => {
+  it('履歴を求めて、示す。会話を求めず、特定した相手と、入力された識別名を、変えない', async () => {
+    await loadList([listed(carol, 2), listed(bob, 1)]);
+    await find(carol, OTHER);
+    chat.openListed(CONV);
+    expect(conversation()).toMatchObject({ status: 'opening', partner: bob });
+    expect(last(transport.histories)).toMatchObject({ conversationId: CONV, before: null });
+    last(transport.histories).response.reply(ok({ messages: [message(1)], hasMore: false }));
+    await settle();
+    expect(positions()).toEqual([1]);
+    expect(transport.finds).toHaveLength(1);
+    expect(chat.getState()).toMatchObject({ handle: 'carol', partner: carol });
+
+    // 送信は、会話を指定する形になる。
+    chat.setDraft('本文');
+    chat.send();
+    expect(last(transport.sends).target).toEqual({ conversationId: CONV });
+  });
+
+  it('一覧にない会話は、開かない', async () => {
+    await loadList([listed(bob, 1)]);
+    chat.openListed(OTHER);
+    expect(chat.getState().conversation).toBeNull();
+    expect(transport.histories).toHaveLength(0);
+  });
+});
+
+describe('一覧への、即時の反映(CNV-10、CNV-13、MSG-14)', () => {
+  it('届いたメッセージで、一覧にある会話を移し、開いている会話の中には、示さない。何も求めない', async () => {
+    await loadList([listed(carol, 2), listed(bob, 1)]);
+    chat.openListed(OTHER);
+    last(transport.histories).response.reply(ok({ messages: [], hasMore: false }));
+    await settle();
+    arrive(bob, 3);
+    expect(chat.getState().list.conversations).toEqual([listed(bob, 3), listed(carol, 2)]);
+    expect(positions()).toEqual([]);
+
+    // 開いている会話も、移す。
+    arrive(carol, 4);
+    expect(listedIds()).toEqual([OTHER, CONV]);
+    expect(positions()).toEqual([4]);
+    expect(transport.listed).toHaveLength(0);
+    expect(transport.finds).toHaveLength(0);
+  });
+
+  it('送信の日時に当たる位置へ移す。より新しいメッセージを、反映している会話は、移さない', async () => {
+    await loadList([listed(carol, 5), listed(dave, 3), listed(bob, 1)]);
+    arrive(bob, 4);
+    expect(listedIds()).toEqual([OTHER, CONV, DAVE]);
+    arrive(carol, 2);
+    expect(chat.getState().list.conversations).toEqual([listed(carol, 5), listed(bob, 4), listed(dave, 3)]);
+  });
+
+  it('送信の完了で、移す。応答を待つ間に、別の会話を開いた場合も、同じである', async () => {
+    await loadList([listed(carol, 2), listed(bob, 1)]);
+    chat.openListed(CONV);
+    last(transport.histories).response.reply(ok({ messages: [], hasMore: false }));
+    await settle();
+    chat.setDraft('本文');
+    chat.send();
+    chat.openListed(OTHER);
+    last(transport.sends).response.reply(ok(message(1, { senderId: alice.id, sentAt: at(3) })));
+    await settle();
+    expect(chat.getState().list.conversations).toEqual([listed(bob, 3), listed(carol, 2)]);
+    expect(conversation()).toMatchObject({ partner: carol, messages: [] });
+  });
+
+  it('最初のメッセージの送信の完了で、1件分を求めて、加える。配信も届いた場合に、重ねて求めない', async () => {
+    await loadList([listed(carol, 2)]);
+    await openEmpty();
+    chat.setDraft('最初');
+    chat.send();
+    const sent = message(1, { senderId: alice.id, sentAt: at(3) });
+    last(transport.sends).response.reply(ok(sent));
+    await settle();
+    deliver(sent);
+    expect(transport.listed).toHaveLength(1);
+    expect(last(transport.listed).conversationId).toBe(CONV);
+    // 相手のプロフィールが分かっていても、応答までは、加えない。
+    expect(listedIds()).toEqual([OTHER]);
+    last(transport.listed).response.reply(ok(listed(bob, 3)));
+    await settle();
+    expect(listedIds()).toEqual([CONV, OTHER]);
+  });
+
+  it('1件分は、応答を待つ間、重ねて求めず、その間に届いた、より新しいメッセージの位置に加える', async () => {
+    await loadList([listed(carol, 3)]);
+    arrive(bob, 2);
+    arrive(bob, 4);
+    arrive(bob, 1);
+    expect(transport.listed).toHaveLength(1);
+    // 応答は、後のメッセージが保管される前の姿である。
+    last(transport.listed).response.reply(ok(listed(bob, 2)));
+    await settle();
+    expect(chat.getState().list.conversations).toEqual([listed(bob, 4), listed(carol, 3)]);
+
+    // 加わった後は、求めない。
+    arrive(bob, 5);
+    expect(transport.listed).toHaveLength(1);
+  });
+
+  it('続きにある会話が、1件分で先に加わっても、続きの取得の後に、1回だけ示す', async () => {
+    await loadList([listed(carol, 3)], 'next-1');
+    arrive(bob, 4);
+    last(transport.listed).response.reply(ok(listed(bob, 4)));
+    await settle();
+    chat.loadMoreList();
+    last(transport.lists).response.reply(ok({ conversations: [listed(bob, 1), listed(dave, 0)], next: null }));
+    await settle();
+    expect(chat.getState().list.conversations).toEqual([listed(bob, 4), listed(carol, 3), listed(dave, 0)]);
+  });
+
+  it.each(['一覧', '1件分'])('一覧の応答を待つ間に届いた会話を、1回だけ、新しい日時で示す(%s の応答が先)', async (first) => {
+    chat.loadList();
+    arrive(bob, 4);
+    // 一覧の応答は、届いたメッセージが保管される前の姿である。
+    const page = ok({ conversations: [listed(carol, 3), listed(bob, 1)], next: null });
+    if (first === '一覧') last(transport.lists).response.reply(page);
+    else last(transport.listed).response.reply(ok(listed(bob, 4)));
+    await settle();
+    expect(listedIds()[0]).toBe(CONV);
+
+    if (first === '一覧') last(transport.listed).response.reply(ok(listed(bob, 4)));
+    else last(transport.lists).response.reply(page);
+    await settle();
+    expect(chat.getState().list).toEqual({
+      conversations: [listed(bob, 4), listed(carol, 3)],
+      loading: false,
+      hasMore: false,
+      failed: false,
+    });
+  });
+});
+
+describe('一覧を取得できなかった場合(CNV-12)', () => {
+  it.each(incompletes)('最初の取得が、完了しなかった場合(%s)は、そのことを示し、やり直せる。相手の特定を、妨げない', async (_label, result) => {
+    chat.loadList();
+    last(transport.lists).response.reply(result);
+    await settle();
+    expect(chat.getState().list).toEqual({ conversations: [], loading: false, hasMore: null, failed: true });
+
+    await openEstablished();
+    expect(positions()).toEqual([1]);
+
+    chat.retryList();
+    chat.retryList();
+    expect(transport.lists).toHaveLength(2);
+    expect(last(transport.lists).after).toBeNull();
+    // 完了するまでは、表示を保つ。
+    expect(chat.getState().list).toMatchObject({ loading: true, failed: true });
+    last(transport.lists).response.reply(ok({ conversations: [listed(bob, 1)], next: null }));
+    await settle();
+    expect(chat.getState().list).toMatchObject({ hasMore: false, failed: false });
+    expect(listedIds()).toEqual([CONV]);
+  });
+
+  it.each([
+    ['やり直す操作', () => chat.retryList()],
+    ['続きを求める操作', () => chat.loadMoreList()],
+  ])('続きの取得が、完了しなかった場合は、取得済みの会話を保ち、%sで、同じ続きを求め直す', async (_label, again) => {
+    await loadList([listed(bob, 3)], 'next-1');
+    chat.loadMoreList();
+    last(transport.lists).response.reply({ kind: 'failed' });
+    await settle();
+    expect(chat.getState().list).toMatchObject({ loading: false, hasMore: true, failed: true });
+    expect(listedIds()).toEqual([CONV]);
+
+    again();
+    expect(last(transport.lists).after).toBe('next-1');
+    last(transport.lists).response.reply(ok({ conversations: [listed(carol, 2)], next: 'next-2' }));
+    await settle();
+    expect(chat.getState().list).toMatchObject({ hasMore: true, failed: false });
+
+    // 完了した後は、やり直すものが、ない。続きは、次の位置から求める。
+    chat.retryList();
+    expect(transport.lists).toHaveLength(3);
+    chat.loadMoreList();
+    expect(last(transport.lists).after).toBe('next-2');
+  });
+
+  it.each(incompletes)('1件分の取得が、完了しなかった場合(%s)は、その会話を加えず、やり直しで、同じ1件分を求め直す', async (_label, result) => {
+    await loadList([listed(carol, 1)]);
+    arrive(bob, 3);
+    last(transport.listed).response.reply(result);
+    await settle();
+    expect(chat.getState().list).toMatchObject({ hasMore: false, failed: true });
+    expect(listedIds()).toEqual([OTHER]);
+
+    chat.retryList();
+    chat.retryList();
+    expect(transport.listed).toHaveLength(2);
+    expect(last(transport.listed).conversationId).toBe(CONV);
+    expect(transport.lists).toHaveLength(1);
+    last(transport.listed).response.reply(ok(listed(bob, 3)));
+    await settle();
+    expect(chat.getState().list.failed).toBe(false);
+    expect(listedIds()).toEqual([CONV, OTHER]);
+  });
+
+  it('1件分の取得が、完了しなかった会話に、次のメッセージが届くと、求め直し、完了すると、表示を除く', async () => {
+    await loadList([listed(carol, 1)]);
+    arrive(bob, 3);
+    last(transport.listed).response.reply({ kind: 'failed' });
+    await settle();
+    arrive(bob, 4);
+    expect(transport.listed).toHaveLength(2);
+    last(transport.listed).response.reply(ok(listed(bob, 4)));
+    await settle();
+    expect(chat.getState().list).toMatchObject({ conversations: [listed(bob, 4), listed(carol, 1)], failed: false });
+  });
+
+  it('1件分の取得が、完了しなかった会話を、一覧の応答が示すと、届いた日時で加え、表示を除く', async () => {
+    chat.loadList();
+    arrive(bob, 3);
+    last(transport.listed).response.reply({ kind: 'failed' });
+    await settle();
+    expect(chat.getState().list.failed).toBe(true);
+
+    // 一覧の応答は、届いたメッセージが保管される前の姿である。
+    last(transport.lists).response.reply(ok({ conversations: [listed(carol, 2), listed(bob, 1)], next: null }));
+    await settle();
+    expect(chat.getState().list).toMatchObject({ conversations: [listed(bob, 3), listed(carol, 2)], failed: false });
+
+    // やり直すものは、ない。
+    chat.retryList();
+    expect(transport.listed).toHaveLength(1);
+  });
+
+  it('完了しなかった取得を、すべて求め直し、すべてが完了するまで、表示を保つ', async () => {
+    chat.loadList();
+    arrive(bob, 3);
+    arrive(carol, 2);
+    last(transport.lists).response.reply({ kind: 'failed' });
+    for (const one of transport.listed) one.response.reply({ kind: 'unreachable' });
+    await settle();
+
+    chat.retryList();
+    expect(transport.lists).toHaveLength(2);
+    expect(transport.listed.map((one) => one.conversationId)).toEqual([CONV, OTHER, CONV, OTHER]);
+    // 一覧の応答が、届いたメッセージより前の姿でも、届いた日時で並べる。
+    last(transport.lists).response.reply(ok({ conversations: [listed(carol, 1)], next: null }));
+    transport.listed[2]?.response.reply(ok(listed(bob, 3)));
+    await settle();
+    expect(chat.getState().list).toMatchObject({ conversations: [listed(bob, 3), listed(carol, 2)], failed: true });
+
+    last(transport.listed).response.reply(ok(listed(carol, 2)));
+    await settle();
+    expect(chat.getState().list.failed).toBe(false);
+  });
+
+  it('10秒のうちに、応答が届かない場合も、同じである。後に届いた応答で、表示を変えない(CMN-08)', async () => {
+    chat.loadList();
+    arrive(bob, 1);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(chat.getState().list).toMatchObject({ loading: true, failed: false });
+    await vi.advanceTimersByTimeAsync(1);
+    last(transport.lists).response.reply(ok({ conversations: [listed(carol, 2)], next: null }));
+    last(transport.listed).response.reply(ok(listed(bob, 1)));
+    await settle();
+    expect(chat.getState().list).toEqual({ conversations: [], loading: false, hasMore: null, failed: true });
+
+    chat.retryList();
+    expect(transport.lists).toHaveLength(2);
+    expect(transport.listed).toHaveLength(2);
+  });
+});
+
+describe('相手のプロフィール(AUTH-44)', () => {
+  const renamed: Profile = { ...bob, handle: 'bob2', displayName: '新しい Bob' };
+
+  // 一覧、特定した相手、開いている会話の相手。
+  function shown(): (Profile | null | undefined)[] {
+    const { list, partner, conversation: open } = chat.getState();
+    return [list.conversations.find((item) => item.conversationId === CONV)?.partner, partner, open?.partner];
+  }
+
+  it('相手を特定すると、一覧と、開いている会話にも、その値で示す', async () => {
+    await loadList([listed(bob, 1)]);
+    chat.openListed(CONV);
+    await find(renamed, CONV);
+    expect(shown()).toEqual([renamed, renamed, renamed]);
+  });
+
+  it('一覧の応答が示した値を、特定した相手と、開いている会話にも、示す', async () => {
+    await openEstablished();
+    await loadList([{ ...listed(bob, 1), partner: renamed }]);
+    expect(shown()).toEqual([renamed, renamed, renamed]);
+  });
+
+  it('1件分の応答が示した値を、特定した相手と、開いている会話にも、示す', async () => {
+    await openEstablished();
+    arrive(bob, 2);
+    last(transport.listed).response.reply(ok({ ...listed(bob, 2), partner: renamed }));
+    await settle();
+    expect(shown()).toEqual([renamed, renamed, renamed]);
+  });
+
+  it('後に求めた方でなく、後に届いた方の値で示す', async () => {
+    chat.loadList();
+    await find(renamed, CONV);
+    chat.openConversation();
+    last(transport.lists).response.reply(ok({ conversations: [listed(bob, 1)], next: null }));
+    await settle();
+    expect(shown()).toEqual([bob, bob, bob]);
   });
 });
 

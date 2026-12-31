@@ -3,10 +3,12 @@
 
 import type { Language } from '../chat/language';
 import type {
+  ConversationList,
   Delivery,
   FieldReason,
   FoundConversation,
   History,
+  ListedConversation,
   Message,
   Profile,
   ProfileErrors,
@@ -29,12 +31,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+// parseItems は、並びの、すべての項目を、parse で読む。1つでも、読めなければ、undefined である。
+function parseItems<T>(value: unknown, parse: (item: unknown) => T | undefined): T[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const parsed: T[] = [];
+  for (const item of value) {
+    const one = parse(item);
+    if (one === undefined) return undefined;
+    parsed.push(one);
+  }
+  return parsed;
+}
+
+function isDateTime(value: unknown): value is string {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value));
+}
+
 function parseMessage(value: unknown): Message | undefined {
   if (!isRecord(value)) return undefined;
   const { conversationId, position, senderId, sentAt, body } = value;
   if (typeof conversationId !== 'string' || typeof senderId !== 'string' || typeof body !== 'string') return undefined;
   if (typeof position !== 'number' || !Number.isSafeInteger(position)) return undefined;
-  if (typeof sentAt !== 'string' || Number.isNaN(Date.parse(sentAt))) return undefined;
+  if (!isDateTime(sentAt)) return undefined;
   return { conversationId, position, senderId, sentAt, body };
 }
 
@@ -51,6 +69,22 @@ function parseConversation(value: unknown): FoundConversation | undefined {
   const { conversationId } = value;
   if (partner === undefined || (conversationId !== null && typeof conversationId !== 'string')) return undefined;
   return { partner, conversationId };
+}
+
+function parseListedConversation(value: unknown): ListedConversation | undefined {
+  if (!isRecord(value)) return undefined;
+  const partner = parseProfile(value.partner);
+  const { conversationId, lastSentAt } = value;
+  if (partner === undefined || typeof conversationId !== 'string' || !isDateTime(lastSentAt)) return undefined;
+  return { conversationId, partner, lastSentAt };
+}
+
+function parseConversationList(value: unknown): ConversationList | undefined {
+  if (!isRecord(value)) return undefined;
+  const { next } = value;
+  const conversations = parseItems(value.conversations, parseListedConversation);
+  if (conversations === undefined || (next !== null && typeof next !== 'string')) return undefined;
+  return { conversations, next };
 }
 
 function parseDelivery(value: unknown): Delivery | undefined {
@@ -82,15 +116,10 @@ function parseProfileErrors(value: unknown): ProfileErrors {
 
 function parseHistory(value: unknown): History | undefined {
   if (!isRecord(value)) return undefined;
-  const { messages, hasMore } = value;
-  if (!Array.isArray(messages) || typeof hasMore !== 'boolean') return undefined;
-  const parsed: Message[] = [];
-  for (const item of messages) {
-    const message = parseMessage(item);
-    if (message === undefined) return undefined;
-    parsed.push(message);
-  }
-  return { messages: parsed, hasMore };
+  const { hasMore } = value;
+  const messages = parseItems(value.messages, parseMessage);
+  if (messages === undefined || typeof hasMore !== 'boolean') return undefined;
+  return { messages, hasMore };
 }
 
 // request は、要求を送り、応答を、結果に直す。body は、JSON にして送る本体である。
@@ -187,6 +216,17 @@ export function createTransport(origin: string): Transport {
       const url = new URL('/api/conversations', origin);
       url.searchParams.set('partner', handle);
       return request('GET', url, parseConversation);
+    },
+
+    listConversations(after: string | null): Promise<Result<ConversationList>> {
+      const url = new URL('/api/conversation-list', origin);
+      if (after !== null) url.searchParams.set('after', after);
+      return request('GET', url, parseConversationList);
+    },
+
+    readListedConversation(conversationId: string): Promise<Result<ListedConversation>> {
+      const url = new URL(`/api/conversation-list/${encodeURIComponent(conversationId)}`, origin);
+      return request('GET', url, parseListedConversation);
     },
 
     sendMessage(target: SendTarget, sendId: string, body: string): Promise<Result<Message>> {

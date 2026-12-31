@@ -151,6 +151,10 @@ func TestUnknownAPIPath(t *testing.T) {
 		{"GET", "/api/conversations/"},
 		{"GET", "/api/conversations/" + convID},
 		{"GET", "/api/conversations/" + convID + "/messages/1"},
+		{"POST", "/api/conversation-list"},
+		{"GET", "/api/conversation-list/"},
+		{"POST", "/api/conversation-list/" + convID},
+		{"GET", "/api/conversation-list/" + convID + "/x"},
 		{"POST", "/api/stream"},
 		{"GET", "/api/stream/x"},
 		{"GET", "/api/registrations"},
@@ -196,11 +200,10 @@ func TestRejectionResponses(t *testing.T) {
 			f := newFixture(t)
 			// 包まれた拒否も、拒否として扱う。
 			err := fmt.Errorf("包んだ: %w", inport.Rejection{Reason: c.reason})
-			f.find.err, f.send.err, f.history.err, f.subscribe.err = err, err, err, err
-			wantError(t, f.do(as(request("GET", "/api/conversations?partner=bob", ""), "alice")), c.status, c.code)
-			wantError(t, f.do(as(request("POST", "/api/messages", `{}`), "alice")), c.status, c.code)
-			wantError(t, f.do(as(request("GET", "/api/conversations/"+convID+"/messages", ""), "alice")), c.status, c.code)
-			wantError(t, f.do(as(request("GET", "/api/stream", ""), "alice")), c.status, c.code)
+			f.failConversationPorts(err)
+			for _, r := range conversationRequests("bob") {
+				wantError(t, f.do(r), c.status, c.code)
+			}
 			if got := f.log.String(); got != "" {
 				t.Errorf("拒否を、記録に書いた: %s", got)
 			}
@@ -212,7 +215,7 @@ func TestRejectionResponses(t *testing.T) {
 func TestFailureResponses(t *testing.T) {
 	f := newFixture(t)
 	err := fmt.Errorf("usecase: 保管できなかった: %w", errInjected)
-	f.find.err, f.send.err, f.history.err, f.subscribe.err = err, err, err, err
+	f.failConversationPorts(err)
 	for _, r := range conversationRequests("bob") {
 		wantError(t, f.do(r), http.StatusInternalServerError, "internal")
 	}
@@ -228,12 +231,12 @@ func TestUnknownReasonIsFailure(t *testing.T) {
 	for _, reason := range []inport.Reason{0, 999} {
 		f := newFixture(t)
 		err := inport.Rejection{Reason: reason}
-		f.find.err, f.send.err, f.history.err, f.subscribe.err = err, err, err, err
+		f.failConversationPorts(err)
 		for _, r := range conversationRequests(secret) {
 			wantError(t, f.do(r), http.StatusInternalServerError, "internal")
 		}
 		log := f.log.String()
-		if strings.Count(log, "\n") != 4 || strings.Count(log, "source="+testSource) != 4 {
+		if strings.Count(log, "\n") != 6 || strings.Count(log, "source="+testSource) != 6 {
 			t.Errorf("記録が違う:\n%s", log)
 		}
 		if strings.Contains(log, secret) {
@@ -242,12 +245,19 @@ func TestUnknownReasonIsFailure(t *testing.T) {
 	}
 }
 
+// failConversationPorts は、会話に関わる口の、どれにも、err を返させる。
+func (f *fixture) failConversationPorts(err error) {
+	f.find.err, f.send.err, f.history.err, f.list.err, f.listed.err, f.subscribe.err = err, err, err, err, err, err
+}
+
 // conversationRequests は、会話に関わる要求の、それぞれ。どの項目にも、value を入れる。
 func conversationRequests(value string) []*http.Request {
 	return []*http.Request{
 		as(request("GET", "/api/conversations?partner="+value, ""), value),
 		as(request("POST", "/api/messages", `{"body":"`+value+`","sendId":"`+value+`"}`), value),
 		as(request("GET", "/api/conversations/"+value+"/messages?before="+value, ""), value),
+		as(request("GET", "/api/conversation-list?after="+value, ""), value),
+		as(request("GET", "/api/conversation-list/"+value, ""), value),
 		as(request("GET", "/api/stream?x="+value, ""), value),
 	}
 }

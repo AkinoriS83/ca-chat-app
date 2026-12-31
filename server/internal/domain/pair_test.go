@@ -47,6 +47,19 @@ func TestPairIncludes(t *testing.T) {
 	}
 }
 
+// 2人のうち、もう一方を返す(CNV-08 の、相手)。
+func TestPairOther(t *testing.T) {
+	pair, err := NewPair("alice", "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for user, want := range map[UserID]UserID{"alice": "bob", "bob": "alice"} {
+		if got := pair.Other(user); got != want {
+			t.Errorf("Other(%q) = %q, want %q", user, got, want)
+		}
+	}
+}
+
 // 再現は、検証と、並べ直しを、やり直さない。
 func TestRestorePair(t *testing.T) {
 	pair, err := NewPair("bob", "alice")

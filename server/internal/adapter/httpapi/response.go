@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/AkinoriS83/ca-chat-app/server/internal/inport"
 )
@@ -91,6 +92,19 @@ type historyJSON struct {
 	HasMore  bool          `json:"hasMore"`
 }
 
+// listedConversationJSON は、会話の一覧の1件。一覧と、1件分の応答で、同じ形を使う(CNV-08、CNV-13)。
+type listedConversationJSON struct {
+	ConversationID string      `json:"conversationId"`
+	Partner        profileJSON `json:"partner"`
+	LastSentAt     string      `json:"lastSentAt"`
+}
+
+// conversationListJSON は、会話の一覧の応答。続きが残っていない場合は、next が null になる。
+type conversationListJSON struct {
+	Conversations []listedConversationJSON `json:"conversations"`
+	Next          *string                  `json:"next"`
+}
+
 func toProfileJSON(out inport.ProfileOutput) profileJSON {
 	return profileJSON{ID: out.ID, Handle: out.Handle, DisplayName: out.DisplayName}
 }
@@ -100,10 +114,20 @@ func toMessageJSON(out inport.MessageOutput) messageJSON {
 		ConversationID: out.ConversationID,
 		Position:       out.Position,
 		SenderID:       out.Sender,
-		SentAt:         out.SentAt.UTC().Format(sentAtLayout),
+		SentAt:         formatSentAt(out.SentAt),
 		Body:           out.Body,
 	}
 }
+
+func toListedConversationJSON(out inport.ListedConversationOutput) listedConversationJSON {
+	return listedConversationJSON{
+		ConversationID: out.ConversationID,
+		Partner:        toProfileJSON(out.Partner),
+		LastSentAt:     formatSentAt(out.LastSentAt),
+	}
+}
+
+func formatSentAt(at time.Time) string { return at.UTC().Format(sentAtLayout) }
 
 // rejectionResponse は、拒否の理由に対応する、状態コードと、符号を返す。
 func rejectionResponse(reason inport.Reason) (status int, code string, ok bool) {

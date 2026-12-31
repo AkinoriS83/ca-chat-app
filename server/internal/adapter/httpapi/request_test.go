@@ -100,6 +100,8 @@ func TestInvalidSequenceOutsideBody(t *testing.T) {
 		"起点": func() *http.Request {
 			return as(request("GET", "/api/conversations/"+convID+"/messages?before=%ed%a0%80", ""), "alice")
 		},
+		"続きの位置":          func() *http.Request { return as(request("GET", "/api/conversation-list?after=%ff", ""), "alice") },
+		"一覧の1件分の、会話の識別子": func() *http.Request { return as(request("GET", "/api/conversation-list/%ff", ""), "alice") },
 	}
 	for name, newRequest := range requests {
 		t.Run(name, func(t *testing.T) {
@@ -118,6 +120,8 @@ func TestMalformedQuery(t *testing.T) {
 		"/api/conversations?partner=%zz",
 		"/api/conversations?partner=bob&x=%",
 		"/api/conversations/" + convID + "/messages?before=%2",
+		"/api/conversation-list?after=%zz",
+		"/api/conversation-list/" + convID + "?x=%",
 		"/api/stream?x=%zz",
 		"/api/conversations?partner=bob;x=1",
 	} {
