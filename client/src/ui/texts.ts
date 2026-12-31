@@ -61,6 +61,11 @@ export interface Texts {
   identity: (profile: Profile) => string;
   loggedInAs: (me: Profile) => string;
   logout: string;
+  conversationsHeading: string;
+  noConversations: string;
+  loadMoreConversations: string;
+  noMoreConversations: string;
+  conversationsIncomplete: string;
   partnerHandle: string;
   find: string;
   openConversation: string;

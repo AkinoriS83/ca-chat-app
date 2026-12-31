@@ -1,0 +1,52 @@
+<script lang="ts">
+  // 会話の一覧(CNV-08〜10、CNV-12)。会話を開くボタンの並び、続きを読み込むボタン、読み込めなかったことの表示からなる。
+  // 最後の送信の日時と、本文は、示さない(CNV-09)。
+  import type { Chat, ListState } from '../chat/chat';
+  import type { Texts } from './texts';
+
+  let { chat, list, t }: { chat: Chat; list: ListState; t: Texts } = $props();
+</script>
+
+<section aria-labelledby="conversations">
+  <h2 id="conversations">{t.conversationsHeading}</h2>
+  {#if list.conversations.length > 0}
+    <ul>
+      {#each list.conversations as { conversationId, partner } (conversationId)}
+        <li>
+          <button type="button" onclick={() => chat.openListed(conversationId)}>{t.identity(partner)}</button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+  {#if list.hasMore === true}
+    <button type="button" disabled={list.loading} onclick={() => chat.loadMoreList()}>{t.loadMoreConversations}</button>
+  {:else if list.hasMore === false}
+    <p class="end">{list.conversations.length > 0 ? t.noMoreConversations : t.noConversations}</p>
+  {/if}
+  {#if list.failed}
+    <p class="notice" role="alert">{t.conversationsIncomplete}</p>
+    <button type="button" onclick={() => chat.retryList()}>{t.retry}</button>
+  {/if}
+</section>
+
+<style>
+  ul {
+    padding: 0;
+    list-style: none;
+  }
+
+  li {
+    margin: 0.5rem 0;
+  }
+
+  li button {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+
+  .end {
+    color: #555;
+    font-size: 0.875rem;
+  }
+</style>

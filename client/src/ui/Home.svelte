@@ -1,11 +1,12 @@
 <script lang="ts">
   // ログイン済みの画面(AUTH-23)。ログインしている利用者、プロフィールの編集、連絡先の変更の申し込み、
-  // 秘密の変更、相手の特定、開いている会話からなる。現在の連絡先は、示さない(AUTH-49)。
+  // 秘密の変更、会話の一覧、相手の特定、開いている会話からなる。現在の連絡先は、示さない(AUTH-49)。
   import { untrack } from 'svelte';
 
   import type { App, HomeScreen } from '../chat/app';
   import type { FieldReason } from '../chat/types';
   import Conversation from './Conversation.svelte';
+  import ConversationList from './ConversationList.svelte';
   import type { Texts } from './texts';
 
   let { app, screen, t }: { app: App; screen: HomeScreen; t: Texts } = $props();
@@ -179,6 +180,8 @@
     {/if}
   </form>
 </section>
+
+<ConversationList {chat} list={view.list} {t} />
 
 <!-- 相手の特定(CNV-01)。 -->
 <form class="fields find" onsubmit={submit}>
