@@ -7,6 +7,7 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
@@ -134,6 +135,27 @@ func findJoinedConversation(ctx context.Context, store outport.MessageStore, op 
 		return denied()
 	}
 	return conv, nil
+}
+
+// errPartnerMissing は、会話の相手が、居ない。利用者は、除かれないため、起きないはずである。
+var errPartnerMissing = errors.New("会話の相手が、居ない")
+
+// describeListed は、一覧の1件を、端末へ渡すデータ構造に詰める(CNV-08、CNV-13)。
+//
+// 相手は、2人のうち、要求を行った利用者でない方である。プロフィールは、その時点の値を引く。
+func describeListed(ctx context.Context, accounts outport.Accounts, op *operation, listed domain.ListedConversation) (inport.ListedConversationOutput, error) {
+	partner, found, err := accounts.FindByID(ctx, listed.Conversation.Pair.Other(op.actor))
+	if err == nil && !found {
+		err = errPartnerMissing
+	}
+	if err != nil {
+		return inport.ListedConversationOutput{}, op.fail("会話の相手を引けなかった", err)
+	}
+	return inport.ListedConversationOutput{
+		ConversationID: listed.Conversation.ID.String(),
+		Partner:        toProfile(partner),
+		LastSentAt:     listed.LastSentAt,
+	}, nil
 }
 
 // toProfile は、利用者を、端末へ渡すデータ構造に詰め替える。

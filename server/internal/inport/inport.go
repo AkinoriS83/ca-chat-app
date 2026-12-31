@@ -74,6 +74,16 @@ type FindConversation interface {
 	Execute(ctx context.Context, in FindConversationInput) (FindConversationOutput, error)
 }
 
+// ListConversations は、会話の一覧を取得する(CNV-08)。
+type ListConversations interface {
+	Execute(ctx context.Context, in ListConversationsInput) (ListConversationsOutput, error)
+}
+
+// ReadListedConversation は、一覧の1件分を取得する(CNV-13)。
+type ReadListedConversation interface {
+	Execute(ctx context.Context, in ReadListedConversationInput) (ListedConversationOutput, error)
+}
+
 // SendMessage は、メッセージを送信する(MSG-05)。
 type SendMessage interface {
 	Execute(ctx context.Context, in SendMessageInput) (MessageOutput, error)
@@ -219,6 +229,35 @@ type FindConversationOutput struct {
 	ConversationID string
 }
 
+// ListConversationsInput は、ListConversations の入力。
+type ListConversationsInput struct {
+	Caller
+	// After は、続きの位置を示す値。nil は、指定がないことを表す。形式は、確かめていない。
+	After *string
+}
+
+// ListConversationsOutput は、ListConversations の結果。
+type ListConversationsOutput struct {
+	// Conversations は、CNV-08 の並びである。
+	Conversations []ListedConversationOutput
+	// Next は、続きの位置を示す値。nil は、続きが、残っていないことを表す。
+	Next *string
+}
+
+// ReadListedConversationInput は、ReadListedConversation の入力。
+type ReadListedConversationInput struct {
+	Caller
+	ConversationID string
+}
+
+// ListedConversationOutput は、一覧の1件。連絡先は、持たない(CNV-08)。
+type ListedConversationOutput struct {
+	ConversationID string
+	Partner        ProfileOutput
+	// LastSentAt は、最後の送信の日時。
+	LastSentAt time.Time
+}
+
 // SendMessageInput は、SendMessage の入力。nil は、指定がないことを表す(MSG-10)。
 type SendMessageInput struct {
 	Caller
@@ -276,7 +315,7 @@ type MessageOutput struct {
 // Reason は、拒否の理由。
 type Reason int
 
-// 拒否の理由。同じ応答にすると、仕様が定めた拒否(AUTH-03、AUTH-15、AUTH-22、AUTH-34、AUTH-57、CNV-06、MSG-12、MSG-16。MSG-17 の2つの場合)は、理由を、1つにする。
+// 拒否の理由。同じ応答にすると、仕様が定めた拒否(AUTH-03、AUTH-15、AUTH-22、AUTH-34、AUTH-57、CNV-06、CNV-14、MSG-12、MSG-16。MSG-17 の2つの場合)は、理由を、1つにする。
 const (
 	// ReasonCrossOrigin は、別の出所からの要求である(CMN-03)。ハンドラーが作る。
 	ReasonCrossOrigin Reason = iota + 1
@@ -290,11 +329,11 @@ const (
 	ReasonBodyTooLong
 	// ReasonBodyEmpty は、本文が、空である(MSG-09。MSG-04)。
 	ReasonBodyEmpty
-	// ReasonInvalidInput は、入力が正しくない(AUTH-12、AUTH-20、AUTH-31、AUTH-37、AUTH-46、AUTH-52、MSG-10、MSG-17)。
+	// ReasonInvalidInput は、入力が正しくない(AUTH-12、AUTH-20、AUTH-31、AUTH-37、AUTH-46、AUTH-52、CNV-11、MSG-10、MSG-17)。
 	ReasonInvalidInput
 	// ReasonPartnerIsSelf は、相手が、自分自身である(CNV-03、MSG-11)。
 	ReasonPartnerIsSelf
-	// ReasonNotFound は、見つからない(CNV-04、CNV-06、MSG-12、MSG-16)。
+	// ReasonNotFound は、見つからない(CNV-04、CNV-06、CNV-14、MSG-12、MSG-16)。
 	ReasonNotFound
 	// ReasonRateLimited は、頻度の上限を超えた(CMN-11。AUTH-13、AUTH-14、AUTH-32、AUTH-33、AUTH-45、AUTH-55、AUTH-56、CNV-07)。
 	ReasonRateLimited

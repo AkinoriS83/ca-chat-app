@@ -21,6 +21,14 @@ var authenticated = map[string]func(f *fixture, caller inport.Caller) error{
 		_, err := f.find(caller, "")
 		return err
 	},
+	"list_conversations": func(f *fixture, caller inport.Caller) error {
+		_, err := f.listConversations(caller, ptr("x"))
+		return err
+	},
+	"read_listed_conversation": func(f *fixture, caller inport.Caller) error {
+		_, err := f.readListed(caller, "1")
+		return err
+	},
 	"send_message": func(f *fixture, caller inport.Caller) error {
 		_, err := f.sendMessage().Execute(context.Background(), inport.SendMessageInput{Caller: caller, Body: ptr("")})
 		return err

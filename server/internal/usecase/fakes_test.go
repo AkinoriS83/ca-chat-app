@@ -58,6 +58,17 @@ type fakeStore struct {
 	historyID          domain.ConversationID
 	historyBefore      *domain.Position
 	historyLimit       int
+
+	listed      []domain.ListedConversation
+	listedMore  bool
+	listedErr   error
+	listedUser  domain.UserID
+	listedAfter *domain.ListPosition
+	listedLimit int
+
+	lastSentAt    time.Time // ゼロ値の場合は、メッセージがない
+	lastSentAtErr error
+	lastSentAtID  domain.ConversationID
 }
 
 func (f *fakeStore) FindByPair(_ context.Context, pair domain.Pair) (domain.Conversation, bool, error) {
@@ -110,14 +121,16 @@ func (f *fakeStore) History(_ context.Context, id domain.ConversationID, before 
 	return f.historyMsgs, f.historyMore, f.historyAnchorFound, f.historyErr
 }
 
-func (f *fakeStore) ListByParticipant(_ context.Context, _ domain.UserID, _ *domain.ListPosition, _ int) ([]domain.ListedConversation, bool, error) {
+func (f *fakeStore) ListByParticipant(_ context.Context, user domain.UserID, after *domain.ListPosition, limit int) ([]domain.ListedConversation, bool, error) {
 	noteEvent(f.events, "ListByParticipant")
-	return nil, false, nil
+	f.listedUser, f.listedAfter, f.listedLimit = user, after, limit
+	return f.listed, f.listedMore, f.listedErr
 }
 
-func (f *fakeStore) LastSentAt(_ context.Context, _ domain.ConversationID) (time.Time, bool, error) {
+func (f *fakeStore) LastSentAt(_ context.Context, id domain.ConversationID) (time.Time, bool, error) {
 	noteEvent(f.events, "LastSentAt")
-	return time.Time{}, false, nil
+	f.lastSentAtID = id
+	return f.lastSentAt, !f.lastSentAt.IsZero(), f.lastSentAtErr
 }
 
 // fakeDelivery は、出力ポート Delivery の、偽の実装。
@@ -259,7 +272,7 @@ func wantRejection(t *testing.T, err error, reason inport.Reason) {
 	}
 	// ドメインのエラーの値を、そのまま返さない。
 	for _, domainErr := range []error{
-		domain.ErrSelfPair, domain.ErrConversationIDInvalid, domain.ErrSendIDInvalid, domain.ErrPositionInvalid,
+		domain.ErrSelfPair, domain.ErrConversationIDInvalid, domain.ErrSendIDInvalid, domain.ErrPositionInvalid, domain.ErrListPositionInvalid,
 		domain.ErrBodyInvalidChar, domain.ErrBodyTooLong, domain.ErrBodyEmpty,
 		domain.ErrTokenInvalid, domain.ErrContactInvalid, domain.ErrHandleTooShort, domain.ErrHandleTooLong, domain.ErrHandleInvalidChar,
 		domain.ErrSecretTooShort, domain.ErrSecretTooLong,
@@ -270,8 +283,14 @@ func wantRejection(t *testing.T, err error, reason inport.Reason) {
 	}
 }
 
-// wantFailure は、err が、拒否ではなく、処理の失敗(CMN-07)であることを確かめる。
+// wantFailure は、err が、拒否ではなく、注入した失敗による、処理の失敗(CMN-07)であることを確かめる。
 func wantFailure(t *testing.T, err error) {
+	t.Helper()
+	wantFailureOf(t, err, errInjected)
+}
+
+// wantFailureOf は、err が、拒否ではなく、cause による、処理の失敗(CMN-07)であることを確かめる。
+func wantFailureOf(t *testing.T, err, cause error) {
 	t.Helper()
 	if err == nil {
 		t.Fatalf("失敗が、返らなかった")
@@ -280,7 +299,7 @@ func wantFailure(t *testing.T, err error) {
 	if errors.As(err, &rejection) {
 		t.Fatalf("失敗が、拒否として返った: 理由 %d", rejection.Reason)
 	}
-	if !errors.Is(err, errInjected) {
+	if !errors.Is(err, cause) {
 		t.Fatalf("元のエラーを、辿れない: %v", err)
 	}
 }

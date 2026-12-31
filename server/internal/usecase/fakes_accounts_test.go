@@ -586,16 +586,21 @@ func mustContact(t *testing.T, raw string) domain.Contact {
 }
 
 // wantRecorded は、記録された出来事を、確かめる(CMN-12)。失敗の出来事は、元のエラーを、辿れることを確かめる。
+// 元のエラーは、want の Err である。Err がない場合は、注入した失敗である。
 func wantRecorded(t *testing.T, log *fakeLog, want ...outport.Event) {
 	t.Helper()
 	if len(log.recorded) != len(want) {
 		t.Fatalf("記録の数が違う: got %+v, want %+v", log.recorded, want)
 	}
 	for i, event := range log.recorded {
-		if failed := event.Kind == outport.EventFailure; failed != (event.Err != nil) || failed && !errors.Is(event.Err, errInjected) {
+		cause := want[i].Err
+		if cause == nil {
+			cause = errInjected
+		}
+		if failed := event.Kind == outport.EventFailure; failed != (event.Err != nil) || failed && !errors.Is(event.Err, cause) {
 			t.Errorf("%d 件目のエラーが違う: %v", i, event.Err)
 		}
-		event.Err = nil
+		event.Err = want[i].Err
 		if !event.At.Equal(want[i].At) {
 			t.Errorf("%d 件目の時刻が違う: got %v, want %v", i, event.At, want[i].At)
 		}
