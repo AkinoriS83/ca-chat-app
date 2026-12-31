@@ -52,6 +52,20 @@ export interface FoundConversation {
   conversationId: string | null;
 }
 
+// ListedConversation は、会話の一覧の1件(CNV-08)。一覧の応答と、一覧の1件分の応答(CNV-13)で、同じ形である。
+export interface ListedConversation {
+  conversationId: string;
+  partner: Profile;
+  // lastSentAt は、最後の送信の日時。形は、Message の sentAt と、同じである。
+  lastSentAt: string;
+}
+
+// ConversationList は、会話の一覧の応答(CNV-08)。next は、続きの位置を示す値であり、null は、続きが残っていないことを表す。
+export interface ConversationList {
+  conversations: ListedConversation[];
+  next: string | null;
+}
+
 // History は、履歴の応答。messages は、順序の昇順である。
 export interface History {
   messages: Message[];
@@ -107,6 +121,10 @@ export interface Transport {
   openStream(onDelivery: (delivery: Delivery) => void, onSessionEnded: () => void): Stream;
   // 相手を、識別名で指定して、1on1会話を求める(CNV-02)。
   findConversation(handle: string): Promise<Result<FoundConversation>>;
+  // 会話の一覧を求める(CNV-08)。after は、続きの位置を示す値であり、null は、指定がないことを表す。
+  listConversations(after: string | null): Promise<Result<ConversationList>>;
+  // 一覧の1件分を求める(CNV-13)。
+  readListedConversation(conversationId: string): Promise<Result<ListedConversation>>;
   sendMessage(target: SendTarget, sendId: string, body: string): Promise<Result<Message>>;
   // 履歴を求める(MSG-15)。before は、起点のメッセージの順序であり、null は、指定がないことを表す。
   readHistory(conversationId: string, before: number | null): Promise<Result<History>>;

@@ -264,6 +264,9 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
         show({ kind: 'incomplete' });
         return;
       }
+      // 会話の一覧は、接続が成り立った後に求める。先に求めると、その間に保管されたメッセージが、並びから欠ける(CNV-10、
+      // ADR-0003)。
+      chat.loadList();
       const contactChanged = contactChangedOf === me.id;
       contactChangedOf = null;
       show({

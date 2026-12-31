@@ -4,9 +4,11 @@ import { vi } from 'vitest';
 
 import type { Language, LanguageStore } from './language';
 import type {
+  ConversationList,
   Delivery,
   FoundConversation,
   History,
+  ListedConversation,
   Message,
   Profile,
   ProfilePatch,
@@ -54,6 +56,8 @@ export class FakeTransport implements Transport {
   streams: { deliver: (delivery: Delivery) => void; endSession: () => void; opened: Pending<null>; closed: boolean }[] =
     [];
   finds: { handle: string; response: Pending<FoundConversation> }[] = [];
+  lists: { after: string | null; response: Pending<ConversationList> }[] = [];
+  listed: { conversationId: string; response: Pending<ListedConversation> }[] = [];
   sends: { target: SendTarget; sendId: string; body: string; response: Pending<Message> }[] = [];
   histories: { conversationId: string; before: number | null; response: Pending<History> }[] = [];
 
@@ -140,6 +144,18 @@ export class FakeTransport implements Transport {
     return response.promise;
   }
 
+  listConversations(after: string | null): Promise<Result<ConversationList>> {
+    const response = pending<ConversationList>();
+    this.lists.push({ after, response });
+    return response.promise;
+  }
+
+  readListedConversation(conversationId: string): Promise<Result<ListedConversation>> {
+    const response = pending<ListedConversation>();
+    this.listed.push({ conversationId, response });
+    return response.promise;
+  }
+
   sendMessage(target: SendTarget, sendId: string, body: string): Promise<Result<Message>> {
     const response = pending<Message>();
     this.sends.push({ target, sendId, body, response });
@@ -200,6 +216,16 @@ export function message(position: number, overrides: Partial<Message> = {}): Mes
 // delivery は、届いた内容を作る。参加者は、断りがなければ、Alice と Bob である。
 export function delivery(item: Message, participantIds: readonly [string, string] = [alice.id, bob.id]): Delivery {
   return { participantIds, message: item };
+}
+
+// at は、テストの中で比べる日時を作る。n が大きいほど、新しい。
+export function at(n: number): string {
+  return new Date(Date.UTC(2026, 11, 27, 0, 0, 0, n)).toISOString();
+}
+
+// listed は、会話の一覧の1件を作る。会話は、相手によって決まる。
+export function listed(partner: Profile, n: number): ListedConversation {
+  return { conversationId: `conv-alice-${partner.handle}`, partner, lastSentAt: at(n) };
 }
 
 // settle は、約束の続きを、進める。時計は、進めない。

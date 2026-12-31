@@ -11,7 +11,21 @@ import {
   type SignInScreen,
 } from './app';
 import type { Language } from './language';
-import { alice, bob, carol, CONV, delivery, FakeTransport, last, message, ok, rejected, sendIds, settle } from './testing';
+import {
+  alice,
+  bob,
+  carol,
+  CONV,
+  delivery,
+  FakeTransport,
+  last,
+  listed,
+  message,
+  ok,
+  rejected,
+  sendIds,
+  settle,
+} from './testing';
 
 // 画面とログイン状態を扱う、状態と手順のテスト。通信を、偽の実装に替え、時計を進める(ADR-0006「テストの割り当て」)。
 
@@ -184,6 +198,50 @@ describe('アプリを開く(AUTH-23)', () => {
     last(transport.streams).opened.reply(ok(null));
     await settle();
     expect(app.getScreen()).toEqual({ kind: 'incomplete' });
+  });
+});
+
+describe('会話の一覧の取得と、配信の接続の順(CNV-08、CNV-10)', () => {
+  it('配信の接続が成り立った後に、一覧を求める', async () => {
+    app.open();
+    last(transport.currentUsers).response.reply(ok(alice));
+    await settle();
+    expect(transport.streams).toHaveLength(1);
+    expect(transport.lists).toHaveLength(0);
+
+    last(transport.streams).opened.reply(ok(null));
+    await settle();
+    expect(transport.lists).toHaveLength(1);
+    expect(last(transport.lists).after).toBeNull();
+    expect(home().chat.getState().list).toMatchObject({ loading: true, hasMore: null });
+  });
+
+  it('接続が成り立たない場合は、求めない', async () => {
+    app.open();
+    last(transport.currentUsers).response.reply(ok(alice));
+    await settle();
+    last(transport.streams).opened.reply({ kind: 'unreachable' });
+    await settle();
+    expect(transport.lists).toHaveLength(0);
+  });
+
+  it.each(['一覧', '続き', '1件分'])('%s の要求が、AUTH-03 で拒否された場合は、一覧を捨てて、ログインを求める(AUTH-26)', async (which) => {
+    await openAsAlice();
+    const { chat } = home();
+    if (which !== '一覧') {
+      last(transport.lists).response.reply(ok({ conversations: [listed(bob, 1)], next: 'next-1' }));
+      await settle();
+    }
+    if (which === '続き') chat.loadMoreList();
+    if (which === '1件分') {
+      last(transport.streams).deliver(delivery(message(1, { conversationId: 'conv-alice-carol' }), [alice.id, carol.id]));
+      last(transport.listed).response.reply(rejected('login_required'));
+    } else {
+      last(transport.lists).response.reply(rejected('login_required'));
+    }
+    await settle();
+    expect(signIn().reason).toBe('loginRequired');
+    expect(chat.getState().list).toEqual({ conversations: [], loading: false, hasMore: null, failed: false });
   });
 });
 
@@ -814,6 +872,7 @@ describe('ログイン状態が無効になった時(AUTH-26)', () => {
     expect(signIn()).toMatchObject({ reason: 'loginRequired', login: { contact: '', secret: '' } });
     expect(last(transport.streams).closed).toBe(true);
     expect(chat.getState()).toEqual({
+      list: { conversations: [], loading: false, hasMore: null, failed: false },
       handle: '',
       finding: false,
       findNotice: null,
