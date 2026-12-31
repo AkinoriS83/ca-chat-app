@@ -39,6 +39,19 @@ type MessageStore interface {
 	//   - msgs は、順序の昇順とする。
 	//   - more は、返したものより古いメッセージが、残っているかを示す。
 	History(ctx context.Context, id domain.ConversationID, before *domain.Position, limit int) (msgs []domain.Message, more bool, anchorFound bool, err error)
+
+	// ListByParticipant は、user が参加者である会話を、最後の送信の日時(その会話のメッセージの、SentAt のうち、
+	// 最も新しいもの)が新しい順に返す(CNV-08)。
+	//
+	//   - 返すのは、user を、Pair に含む会話だけである。after が、どの値であっても、変わらない(AC-2、AC-5)。
+	//   - 最後の送信の日時が同じ会話は、会話の識別子の降順に並べる。保管データが変わらない限り、並びは、呼ぶたびに、同じである。
+	//   - after がない(nil)場合は、並びの先頭から、ある場合は、並びの中で、その位置(最後の送信の日時、会話の識別子)より
+	//     後ろの会話を、limit 件まで返す。after に当たる会話が、あるかどうかは、問わない。
+	//   - more は、返したものより後ろに、会話が残っているかを示す。
+	ListByParticipant(ctx context.Context, user domain.UserID, after *domain.ListPosition, limit int) (listed []domain.ListedConversation, more bool, err error)
+
+	// LastSentAt は、会話の、最後の送信の日時を返す。その会話のメッセージがなければ、found が false になる。
+	LastSentAt(ctx context.Context, id domain.ConversationID) (at time.Time, found bool, err error)
 }
 
 // MessageSink は、出力ポートが定義する、端末へ届ける口。ユースケースが実装する。どの操作も、呼び出した側を、待たせない。

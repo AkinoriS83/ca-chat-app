@@ -36,3 +36,11 @@ func (p Pair) High() UserID { return p.high }
 
 // Includes は、u が、2人のどちらかであるかを返す。
 func (p Pair) Includes(u UserID) bool { return u == p.low || u == p.high }
+
+// Other は、2人のうち、u でない方を返す。u は、2人のどちらかである。
+func (p Pair) Other(u UserID) UserID {
+	if u == p.low {
+		return p.high
+	}
+	return p.low
+}

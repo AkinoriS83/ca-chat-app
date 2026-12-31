@@ -110,6 +110,16 @@ func (f *fakeStore) History(_ context.Context, id domain.ConversationID, before 
 	return f.historyMsgs, f.historyMore, f.historyAnchorFound, f.historyErr
 }
 
+func (f *fakeStore) ListByParticipant(_ context.Context, _ domain.UserID, _ *domain.ListPosition, _ int) ([]domain.ListedConversation, bool, error) {
+	noteEvent(f.events, "ListByParticipant")
+	return nil, false, nil
+}
+
+func (f *fakeStore) LastSentAt(_ context.Context, _ domain.ConversationID) (time.Time, bool, error) {
+	noteEvent(f.events, "LastSentAt")
+	return time.Time{}, false, nil
+}
+
 // fakeDelivery は、出力ポート Delivery の、偽の実装。
 type fakeDelivery struct {
 	events *[]string
