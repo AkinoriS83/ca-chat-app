@@ -13,15 +13,7 @@ export interface LoginForm {
   notice: Notice | null;
 }
 
-// ApplicationForm は、申し込みの部分(登録、再設定)。accepted は、案内を送ったことを示す(AUTH-08、AUTH-28)。
-export interface ApplicationForm {
-  contact: string;
-  busy: boolean;
-  accepted: boolean;
-  notice: Notice | null;
-}
-
-// SignInScreen は、ログインと、登録の申し込みの画面。再設定の申し込みの部分(AUTH-28)を含む。ログインを求める表示を兼ねる。
+// SignInScreen は、ログインの画面。ログインを求める表示を兼ねる。
 export interface SignInScreen {
   kind: 'signIn';
   // reason は、この画面に替わった理由のうち、示すもの。
@@ -30,8 +22,20 @@ export interface SignInScreen {
   // (AUTH-23)である。
   reason: 'loginRequired' | 'registered' | 'resetCompleted' | 'contactChangeLogin' | null;
   login: LoginForm;
-  application: ApplicationForm;
-  resetApplication: ApplicationForm;
+}
+
+// Purpose は、申し込みの種類。registration は、登録(AUTH-08)、reset は、再設定(AUTH-28)である。
+export type Purpose = 'registration' | 'reset';
+
+// ApplicationScreen は、申し込みの画面。ログインの画面から移り、戻れる(AUTH-23)。
+export interface ApplicationScreen {
+  kind: 'application';
+  purpose: Purpose;
+  contact: string;
+  busy: boolean;
+  // accepted は、案内を送ったことを示す。
+  accepted: boolean;
+  notice: Notice | null;
 }
 
 // RegisterScreen は、登録を続ける画面(AUTH-11)。
@@ -88,6 +92,7 @@ export type Screen =
   | { kind: 'checking' }
   | { kind: 'incomplete' }
   | SignInScreen
+  | ApplicationScreen
   | RegisterScreen
   | ResetScreen
   | ConfirmContactScreen

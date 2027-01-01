@@ -3,6 +3,7 @@
   // 値は、文字として示す機能(テキストの式)だけで示す(AUTH-27、MSG-18)。
   import type { App } from '../state/app';
   import type { DisplayLanguage } from '../state/language';
+  import Application from './Application.svelte';
   import ConfirmContact from './ConfirmContact.svelte';
   import Home from './home/Home.svelte';
   import Register from './Register.svelte';
@@ -50,6 +51,8 @@
     <button type="button" onclick={() => app.open()}>{t.retry}</button>
   {:else if screen.kind === 'signIn'}
     <SignIn {app} {screen} {t} />
+  {:else if screen.kind === 'application'}
+    <Application {app} {screen} {t} />
   {:else if screen.kind === 'register'}
     <Register {app} {screen} {t} />
   {:else if screen.kind === 'reset'}
@@ -89,11 +92,6 @@
     display: grid;
     gap: 0.5rem;
     justify-items: start;
-  }
-
-  main :global(.fields label) {
-    display: grid;
-    gap: 0.25rem;
   }
 
   main :global(.notice) {

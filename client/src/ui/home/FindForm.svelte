@@ -1,6 +1,7 @@
 <script lang="ts">
   // 相手の特定(CNV-01)。
   import type { Chat, ChatState } from '../../state/chat';
+  import Field from '../Field.svelte';
   import type { Texts } from '../texts/texts';
 
   let { chat, view, t }: { chat: Chat; view: ChatState; t: Texts } = $props();
@@ -12,17 +13,13 @@
 </script>
 
 <form class="fields find" onsubmit={submit}>
-  <label>
-    {t.partnerHandle}
-    <input
-      type="text"
-      autocomplete="off"
-      autocapitalize="off"
-      spellcheck="false"
-      value={view.handle}
-      oninput={(event) => chat.setHandle(event.currentTarget.value)}
-    />
-  </label>
+  <Field
+    label={t.partnerHandle}
+    kind="handle"
+    autocomplete="off"
+    value={view.handle}
+    oninput={(handle) => chat.setHandle(handle)}
+  />
   <button type="submit" disabled={view.finding}>{t.find}</button>
   {#if view.findNotice !== null}
     <p class="notice" role="alert">{t.notices[view.findNotice]}</p>

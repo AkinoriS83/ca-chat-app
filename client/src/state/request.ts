@@ -91,7 +91,6 @@ export type Operation =
   | 'register'
   | 'login'
   | 'logout'
-  | 'applyReset'
   | 'completeReset'
   | 'changeSecret'
   | 'editProfile'
@@ -151,7 +150,6 @@ export function noticeFor(operation: Operation, outcome: Outcome<unknown>): Noti
 function invalidInputNotice(operation: Operation): Notice {
   switch (operation) {
     case 'apply':
-    case 'applyReset':
       return 'contactInvalid';
     case 'login':
       return 'loginRejected';

@@ -2,7 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createApp, type App } from './app';
 import type { Language } from './language';
-import type { ConfirmContactScreen, HomeScreen, RegisterScreen, ResetScreen, SignInScreen } from './screens';
+import type {
+  ApplicationScreen,
+  ConfirmContactScreen,
+  HomeScreen,
+  Purpose,
+  RegisterScreen,
+  ResetScreen,
+  SignInScreen,
+} from './screens';
 import {
   alice,
   bob,
@@ -39,7 +47,13 @@ afterEach(() => {
 
 function signIn(): SignInScreen {
   const screen = app.getScreen();
-  if (screen.kind !== 'signIn') throw new Error(`ログインと、登録の申し込みの画面でない: ${screen.kind}`);
+  if (screen.kind !== 'signIn') throw new Error(`ログインの画面でない: ${screen.kind}`);
+  return screen;
+}
+
+function application(): ApplicationScreen {
+  const screen = app.getScreen();
+  if (screen.kind !== 'application') throw new Error(`申し込みの画面でない: ${screen.kind}`);
   return screen;
 }
 
@@ -72,6 +86,12 @@ async function openSignedOut(): Promise<void> {
   app.open();
   last(transport.currentUsers).response.reply(rejected('login_required'));
   await settle();
+}
+
+// ログイン状態がない端末で、申し込みの画面へ移った状態にする。
+async function openApplication(purpose: Purpose): Promise<void> {
+  await openSignedOut();
+  app.openApplication(purpose);
 }
 
 // Alice のログイン状態がある端末で、アプリを開いた状態にする。
@@ -112,7 +132,7 @@ describe('アプリを開く(AUTH-23)', () => {
     expect(home()).toMatchObject({ me: alice, loggingOut: false, notice: null });
   });
 
-  it('ログイン状態がなければ、ログインと、登録の申し込みの画面を、理由を添えずに示す', async () => {
+  it('ログイン状態がなければ、ログインの画面を、理由を添えずに示す', async () => {
     await openSignedOut();
     expect(signIn()).toMatchObject({ reason: null, login: { contact: '', secret: '', notice: null } });
     expect(transport.streams).toHaveLength(0);
@@ -214,34 +234,145 @@ describe('会話の一覧の取得と、配信の接続の順(CNV-08、CNV-10)',
   });
 });
 
-describe('登録の申し込み(AUTH-08)', () => {
-  it('申し込むと、案内を送ったことを示す。応答を待つ間は、次の申し込みと、書き換えを、受け付けない', async () => {
+describe('申し込みの画面との行き来(AUTH-23、AUTH-08、AUTH-28)', () => {
+  const empty = { contact: '', busy: false, accepted: false, notice: null };
+
+  it.each(['registration', 'reset'] as const)('ログインの画面から、%s の申し込みの画面へ移り、戻る。入力と結果は、残らない', async (purpose) => {
     await openSignedOut();
+    app.setLogin({ contact: 'a@example.com', secret: 'secret' });
+    app.login();
+    last(transport.logins).response.reply(rejected('login_failed'));
+    await settle();
+    app.setLogin({ secret: 'secret' });
+
+    app.openApplication(purpose);
+    expect(application()).toEqual({ kind: 'application', purpose, ...empty });
+    app.setApplicationContact('b@example.com');
+    app.apply();
+    last(purpose === 'registration' ? transport.applications : transport.resetApplications).response.reply(ok(null));
+    await settle();
+    expect(application().accepted).toBe(true);
+
+    app.returnToSignIn();
+    expect(signIn()).toEqual({
+      kind: 'signIn',
+      reason: null,
+      login: { contact: '', secret: '', busy: false, notice: null },
+    });
+    app.openApplication(purpose);
+    expect(application()).toEqual({ kind: 'application', purpose, ...empty });
+  });
+
+  it('ログインの画面が示していた理由は、戻った後に、示さない', async () => {
+    await openAsAlice();
+    last(transport.streams).endSession();
+    expect(signIn().reason).toBe('loginRequired');
+    app.openApplication('registration');
+    app.returnToSignIn();
+    expect(signIn().reason).toBeNull();
+  });
+
+  it('変更のための資格を持っていれば、移って戻っても、理由を示し、ログインの後に、確認を完了する画面を示す', async () => {
+    app.openContactChange('change-1');
+    last(transport.currentUsers).response.reply(rejected('login_required'));
+    await settle();
+    expect(signIn().reason).toBe('contactChangeLogin');
+    app.openApplication('reset');
+    expect(application().purpose).toBe('reset');
+    app.returnToSignIn();
+    expect(signIn().reason).toBe('contactChangeLogin');
+
+    app.login();
+    last(transport.logins).response.reply(ok(alice));
+    await settle();
+    app.confirmContactChange();
+    expect(last(transport.confirmations).change).toBe('change-1');
+  });
+
+  it('ログインの応答を待つ間は、移らない', async () => {
+    await openSignedOut();
+    app.login();
+    app.openApplication('registration');
+    expect(signIn().login.busy).toBe(true);
+    last(transport.logins).response.reply({ kind: 'failed' });
+    await settle();
+    app.openApplication('registration');
+    expect(application().purpose).toBe('registration');
+  });
+
+  it('申し込みの応答を待つ間は、戻らない', async () => {
+    await openApplication('registration');
+    app.apply();
+    app.returnToSignIn();
+    expect(application().busy).toBe(true);
+    last(transport.applications).response.reply({ kind: 'failed' });
+    await settle();
+    app.returnToSignIn();
+    expect(signIn().reason).toBeNull();
+  });
+
+  it('ログインの画面のほかからは、移らず、申し込みの画面のほかからは、戻らない', async () => {
+    await openAsAlice();
+    app.openApplication('registration');
+    app.returnToSignIn();
+    expect(home().me).toEqual(alice);
+    app.openConfirmation('token-1');
+    app.openApplication('registration');
+    app.returnToSignIn();
+    expect(register().busy).toBe(false);
+  });
+
+  it('申し込みの画面は、前の画面の、配信の接続の終わりが伝わっても、替わらない(AUTH-26)', async () => {
+    await openAsAlice();
+    const stream = last(transport.streams);
+    app.logout();
+    last(transport.logouts).response.reply(ok(null));
+    await settle();
+    app.openApplication('reset');
+    app.setApplicationContact('a@example.com');
+    stream.endSession();
+    await settle();
+    expect(application()).toMatchObject({ purpose: 'reset', contact: 'a@example.com' });
+  });
+});
+
+describe.each([
+  { purpose: 'registration', name: '登録の申し込み(AUTH-08)' },
+  { purpose: 'reset', name: '再設定の申し込み(AUTH-28)' },
+] as const)('$name', ({ purpose }) => {
+  // requests は、その種類の申し込みの要求、others は、もう一方の要求である。
+  const requests = () => (purpose === 'registration' ? transport.applications : transport.resetApplications);
+  const others = () => (purpose === 'registration' ? transport.resetApplications : transport.applications);
+
+  it('申し込むと、案内を送ったことを示す。応答を待つ間は、次の申し込みと、書き換えを、受け付けない', async () => {
+    await openApplication(purpose);
     // 連絡先は、送る前に、検証も、書き換えもしない。
     app.setApplicationContact(' A@example.com');
     app.apply();
     app.apply();
     app.setApplicationContact('b@example.com');
-    expect(transport.applications).toHaveLength(1);
-    expect(last(transport.applications).contact).toBe(' A@example.com');
-    expect(signIn().application).toMatchObject({ contact: ' A@example.com', busy: true, accepted: false });
+    expect(requests()).toHaveLength(1);
+    expect(last(requests()).contact).toBe(' A@example.com');
+    expect(application()).toMatchObject({ contact: ' A@example.com', busy: true, accepted: false });
 
-    last(transport.applications).response.reply(ok(null));
+    last(requests()).response.reply(ok(null));
     await settle();
-    expect(signIn().application).toMatchObject({ busy: false, accepted: true, notice: null });
+    expect(application()).toMatchObject({ busy: false, accepted: true, notice: null });
+    expect(others()).toHaveLength(0);
   });
 
   it('申し込みに、その時点の表示言語を添える(LNG-07)', async () => {
-    await openSignedOut();
+    await openApplication(purpose);
     app.apply();
-    expect(last(transport.applications).language).toBe('ja');
-    last(transport.applications).response.reply(ok(null));
+    expect(last(requests()).language).toBe('ja');
+    last(requests()).response.reply(ok(null));
     await settle();
 
     language = 'en';
     app.apply();
-    expect(transport.applications).toHaveLength(2);
-    expect(last(transport.applications).language).toBe('en');
+    expect(application().accepted).toBe(false);
+    expect(requests()).toHaveLength(2);
+    expect(last(requests()).language).toBe('en');
   });
 
   it.each([
@@ -251,13 +382,12 @@ describe('登録の申し込み(AUTH-08)', () => {
     [{ kind: 'failed' } as const, 'incomplete'],
     [{ kind: 'unreachable' } as const, 'incomplete'],
   ])('完了しなかった場合は、理由を示す(%#)', async (result, notice) => {
-    await openSignedOut();
+    await openApplication(purpose);
     app.setApplicationContact('a');
     app.apply();
-    last(transport.applications).response.reply(result);
+    last(requests()).response.reply(result);
     await settle();
-    expect(signIn().application).toEqual({ contact: 'a', busy: false, accepted: false, notice });
-    expect(signIn().login.notice).toBeNull();
+    expect(application()).toEqual({ kind: 'application', purpose, contact: 'a', busy: false, accepted: false, notice });
   });
 });
 
@@ -377,48 +507,6 @@ describe('登録の完了(AUTH-11)', () => {
     await settle();
     expect(app.getScreen().kind).toBe('register');
     expect(transport.streams).toHaveLength(0);
-  });
-});
-
-describe('再設定の申し込み(AUTH-28)', () => {
-  it('申し込むと、案内を送ったことを示す。応答を待つ間は、次の申し込みと、書き換えを、受け付けない', async () => {
-    await openSignedOut();
-    app.setApplicationContact('other@example.com');
-    app.setResetContact(' A@example.com');
-    app.applyReset();
-    app.applyReset();
-    app.setResetContact('b@example.com');
-    expect(transport.resetApplications).toHaveLength(1);
-    expect(last(transport.resetApplications)).toMatchObject({ contact: ' A@example.com', language: 'ja' });
-    expect(signIn().resetApplication).toMatchObject({ contact: ' A@example.com', busy: true, accepted: false });
-
-    last(transport.resetApplications).response.reply(ok(null));
-    await settle();
-    expect(signIn().resetApplication).toMatchObject({ busy: false, accepted: true, notice: null });
-    // 登録の申し込みの部分は、変わらない。
-    expect(signIn().application).toEqual({ contact: 'other@example.com', busy: false, accepted: false, notice: null });
-    expect(transport.applications).toHaveLength(0);
-
-    // その時点の表示言語を添える(LNG-07)。
-    language = 'en';
-    app.applyReset();
-    expect(signIn().resetApplication.accepted).toBe(false);
-    expect(last(transport.resetApplications).language).toBe('en');
-  });
-
-  it.each([
-    [rejected('invalid_input'), 'contactInvalid'],
-    [rejected('rate_limited'), 'tryLater'],
-    [{ kind: 'failed' } as const, 'incomplete'],
-    [{ kind: 'unreachable' } as const, 'incomplete'],
-  ])('完了しなかった場合は、理由を示す(%#)', async (result, notice) => {
-    await openSignedOut();
-    app.setResetContact('a');
-    app.applyReset();
-    last(transport.resetApplications).response.reply(result);
-    await settle();
-    expect(signIn().resetApplication).toEqual({ contact: 'a', busy: false, accepted: false, notice });
-    expect(signIn().application.notice).toBeNull();
   });
 });
 
@@ -814,7 +902,6 @@ describe('ログイン(AUTH-19)', () => {
     last(transport.logins).response.reply(result);
     await settle();
     expect(signIn().login).toEqual({ contact: 'a@example.com', secret: '', busy: false, notice });
-    expect(signIn().application.notice).toBeNull();
   });
 
   it('ログインの後の、配信の接続が、完了しなかった場合は、アプリを開く手順を、やり直せる', async () => {
@@ -926,7 +1013,7 @@ describe('ログアウト(AUTH-25)', () => {
   it.each([
     ['成功', ok(null)],
     ['ログイン状態が、既に無効である', rejected('login_required')],
-  ])('%s の場合は、情報を捨てて、ログインと、登録の申し込みの画面を、理由を添えずに示す', async (_label, result) => {
+  ])('%s の場合は、情報を捨てて、ログインの画面を、理由を添えずに示す', async (_label, result) => {
     await openAsAlice();
     await openBobWithDraft();
     const { chat } = home();

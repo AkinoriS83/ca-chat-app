@@ -9,9 +9,9 @@ import { createAccount } from './account';
 import { createChat } from './chat';
 import type { Language } from './language';
 import { isLoginRequired, noticeFor, withTimeout } from './request';
-import type { ApplicationForm, LoginForm, RegisterScreen, Screen, SignInScreen } from './screens';
+import type { ApplicationScreen, LoginForm, Purpose, RegisterScreen, Screen, SignInScreen } from './screens';
 import { createStore } from './store';
-import type { Profile, Registration, Result, Stream, Transport } from './types';
+import type { Profile, Registration, Stream, Transport } from './types';
 
 export interface App {
   getScreen(): Screen;
@@ -28,12 +28,15 @@ export interface App {
   openContactChange(change: string): void;
   setLogin(patch: Partial<Pick<LoginForm, 'contact' | 'secret'>>): void;
   login(): void;
+  // ログインの画面から、申し込みの画面へ移る。ログインの画面へ、戻る(AUTH-23)。どちらも、前の画面の、入力と、結果の表示を、
+  // 捨てる。応答を待つ間は、移らない。
+  openApplication(purpose: Purpose): void;
+  returnToSignIn(): void;
   setApplicationContact(text: string): void;
+  // 示している画面の種類に従って、登録か、再設定を申し込む。
   apply(): void;
   setRegistration(patch: Partial<Registration>): void;
   completeRegistration(): void;
-  setResetContact(text: string): void;
-  applyReset(): void;
   setResetSecret(text: string): void;
   completeReset(): void;
   confirmContactChange(): void;
@@ -98,9 +101,12 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
       kind: 'signIn',
       reason,
       login: { contact: '', secret: '', busy: false, notice: null },
-      application: { contact: '', busy: false, accepted: false, notice: null },
-      resetApplication: { contact: '', busy: false, accepted: false, notice: null },
     });
+  }
+
+  // askSignIn は、ログイン状態がない端末に、ログインの画面を示す。示す理由は、変更のための資格を持っていることだけである。
+  function askSignIn(): void {
+    showSignIn(pendingChange === null ? null : 'contactChangeLogin');
   }
 
   function open(): void {
@@ -109,7 +115,7 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
     void withTimeout(transport.currentUser()).then((outcome) => {
       if (gen !== generation) return;
       if (outcome.kind === 'ok') enter(outcome.value);
-      else if (isLoginRequired(outcome)) showSignIn(pendingChange === null ? null : 'contactChangeLogin');
+      else if (isLoginRequired(outcome)) askSignIn();
       else show({ kind: 'incomplete' });
     });
   }
@@ -231,31 +237,37 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
     });
   }
 
-  // 申し込みの部分は、登録(application)と、再設定(resetApplication)の2つであり、手順は、同じである。
-  type ApplicationName = 'application' | 'resetApplication';
-
-  function updateApplication(name: ApplicationName, patch: Partial<ApplicationForm>): void {
-    if (screen.kind === 'signIn') show({ ...screen, [name]: { ...screen[name], ...patch } });
+  // 申し込みの画面との行き来では、変更のための資格(pendingChange)を、捨てない。戻ってログインした後に、使うためである。
+  function openApplication(purpose: Purpose): void {
+    if (screen.kind !== 'signIn' || screen.login.busy) return;
+    leave();
+    show({ kind: 'application', purpose, contact: '', busy: false, accepted: false, notice: null });
   }
 
-  function setContact(name: ApplicationName, text: string): void {
-    if (screen.kind === 'signIn' && !screen[name].busy) updateApplication(name, { contact: text });
+  function returnToSignIn(): void {
+    if (screen.kind === 'application' && !screen.busy) askSignIn();
   }
 
-  // submitApplication は、連絡先に、その時点の表示言語を添えて、申し込む(LNG-07)。
-  function submitApplication(
-    name: ApplicationName,
-    operation: 'apply' | 'applyReset',
-    send: (contact: string, language: Language) => Promise<Result<null>>,
-  ): void {
-    if (screen.kind !== 'signIn' || screen[name].busy) return;
+  function updateApplication(patch: Partial<Omit<ApplicationScreen, 'kind' | 'purpose'>>): void {
+    if (screen.kind === 'application') show({ ...screen, ...patch });
+  }
+
+  function setApplicationContact(text: string): void {
+    if (screen.kind === 'application' && !screen.busy) updateApplication({ contact: text });
+  }
+
+  // apply は、連絡先に、その時点の表示言語を添えて、申し込む(LNG-07)。
+  function apply(): void {
+    if (screen.kind !== 'application' || screen.busy) return;
     const gen = generation;
-    const { contact } = screen[name];
-    updateApplication(name, { busy: true, accepted: false, notice: null });
-    void withTimeout(send(contact, language())).then((outcome) => {
+    const { purpose, contact } = screen;
+    updateApplication({ busy: true, accepted: false, notice: null });
+    const request =
+      purpose === 'registration' ? transport.apply(contact, language()) : transport.applyReset(contact, language());
+    void withTimeout(request).then((outcome) => {
       if (gen !== generation) return;
-      if (outcome.kind === 'ok') updateApplication(name, { busy: false, accepted: true });
-      else updateApplication(name, { busy: false, notice: noticeFor(operation, outcome) });
+      if (outcome.kind === 'ok') updateApplication({ busy: false, accepted: true });
+      else updateApplication({ busy: false, notice: noticeFor('apply', outcome) });
     });
   }
 
@@ -351,13 +363,12 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
     openContactChange,
     setLogin,
     login,
-    setApplicationContact: (text) => setContact('application', text),
-    apply: () => submitApplication('application', 'apply', (contact, lang) => transport.apply(contact, lang)),
+    openApplication,
+    returnToSignIn,
+    setApplicationContact,
+    apply,
     setRegistration,
     completeRegistration,
-    setResetContact: (text) => setContact('resetApplication', text),
-    applyReset: () =>
-      submitApplication('resetApplication', 'applyReset', (contact, lang) => transport.applyReset(contact, lang)),
     setResetSecret,
     completeReset,
     confirmContactChange,

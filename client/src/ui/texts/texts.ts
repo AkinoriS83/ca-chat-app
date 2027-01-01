@@ -5,10 +5,20 @@
 
 import type { Language } from '../../state/language';
 import type { Notice } from '../../state/request';
-import type { SignInScreen } from '../../state/screens';
+import type { Purpose, SignInScreen } from '../../state/screens';
 import type { FieldReason, Profile } from '../../state/types';
 import { en } from './texts-en';
 import { ja } from './texts-ja';
+
+export interface ApplicationTexts {
+  // lead と open は、ログインの画面が示す、申し込みの画面へ移る案内と、操作。
+  lead: string;
+  open: string;
+  heading: string;
+  submit: string;
+  // accepted は、案内を送ったこと。
+  accepted: string;
+}
 
 export interface Texts {
   // title は、ブラウザが示す、画面の題。
@@ -25,17 +35,16 @@ export interface Texts {
   secret: string;
   loginHeading: string;
   login: string;
-  applicationHeading: string;
-  apply: string;
-  accepted: string;
+  // applications は、申し込みの種類ごとの文言(AUTH-08、AUTH-28)。
+  applications: Record<Purpose, ApplicationTexts>;
+  backToSignIn: string;
   registerHeading: string;
   newHandle: string;
   newDisplayName: string;
   newSecret: string;
+  // rules は、入力の条件。入力の名前とは別に、近くに示す。
+  rules: { handle: string; displayName: string; newSecret: string };
   register: string;
-  resetApplicationHeading: string;
-  applyReset: string;
-  resetAccepted: string;
   resetHeading: string;
   completeReset: string;
   changeHeading: string;
@@ -81,7 +90,7 @@ export interface Texts {
   notices: Record<Notice, string>;
   // fieldReasons は、正しくない項目について、示す文言(AUTH-16、AUTH-47)。
   fieldReasons: Record<FieldReason, string>;
-  // signInReasons は、ログインと、登録の申し込みの画面に替わった理由について、示す文言。
+  // signInReasons は、ログインの画面に替わった理由について、示す文言。
   signInReasons: Record<NonNullable<SignInScreen['reason']>, string>;
 }
 
