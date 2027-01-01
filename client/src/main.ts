@@ -75,4 +75,10 @@ window.addEventListener('hashchange', () => {
   if (changed !== null) openLink(changed);
 });
 
+// 別のページから戻った時に、ブラウザが、離れた画面を、そのまま復元した場合は、読み込み直す(CMN-15)。
+// 復元は、応答の指定に依らず、古い画面のままになるためである(ADR-0003)。入力されていた値は、残らない。
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) window.location.reload();
+});
+
 mount(App, { target, props: { app, language } });
