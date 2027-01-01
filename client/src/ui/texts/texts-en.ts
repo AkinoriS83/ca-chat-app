@@ -1,6 +1,6 @@
 // 英語の文言(LNG-05)。日本語の一覧(texts-ja.ts)と、同じことを示す。
 
-import type { Profile } from '../chat/types';
+import type { Profile } from '../../state/types';
 import { formatEn } from './datetime';
 import type { Texts } from './texts';
 

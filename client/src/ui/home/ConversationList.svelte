@@ -1,8 +1,8 @@
 <script lang="ts">
   // 会話の一覧(CNV-08〜10、CNV-12)。会話を開くボタンの並び、続きを読み込むボタン、読み込めなかったことの表示からなる。
   // 最後の送信の日時と、本文は、示さない(CNV-09)。
-  import type { Chat, ListState } from '../chat/chat';
-  import type { Texts } from './texts';
+  import type { Chat, ListState } from '../../state/chat';
+  import type { Texts } from '../texts/texts';
 
   let { chat, list, t }: { chat: Chat; list: ListState; t: Texts } = $props();
 </script>

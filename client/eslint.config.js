@@ -5,14 +5,14 @@ import ts from 'typescript-eslint';
 
 // 端末の、静的な検査と、構造の検査の設定(ADR-0002、ADR-0006)。
 //
-// - 部分(ui/、chat/、api/)の間の import の向きを、検査する。
+// - 部分(ui/、state/、api/)の間の import の向きを、検査する。
 // - 値を、HTML として解釈させる書き方を、禁じる。
 //
 // 規則を、加える・変えるときは、一時的な違反を書いて、検査が失敗することを確かめる(ADR-0006「検出の確認」)。
 
 // import の行き先が、部分に当たるかを見分ける、正規表現。相対の指定(../api/transport など)に当てる。
 const intoUI = '(^|/)ui(/|$)';
-const intoChat = '(^|/)chat(/|$)';
+const intoState = '(^|/)state(/|$)';
 const intoAPI = '(^|/)api(/|$)';
 const intoSvelte = '^svelte(/|$)';
 
@@ -83,15 +83,15 @@ export default ts.config(
   },
   {
     // 状態と手順は、ほかの部分と、Svelte を、import しない。
-    files: ['src/chat/**'],
+    files: ['src/state/**'],
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
           patterns: [
-            { regex: intoUI, message: '状態と手順(chat/)は、表示(ui/)を、import しない。' },
-            { regex: intoAPI, message: '状態と手順(chat/)は、通信(api/)を、import しない。' },
-            { regex: intoSvelte, message: '状態と手順(chat/)は、Svelte を、import しない。' },
+            { regex: intoUI, message: '状態と手順(state/)は、表示(ui/)を、import しない。' },
+            { regex: intoAPI, message: '状態と手順(state/)は、通信(api/)を、import しない。' },
+            { regex: intoSvelte, message: '状態と手順(state/)は、Svelte を、import しない。' },
           ],
         },
       ],
@@ -108,9 +108,9 @@ export default ts.config(
             { regex: intoUI, message: '通信(api/)は、表示(ui/)を、import しない。' },
             { regex: intoSvelte, message: '通信(api/)は、Svelte を、import しない。' },
             {
-              regex: intoChat,
+              regex: intoState,
               allowTypeImports: true,
-              message: '通信(api/)が、状態と手順(chat/)から、import してよいのは、型だけである。',
+              message: '通信(api/)が、状態と手順(state/)から、import してよいのは、型だけである。',
             },
           ],
         },

@@ -1,8 +1,8 @@
 <script lang="ts">
   // 開いている会話。遡るボタン、メッセージの並び、入力欄と送信ボタン、完了しなかったことの表示からなる。
-  import type { Chat, ConversationState } from '../chat/chat';
-  import type { Profile } from '../chat/types';
-  import type { Texts } from './texts';
+  import type { Chat, ConversationState } from '../../state/chat';
+  import type { Profile } from '../../state/types';
+  import type { Texts } from '../texts/texts';
 
   let { chat, conversation, me, t }: { chat: Chat; conversation: ConversationState; me: Profile; t: Texts } = $props();
 

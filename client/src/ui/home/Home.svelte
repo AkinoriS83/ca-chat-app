@@ -3,11 +3,11 @@
   // 秘密の変更、会話の一覧、相手の特定、開いている会話からなる。現在の連絡先は、示さない(AUTH-49)。
   import { untrack } from 'svelte';
 
-  import type { App, HomeScreen } from '../chat/app';
-  import type { FieldReason } from '../chat/types';
+  import type { App, HomeScreen } from '../../state/app';
+  import type { FieldReason } from '../../state/types';
   import Conversation from './Conversation.svelte';
   import ConversationList from './ConversationList.svelte';
-  import type { Texts } from './texts';
+  import type { Texts } from '../texts/texts';
 
   let { app, screen, t }: { app: App; screen: HomeScreen; t: Texts } = $props();
 

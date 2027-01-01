@@ -3,10 +3,10 @@
 // どちらの一覧も、型 Texts に合わせる。一方の言語にしかない文言は、型の検査(svelte-check)が、エラーにする。
 // 画面の部品は、文言を、直接書かずに、渡された一覧から読む。
 
-import type { SignInScreen } from '../chat/app';
-import type { Language } from '../chat/language';
-import type { Notice } from '../chat/request';
-import type { FieldReason, Profile } from '../chat/types';
+import type { SignInScreen } from '../../state/app';
+import type { Language } from '../../state/language';
+import type { Notice } from '../../state/request';
+import type { FieldReason, Profile } from '../../state/types';
 import { en } from './texts-en';
 import { ja } from './texts-ja';
 

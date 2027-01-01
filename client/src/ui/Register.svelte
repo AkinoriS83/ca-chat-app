@@ -1,8 +1,8 @@
 <script lang="ts">
   // 登録を続ける画面(AUTH-11)。案内が無効であれば(AUTH-15)、入力を受け付けない。
-  import type { App, RegisterScreen } from '../chat/app';
-  import type { FieldReason } from '../chat/types';
-  import type { Texts } from './texts';
+  import type { App, RegisterScreen } from '../state/app';
+  import type { FieldReason } from '../state/types';
+  import type { Texts } from './texts/texts';
 
   let { app, screen, t }: { app: App; screen: RegisterScreen; t: Texts } = $props();
 

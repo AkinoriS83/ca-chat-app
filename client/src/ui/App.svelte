@@ -3,14 +3,14 @@
   // 値は、文字として示す機能(テキストの式)だけで示す(AUTH-27、MSG-18)。
   import { untrack } from 'svelte';
 
-  import type { App } from '../chat/app';
-  import type { DisplayLanguage } from '../chat/language';
+  import type { App } from '../state/app';
+  import type { DisplayLanguage } from '../state/language';
   import ConfirmContact from './ConfirmContact.svelte';
-  import Home from './Home.svelte';
+  import Home from './home/Home.svelte';
   import Register from './Register.svelte';
   import Reset from './Reset.svelte';
   import SignIn from './SignIn.svelte';
-  import { languageChoices, textsFor } from './texts';
+  import { languageChoices, textsFor } from './texts/texts';
 
   let { app, language }: { app: App; language: DisplayLanguage } = $props();
 

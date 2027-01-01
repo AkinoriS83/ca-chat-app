@@ -1,7 +1,7 @@
 <script lang="ts">
   // 連絡先の確認を完了する画面(AUTH-51)。案内が無効であれば(AUTH-57)、完了を受け付けず、やめる操作だけを受け付ける。
-  import type { App, ConfirmContactScreen } from '../chat/app';
-  import type { Texts } from './texts';
+  import type { App, ConfirmContactScreen } from '../state/app';
+  import type { Texts } from './texts/texts';
 
   let { app, screen, t }: { app: App; screen: ConfirmContactScreen; t: Texts } = $props();
 </script>

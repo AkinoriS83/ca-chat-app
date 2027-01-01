@@ -1,7 +1,7 @@
 <script lang="ts">
   // 再設定を続ける画面(AUTH-30)。案内が無効であれば(AUTH-34)、入力を受け付けない。
-  import type { App, ResetScreen } from '../chat/app';
-  import type { Texts } from './texts';
+  import type { App, ResetScreen } from '../state/app';
+  import type { Texts } from './texts/texts';
 
   let { app, screen, t }: { app: App; screen: ResetScreen; t: Texts } = $props();
 
