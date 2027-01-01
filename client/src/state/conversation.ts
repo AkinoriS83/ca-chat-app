@@ -12,6 +12,11 @@ import type { Message, Profile, Transport } from './types';
 // HeldConversation は、開いている会話の状態。
 export interface HeldConversation {
   partnerId: Profile['id'];
+  // conversationId は、会話の識別子。成立していない、または、まだ分からない間は、null である。
+  conversationId: string | null;
+  // generation は、会話の世代。会話を開くたびに(同じ会話を開き直した場合も)、進む。前の会話についての、要求の結果を
+  // 捨てるためと、表示が、開き直したことを見分けるために使う。
+  generation: number;
   // status は、会話を開く操作の進み具合。opening は、履歴の応答を待つ間、failed は、完了しなかった場合である。
   status: 'opening' | 'open' | 'failed';
   // messages は、順序の昇順である(MSG-18)。
@@ -67,10 +72,6 @@ export function createConversation(deps: ConversationDeps): Conversation {
   const { transport, ask, newSendId, profileOf, onSent, onChange } = deps;
   const held = createStore<HeldConversation | null>(null);
   held.subscribe(onChange);
-  // generation は、会話の世代。会話を開くたびに進め、前の会話についての、要求の結果を捨てる。
-  let generation = 0;
-  // conversationId は、開いている会話の識別子。成立していない、または、まだ分からない間は、null である。
-  let conversationId: string | null = null;
   // retry は、完了しなかった送信の、本文と、送信の識別子。
   let retry: { body: string; sendId: string } | null = null;
 
@@ -83,13 +84,18 @@ export function createConversation(deps: ConversationDeps): Conversation {
     return mergeMessages(held.get()?.messages ?? [], incoming);
   }
 
+  // isCurrent は、generation の会話が、開いたままかを返す。
+  function isCurrent(generation: number): boolean {
+    return held.get()?.generation === generation;
+  }
+
   function open(partnerId: string, id: string | null): void {
-    generation += 1;
-    conversationId = id;
     // 送り直しのための、送信の識別子を捨てる。保つと、同じ識別子を、別の会話への送信に使うことになる。
     retry = null;
     held.set({
       partnerId,
+      conversationId: id,
+      generation: (held.get()?.generation ?? 0) + 1,
       // 成立していなければ、メッセージのない会話を示す。
       status: id === null ? 'open' : 'opening',
       messages: [],
@@ -106,9 +112,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
 
   // readLatest は、最新のメッセージからの履歴を求める(MSG-15)。
   function readLatest(id: string, origin: Origin): void {
-    const gen = generation;
+    const generation = held.get()?.generation ?? 0;
     ask(transport.readHistory(id, null), (outcome) => {
-      if (gen !== generation) return;
+      if (!isCurrent(generation)) return;
       if (outcome.kind !== 'ok') {
         if (origin === 'open') update({ status: 'failed', notice: noticeFor('history', outcome) });
         // 利用者の操作でない要求は、符号に依らず、取得できなかったことを示す。
@@ -126,17 +132,21 @@ export function createConversation(deps: ConversationDeps): Conversation {
 
   // adopt は、開いている会話の、分かった識別子を採り、履歴を求める。
   function adopt(id: string): void {
-    conversationId = id;
+    update({ conversationId: id });
     readLatest(id, 'background');
+  }
+
+  // add は、開いている会話のメッセージであれば、合わせる。
+  function add(message: Message): void {
+    if (held.get()?.conversationId === message.conversationId) update({ messages: merge([message]) });
   }
 
   function receive(partnerId: string | null, message: Message): void {
     const conversation = held.get();
     if (conversation === null || conversation.status === 'failed') return;
     // 開いている会話の識別子が、分からなければ、相手から見分けて、識別子を採る。
-    if (conversationId === null && conversation.partnerId === partnerId) adopt(message.conversationId);
-    // 開いている会話のメッセージだけを、合わせる。
-    if (message.conversationId === conversationId) update({ messages: merge([message]) });
+    if (conversation.conversationId === null && conversation.partnerId === partnerId) adopt(message.conversationId);
+    add(message);
   }
 
   function setDraft(text: string): void {
@@ -149,7 +159,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
     const conversation = held.get();
     if (conversation === null || conversation.status !== 'open' || conversation.sending) return;
 
-    const gen = generation;
+    const { generation, conversationId } = conversation;
     // 本文は、送る前に検証しない。正は、サーバーである。
     const body = conversation.draft;
     // 本文を変えずに送り直すときは、同じ送信の識別子を添える(MSG-08)。
@@ -161,7 +171,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
     update({ sending: true, sendNotice: null });
     ask(transport.sendMessage(target, sendId, body), (outcome) => {
       if (outcome.kind === 'ok') onSent(partner.id, outcome.value);
-      if (gen !== generation) return;
+      if (!isCurrent(generation)) return;
       if (outcome.kind !== 'ok') {
         // 入力された本文を、保つ。
         retry = { body, sendId };
@@ -171,25 +181,24 @@ export function createConversation(deps: ConversationDeps): Conversation {
       retry = null;
       const message = outcome.value;
       // 相手を指定した送信の完了で、会話の識別子が分かる。
-      if (conversationId === null) adopt(message.conversationId);
+      if (held.get()?.conversationId === null) adopt(message.conversationId);
       update({ sending: false, draft: '' });
-      if (message.conversationId === conversationId) update({ messages: merge([message]) });
+      add(message);
     });
   }
 
   function loadOlder(): void {
     const conversation = held.get();
-    const id = conversationId;
-    if (conversation === null || id === null) return;
+    if (conversation === null || conversation.conversationId === null) return;
     if (conversation.status !== 'open' || conversation.loadingOlder || conversation.hasMore !== true) return;
     // 示しているうちの、最も古いメッセージの順序を、起点とする。
     const oldest = conversation.messages[0];
     if (oldest === undefined) return;
 
-    const gen = generation;
+    const { generation, conversationId } = conversation;
     update({ loadingOlder: true, notice: null });
-    ask(transport.readHistory(id, oldest.position), (outcome) => {
-      if (gen !== generation) return;
+    ask(transport.readHistory(conversationId, oldest.position), (outcome) => {
+      if (!isCurrent(generation)) return;
       if (outcome.kind !== 'ok') {
         update({ loadingOlder: false, notice: noticeFor('history', outcome) });
         return;
@@ -210,7 +219,6 @@ export function createConversation(deps: ConversationDeps): Conversation {
     loadOlder,
     receive,
     close() {
-      conversationId = null;
       retry = null;
       held.close(null);
     },

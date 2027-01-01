@@ -166,21 +166,21 @@ async function logOut(page: Page): Promise<void> {
   await expect(page.getByRole('region', { name: 'ログイン', exact: true })).toBeVisible();
 }
 
-// 相手を、識別名で特定して、会話を開く(CNV-01)。
+// 相手を、識別名で特定して、会話を開く。1回の操作で、開く(CNV-01)。
 async function openConversation(page: Page, partner: Person): Promise<void> {
   await page.getByLabel('相手の識別名').fill(partner.handle);
-  await page.getByRole('button', { name: '探す' }).click();
-  // 表示名は、文字として示される(AUTH-27)。
-  await expect(page.getByText(`${partner.displayName}(@${partner.handle})`, { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '会話を開く' }).click();
+  // 開いた会話に、相手の表示名と識別名が示される。表示名は、文字として示される(AUTH-27)。
+  const conversation = page.getByRole('region', { name: `${partner.displayName} との会話`, exact: true });
+  await expect(conversation.getByText(`@${partner.handle}`, { exact: true })).toBeVisible();
 }
 
 // 会話の一覧が示す、会話を開くボタン(CNV-09)。表示名は、文字として示される(AUTH-27)。
 function listed(page: Page, partner: Person): Locator {
   return page
-    .getByRole('region', { name: '会話', exact: true })
+    .getByRole('region', { name: '会話の一覧' })
     .getByRole('listitem')
-    .getByRole('button', { name: `${partner.displayName}(@${partner.handle})`, exact: true });
+    .getByRole('button', { name: `${partner.displayName} @${partner.handle}`, exact: true });
 }
 
 function messages(page: Page): Locator {

@@ -46,7 +46,7 @@ function positions(): number[] {
   return conversation().messages.map((item) => item.position);
 }
 
-// 識別名を入力して、相手を特定する。conversationId は、応答が示す、会話の識別子である。
+// 識別名を入力して、相手を特定し、会話を開く。conversationId は、応答が示す、会話の識別子である。
 async function find(partner: Profile, conversationId: string | null): Promise<void> {
   chat.setHandle(partner.handle);
   chat.find();
@@ -57,13 +57,11 @@ async function find(partner: Profile, conversationId: string | null): Promise<vo
 // Bob との、成立していない会話を開いた状態にする。
 async function openEmpty(): Promise<void> {
   await find(bob, null);
-  chat.openConversation();
 }
 
 // Bob との、成立している会話を、履歴とともに開いた状態にする。
 async function openEstablished(messages: Message[] = [message(1)], hasMore = false): Promise<void> {
   await find(bob, CONV);
-  chat.openConversation();
   last(transport.histories).response.reply(ok({ messages, hasMore }));
   await settle();
 }
@@ -79,19 +77,19 @@ function deliverFromCarol(position = 1): void {
 }
 
 describe('相手を特定する(CNV-01、CNV-02)', () => {
-  it('入力された識別名で、会話を求め、示されたプロフィールを示す。会話は、開くまで、示さない', async () => {
+  it('入力された識別名で、会話を求め、示された相手との会話を開く。識別名の入力は、残る', async () => {
     chat.setHandle('bob');
     chat.find();
     expect(last(transport.finds).handle).toBe('bob');
-    expect(chat.getState()).toMatchObject({ finding: true, partner: null });
+    expect(chat.getState()).toMatchObject({ finding: true, conversation: null });
     // 応答を待つ間は、重ねて求めない。
     chat.find();
     expect(transport.finds).toHaveLength(1);
 
     last(transport.finds).response.reply(ok({ partner: bob, conversationId: null }));
     await settle();
-    expect(chat.getState()).toMatchObject({ handle: 'bob', finding: false, findNotice: null, partner: bob });
-    expect(chat.getState().conversation).toBeNull();
+    expect(chat.getState()).toMatchObject({ handle: 'bob', finding: false, findNotice: null });
+    expect(conversation().partner).toEqual(bob);
   });
 
   it('識別名を、送る前に検証しない', () => {
@@ -103,7 +101,7 @@ describe('相手を特定する(CNV-01、CNV-02)', () => {
   it('画面の記述として解釈されうる表示名を、そのまま持つ(AUTH-27)', async () => {
     const partner = { ...bob, displayName: '<b>Bob</b>&amp;<img src=x onerror=alert(1)>' };
     await find(partner, null);
-    expect(chat.getState().partner).toEqual(partner);
+    expect(conversation().partner).toEqual(partner);
   });
 
   it.each([
@@ -115,14 +113,15 @@ describe('相手を特定する(CNV-01、CNV-02)', () => {
     [rejected('invalid_input'), 'incomplete'],
     [{ kind: 'failed' } as const, 'incomplete'],
     [{ kind: 'unreachable' } as const, 'incomplete'],
-  ])('完了しなかった場合は、理由を示し、前に特定した相手を、示さない。やり直せる(%#)', async (result, notice) => {
-    await find(bob, null);
+  ])('完了しなかった場合は、理由を示し、前の会話を、入力中の本文とともに、示し続ける。やり直せる(%#)', async (result, notice) => {
+    await openEstablished();
+    chat.setDraft('入力中の本文');
+    const before = conversation();
     chat.find();
     last(transport.finds).response.reply(result);
     await settle();
-    expect(chat.getState()).toMatchObject({ finding: false, findNotice: notice, partner: null });
-    chat.openConversation();
-    expect(chat.getState().conversation).toBeNull();
+    expect(chat.getState()).toMatchObject({ finding: false, findNotice: notice });
+    expect(conversation()).toEqual(before);
 
     chat.find();
     expect(chat.getState()).toMatchObject({ finding: true, findNotice: null });
@@ -134,7 +133,8 @@ describe('相手を特定する(CNV-01、CNV-02)', () => {
     expect(chat.getState().finding).toBe(true);
     last(transport.finds).response.reply(ok({ partner: bob, conversationId: null }));
     await settle();
-    expect(chat.getState()).toMatchObject({ partner: bob, findNotice: null });
+    expect(chat.getState().findNotice).toBeNull();
+    expect(conversation().partner).toEqual(bob);
   });
 
   it('10秒のうちに、応答が届かない場合は、完了できなかったことを示す。後に届いた応答で、表示を変えない(CMN-08)', async () => {
@@ -143,29 +143,112 @@ describe('相手を特定する(CNV-01、CNV-02)', () => {
     expect(chat.getState()).toMatchObject({ finding: false, findNotice: 'incomplete' });
     last(transport.finds).response.reply(ok({ partner: bob, conversationId: CONV }));
     await settle();
-    expect(chat.getState()).toMatchObject({ partner: null, findNotice: 'incomplete' });
+    expect(chat.getState()).toMatchObject({ conversation: null, findNotice: 'incomplete' });
   });
 
-  it('別の相手を特定する間も、開いている会話を、示し続ける', async () => {
-    await openEstablished();
-    await find(carol, null);
+  it('応答を待つ間も、開いている会話の、入力、送信、遡ること、届いたメッセージの反映を、止めない', async () => {
+    await openEstablished([message(51)], true);
+    chat.setHandle('carol');
+    chat.find();
     expect(conversation().partner).toEqual(bob);
+    deliver(message(52));
+    chat.loadOlder();
+    last(transport.histories).response.reply(ok({ messages: [message(50)], hasMore: false }));
+    chat.setDraft('本文');
+    chat.send();
+    last(transport.sends).response.reply(ok(message(53, { senderId: alice.id })));
+    await settle();
+    expect(positions()).toEqual([50, 51, 52, 53]);
+
+    last(transport.finds).response.reply(ok({ partner: carol, conversationId: null }));
+    await settle();
+    expect(conversation()).toMatchObject({ partner: carol, messages: [], draft: '' });
+  });
+});
+
+describe('応答を待つ間に、一覧から会話を開いた場合(CNV-01)', () => {
+  // 一覧に、Bob と Carol との会話があり、Bob との会話を開いて、Carol を特定する応答を待つ状態にする。
+  async function waitWhileListed(): Promise<void> {
+    await loadList([listed(carol, 2), listed(bob, 1)]);
+    chat.openListed(CONV);
+    chat.setHandle('carol');
+    chat.find();
+  }
+
+  it.each([
+    ['別の会話', OTHER, carol],
+    ['同じ会話', CONV, bob],
+  ])('%s: その会話を示し続け、後に届いた応答では、会話を開かない', async (_label, id, partner) => {
+    await waitWhileListed();
+    chat.openListed(id);
+    chat.setHandle('bob');
+    last(transport.histories).response.reply(ok({ messages: [message(1, { conversationId: id })], hasMore: false }));
+    await settle();
+    chat.setDraft('本文');
+    const before = conversation();
+    last(transport.finds).response.reply(ok({ partner: { ...carol, id: 'id-dave', handle: 'dave' }, conversationId: null }));
+    await settle();
+    expect(before.partner).toEqual(partner);
+    expect(conversation()).toEqual(before);
+    expect(chat.getState()).toMatchObject({ finding: false, findNotice: null });
+    expect(transport.histories).toHaveLength(2);
+  });
+
+  it('要求が完了しなかった場合は、開いた会話を示し続け、理由を示す', async () => {
+    await waitWhileListed();
+    chat.openListed(OTHER);
+    last(transport.finds).response.reply(rejected('not_found'));
+    await settle();
+    expect(conversation().partner).toEqual(carol);
+    expect(chat.getState()).toMatchObject({ finding: false, findNotice: 'partnerNotFound' });
+  });
+});
+
+describe('開いている会話を、見分ける値', () => {
+  it('世代は、会話を開くたびに(同じ会話でも)変わり、ほかの操作では、変わらない', async () => {
+    await openEstablished();
+    const first = conversation().generation;
     deliver(message(2));
-    expect(positions()).toEqual([1, 2]);
+    chat.setDraft('本文');
+    chat.send();
+    last(transport.sends).response.reply(ok(message(3, { senderId: alice.id })));
+    await settle();
+    expect(conversation().generation).toBe(first);
+
+    await find(bob, CONV);
+    const second = conversation().generation;
+    await loadList([listed(bob, 1)]);
+    chat.openListed(CONV);
+    expect(new Set([first, second, conversation().generation]).size).toBe(3);
+  });
+
+  it('会話の識別子は、成立している会話では、開いた時から、成立していない会話では、成立した時に、入る', async () => {
+    await find(carol, OTHER);
+    expect(conversation().conversationId).toBe(OTHER);
+    await openEmpty();
+    expect(conversation().conversationId).toBeNull();
+    deliver(message(1));
+    expect(conversation().conversationId).toBe(CONV);
+
+    await openEmpty();
+    chat.setDraft('最初');
+    chat.send();
+    last(transport.sends).response.reply(ok(message(1, { senderId: alice.id })));
+    await settle();
+    expect(conversation().conversationId).toBe(CONV);
   });
 });
 
 describe('会話を開く(CNV-01、MSG-15)', () => {
-  it('成立していない会話は、メッセージのない会話として示し、履歴を求めない。会話を、求め直さない', async () => {
+  it('成立していない会話は、メッセージのない会話として示し、履歴を求めない', async () => {
     await openEmpty();
     expect(conversation()).toMatchObject({ status: 'open', partner: bob, messages: [], hasMore: null, notice: null });
     expect(transport.histories).toHaveLength(0);
     expect(transport.finds).toHaveLength(1);
   });
 
-  it('成立している会話は、履歴を求めて、示す。会話を、求め直さない', async () => {
+  it('成立している会話は、履歴を求めて、示す', async () => {
     await find(bob, CONV);
-    chat.openConversation();
     expect(conversation().status).toBe('opening');
     expect(last(transport.histories)).toMatchObject({ conversationId: CONV, before: null });
 
@@ -182,12 +265,11 @@ describe('会話を開く(CNV-01、MSG-15)', () => {
     [{ kind: 'unreachable' } as const, 'incomplete'],
   ])('履歴の取得が、完了しなかった場合は、理由を示し、開き直せる(%#)', async (result, notice) => {
     await find(bob, CONV);
-    chat.openConversation();
     last(transport.histories).response.reply(result);
     await settle();
     expect(conversation()).toMatchObject({ status: 'failed', notice, historyLost: false });
 
-    chat.openConversation();
+    await find(bob, CONV);
     expect(conversation()).toMatchObject({ status: 'opening', notice: null });
     last(transport.histories).response.reply(ok({ messages: [message(1)], hasMore: false }));
     await settle();
@@ -196,10 +278,8 @@ describe('会話を開く(CNV-01、MSG-15)', () => {
 
   it('会話を開き直すと、前の会話についての、要求の結果を捨てる', async () => {
     await find(bob, CONV);
-    chat.openConversation();
     const first = last(transport.histories);
     await find(carol, null);
-    chat.openConversation();
 
     first.response.reply(ok({ messages: [message(1)], hasMore: false }));
     await settle();
@@ -217,7 +297,7 @@ describe('届いたメッセージ(MSG-14、MSG-19)', () => {
 
   it('会話を開いていない間に届いたメッセージは、会話を開かず、会話と履歴を求めない', () => {
     deliver(message(1));
-    expect(chat.getState()).toMatchObject({ partner: null, conversation: null });
+    expect(chat.getState()).toMatchObject({ conversation: null });
     expect(transport.finds).toHaveLength(0);
     expect(transport.histories).toHaveLength(0);
   });
@@ -260,7 +340,6 @@ describe('届いたメッセージ(MSG-14、MSG-19)', () => {
     last(transport.finds).response.reply(ok({ partner: bob, conversationId: null }));
     await settle();
 
-    chat.openConversation();
     expect(last(transport.histories)).toMatchObject({ conversationId: CONV, before: null });
     last(transport.histories).response.reply(ok({ messages: [message(1)], hasMore: false }));
     await settle();
@@ -268,31 +347,34 @@ describe('届いたメッセージ(MSG-14、MSG-19)', () => {
     expect(transport.finds).toHaveLength(1);
   });
 
+  it('相手を特定する応答を待つ間に、その相手への、最初の送信が完了した場合も、同じである', async () => {
+    await openEmpty();
+    chat.setDraft('最初');
+    chat.send();
+    chat.find();
+    last(transport.sends).response.reply(ok(message(1, { senderId: alice.id, body: '最初' })));
+    await settle();
+    const asked = transport.histories.length;
+    last(transport.finds).response.reply(ok({ partner: bob, conversationId: null }));
+    await settle();
+    expect(conversation()).toMatchObject({ status: 'opening', conversationId: CONV });
+    expect(transport.histories).toHaveLength(asked + 1);
+  });
+
   it('待つ間に、ほかの会話のメッセージだけが届いた場合は、成立していない会話として示す。控えは、次に、持ち越さない', async () => {
     chat.find();
     deliverFromCarol();
     last(transport.finds).response.reply(ok({ partner: bob, conversationId: null }));
     await settle();
-    chat.openConversation();
     expect(conversation()).toMatchObject({ status: 'open', partner: bob });
 
     await find(carol, null);
-    chat.openConversation();
     expect(conversation()).toMatchObject({ status: 'open', partner: carol });
     expect(transport.histories).toHaveLength(0);
   });
 
-  it('相手を特定した後、開く前に、最初のメッセージが届いた場合も、開いた会話が、履歴を示す', async () => {
-    await find(bob, null);
-    deliver(message(1));
-    chat.openConversation();
-    expect(conversation().status).toBe('opening');
-    expect(last(transport.histories).conversationId).toBe(CONV);
-  });
-
   it('履歴の応答を待つ間に届いたメッセージを、欠かさない', async () => {
     await find(bob, CONV);
-    chat.openConversation();
 
     // 履歴の応答は、このメッセージが保管される前の姿である。
     deliver(message(3));
@@ -327,8 +409,8 @@ describe('届いたメッセージ(MSG-14、MSG-19)', () => {
     expect(positions()).toEqual([2, 3]);
     expect(conversation().historyLost).toBe(true);
 
-    // 開き直すと、分かった識別子で、履歴を求める。
-    chat.openConversation();
+    // 開き直すと、履歴を求め直す。
+    await find(bob, CONV);
     expect(conversation()).toMatchObject({ status: 'opening', historyLost: false });
     expect(last(transport.histories)).toMatchObject({ conversationId: CONV, before: null });
   });
@@ -386,12 +468,6 @@ describe('送信(MSG-05、MSG-07、MSG-08)', () => {
     chat.setDraft('次');
     chat.send();
     expect(last(transport.sends).target).toEqual({ conversationId: CONV });
-
-    // 開き直すと、分かった識別子で、履歴を求める。会話は、求め直さない。
-    chat.openConversation();
-    expect(conversation().status).toBe('opening');
-    expect(last(transport.histories).conversationId).toBe(CONV);
-    expect(transport.finds).toHaveLength(1);
   });
 
   it('相手を指定した送信の完了の後の、履歴の取得が、完了しなかった場合は、取得できなかったことを示す', async () => {
@@ -549,29 +625,37 @@ describe('送信(MSG-05、MSG-07、MSG-08)', () => {
     last(transport.sends).response.reply({ kind: 'failed' });
     await settle();
 
-    await find(carol, null);
+    chat.find();
     // 会話を開くまでは、保つ。
     expect(conversation()).toMatchObject({ draft: '本文', sendNotice: 'incomplete' });
-    chat.openConversation();
+    last(transport.finds).response.reply(ok({ partner: carol, conversationId: null }));
+    await settle();
     expect(conversation()).toMatchObject({ draft: '', sendNotice: null });
     chat.setDraft('本文');
     chat.send();
     expect(last(transport.sends)).toMatchObject({ target: { partner: 'carol', partnerId: carol.id }, sendId: 'send-2' });
   });
 
-  it('応答を待つ間に、会話を開き直すと、前の会話の、送信の結果を捨てる', async () => {
-    await openEstablished();
-    chat.setDraft('本文');
-    chat.send();
-    const first = last(transport.sends);
+  // 別の会話を開いた場合と、同じ会話を開き直した場合。
+  it.each([
+    ['完了', carol, null, ok(message(2, { senderId: alice.id, body: '本文' }))],
+    ['完了しなかった', carol, null, { kind: 'failed' } as const],
+    ['完了しなかった', bob, CONV, { kind: 'failed' } as const],
+  ])(
+    '応答を待つ間に、会話を開くと、本文は残らず、前の送信の結果(%s)を示さない(%#)',
+    async (_label, partner, id, result) => {
+      await openEstablished();
+      chat.setDraft('本文');
+      chat.send();
 
-    await find(carol, null);
-    chat.openConversation();
-    first.response.reply(ok(message(2, { senderId: alice.id, body: '本文' })));
-    await settle();
-    expect(conversation()).toMatchObject({ partner: carol, messages: [], sending: false });
-    expect(transport.histories).toHaveLength(1);
-  });
+      await find(partner, id);
+      const opened = conversation();
+      expect(opened).toMatchObject({ partner, messages: [], draft: '', sending: false, sendNotice: null });
+      last(transport.sends).response.reply(result);
+      await settle();
+      expect(conversation()).toEqual(opened);
+    },
+  );
 });
 
 describe('過去へ遡る(MSG-15、MSG-17)', () => {
@@ -714,7 +798,7 @@ describe('会話の一覧の取得(CNV-08)', () => {
 });
 
 describe('一覧の会話を開く(CNV-09)', () => {
-  it('履歴を求めて、示す。会話を求めず、特定した相手と、入力された識別名を、変えない', async () => {
+  it('履歴を求めて、示す。会話を求めず、入力された識別名を、変えない', async () => {
     await loadList([listed(carol, 2), listed(bob, 1)]);
     await find(carol, OTHER);
     chat.openListed(CONV);
@@ -724,7 +808,7 @@ describe('一覧の会話を開く(CNV-09)', () => {
     await settle();
     expect(positions()).toEqual([1]);
     expect(transport.finds).toHaveLength(1);
-    expect(chat.getState()).toMatchObject({ handle: 'carol', partner: carol });
+    expect(chat.getState()).toMatchObject({ handle: 'carol' });
 
     // 送信は、会話を指定する形になる。
     chat.setDraft('本文');
@@ -983,40 +1067,47 @@ describe('一覧を取得できなかった場合(CNV-12)', () => {
 describe('相手のプロフィール(AUTH-44)', () => {
   const renamed: Profile = { ...bob, handle: 'bob2', displayName: '新しい Bob' };
 
-  // 一覧、特定した相手、開いている会話の相手。
-  function shown(): (Profile | null | undefined)[] {
-    const { list, partner, conversation: open } = chat.getState();
-    return [list.conversations.find((item) => item.conversationId === CONV)?.partner, partner, open?.partner];
+  // 一覧と、開いている会話の相手。
+  function shown(): (Profile | undefined)[] {
+    const { list, conversation: open } = chat.getState();
+    return [list.conversations.find((item) => item.conversationId === CONV)?.partner, open?.partner];
   }
 
   it('相手を特定すると、一覧と、開いている会話にも、その値で示す', async () => {
     await loadList([listed(bob, 1)]);
-    chat.openListed(CONV);
     await find(renamed, CONV);
-    expect(shown()).toEqual([renamed, renamed, renamed]);
+    expect(shown()).toEqual([renamed, renamed]);
   });
 
-  it('一覧の応答が示した値を、特定した相手と、開いている会話にも、示す', async () => {
+  it('待つ間に、一覧から会話を開いたために、会話を開かなかった応答の値も、反映する', async () => {
+    await loadList([listed(bob, 1)]);
+    chat.find();
+    chat.openListed(CONV);
+    last(transport.finds).response.reply(ok({ partner: renamed, conversationId: CONV }));
+    await settle();
+    expect(shown()).toEqual([renamed, renamed]);
+  });
+
+  it('一覧の応答が示した値を、開いている会話にも、示す', async () => {
     await openEstablished();
     await loadList([{ ...listed(bob, 1), partner: renamed }]);
-    expect(shown()).toEqual([renamed, renamed, renamed]);
+    expect(shown()).toEqual([renamed, renamed]);
   });
 
-  it('1件分の応答が示した値を、特定した相手と、開いている会話にも、示す', async () => {
+  it('1件分の応答が示した値を、開いている会話にも、示す', async () => {
     await openEstablished();
     arrive(bob, 2);
     last(transport.listed).response.reply(ok({ ...listed(bob, 2), partner: renamed }));
     await settle();
-    expect(shown()).toEqual([renamed, renamed, renamed]);
+    expect(shown()).toEqual([renamed, renamed]);
   });
 
   it('後に求めた方でなく、後に届いた方の値で示す', async () => {
     chat.loadList();
     await find(renamed, CONV);
-    chat.openConversation();
     last(transport.lists).response.reply(ok({ conversations: [listed(bob, 1)], next: null }));
     await settle();
-    expect(shown()).toEqual([bob, bob, bob]);
+    expect(shown()).toEqual([bob, bob]);
   });
 });
 
@@ -1025,11 +1116,11 @@ describe('状態の知らせ', () => {
     const seen: boolean[] = [];
     const unsubscribe = chat.subscribe((state) => seen.push(state.finding));
     await find(bob, null);
-    // 識別名の入力、要求、応答の、3回である。
-    expect(seen).toEqual([false, true, false]);
+    // 識別名の入力、要求、応答、会話を開いたことの、4回である。
+    expect(seen).toEqual([false, true, false, false]);
 
     unsubscribe();
-    chat.openConversation();
-    expect(seen).toHaveLength(3);
+    chat.setDraft('本文');
+    expect(seen).toHaveLength(4);
   });
 });

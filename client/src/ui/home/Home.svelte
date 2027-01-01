@@ -17,8 +17,11 @@
 </script>
 
 <Account {app} {screen} {t} />
-<ConversationList {chat} list={view.list} {t} />
 <FindForm {chat} {view} {t} />
+<ConversationList {chat} list={view.list} openId={view.conversation?.conversationId ?? null} {t} />
 {#if view.conversation !== null}
-  <Conversation {chat} conversation={view.conversation} me={screen.me} {t} />
+  <!-- 会話を開くたびに、作り直す。同じ会話を開き直した場合も、最新のメッセージを見せるためである。 -->
+  {#key view.conversation.generation}
+    <Conversation {chat} conversation={view.conversation} me={screen.me} {t} />
+  {/key}
 {/if}

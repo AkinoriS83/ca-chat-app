@@ -2,9 +2,11 @@
   // 会話の一覧(CNV-08〜10、CNV-12)。会話を開くボタンの並び、続きを読み込むボタン、読み込めなかったことの表示からなる。
   // 最後の送信の日時と、本文は、示さない(CNV-09)。
   import type { Chat, ListState } from '../../state/chat';
+  import Identity from '../Identity.svelte';
   import type { Texts } from '../texts/texts';
 
-  let { chat, list, t }: { chat: Chat; list: ListState; t: Texts } = $props();
+  // openId は、開いている会話の識別子。
+  let { chat, list, openId, t }: { chat: Chat; list: ListState; openId: string | null; t: Texts } = $props();
 </script>
 
 <section aria-labelledby="conversations">
@@ -13,7 +15,13 @@
     <ul>
       {#each list.conversations as { conversationId, partner } (conversationId)}
         <li>
-          <button type="button" onclick={() => chat.openListed(conversationId)}>{t.identity(partner)}</button>
+          <button
+            type="button"
+            aria-current={conversationId === openId ? 'true' : undefined}
+            onclick={() => chat.openListed(conversationId)}
+          >
+            <Identity profile={partner} />
+          </button>
         </li>
       {/each}
     </ul>

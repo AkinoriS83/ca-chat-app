@@ -1,5 +1,5 @@
 <script lang="ts">
-  // 開いている会話。メッセージの並び、入力欄と送信ボタン、完了しなかったことの表示からなる。
+  // 開いている会話。相手の表示名と識別名(CNV-01)、メッセージの並び、入力欄と送信ボタン、完了しなかったことの表示からなる。
   import type { Chat, ConversationState } from '../../state/chat';
   import type { Profile } from '../../state/types';
   import type { Texts } from '../texts/texts';
@@ -13,7 +13,9 @@
   }
 </script>
 
-<section class="conversation">
+<section class="conversation" aria-labelledby="conversation">
+  <h2 id="conversation">{t.conversationWith(conversation.partner)}</h2>
+  <p class="handle">@{conversation.partner.handle}</p>
   {#if conversation.notice !== null}
     <p class="notice" role="alert">{t.notices[conversation.notice]}</p>
   {/if}

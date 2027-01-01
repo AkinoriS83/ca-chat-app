@@ -8,7 +8,7 @@ import { createConversation, type HeldConversation } from './conversation';
 import { createList, type HeldList } from './list';
 import { createRequests, noticeFor, type Notice } from './request';
 import { createStore } from './store';
-import type { Delivery, ListedConversation, Profile, Transport } from './types';
+import type { Delivery, ListedConversation, Message, Profile, Transport } from './types';
 
 // ConversationState は、開いている会話について、画面が示すもの。
 export type ConversationState = Omit<HeldConversation, 'partnerId'> & { partner: Profile };
@@ -28,8 +28,6 @@ interface FindState {
 // ChatState は、画面が示すもの。変わるたびに、新しい値になる。
 export interface ChatState extends FindState {
   list: ListState;
-  // partner は、特定した相手。
-  partner: Profile | null;
   conversation: ConversationState | null;
 }
 
@@ -46,10 +44,8 @@ export interface Chat {
   // 一覧の会話を開く(CNV-09)。会話を、求めない。
   openListed(conversationId: string): void;
   setHandle(text: string): void;
-  // 入力された識別名で、相手を特定する(CNV-01)。
+  // 入力された識別名で、相手を特定して、会話を開く(CNV-01)。応答を待つ間と、完了しなかった場合は、開いている会話を変えない。
   find(): void;
-  // 特定した相手との会話を開く(開き直す)。会話を、求め直さない。
-  openConversation(): void;
   setDraft(text: string): void;
   send(): void;
   // 過去へ遡る(MSG-15)。
@@ -84,17 +80,14 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
     profileOf,
     onSent: (partnerId, message) => {
       list.reflect(message);
-      // 開き直した時に、履歴を求められるようにする。
-      if (found?.partnerId === partnerId) found = { ...found, conversationId: message.conversationId };
+      noteEstablished(partnerId, message);
     },
     onChange: publish,
   });
   // search は、相手の特定の状態。
   let search = initialFind;
-  // found は、特定した相手と、その相手との会話の識別子。
-  let found: { partnerId: string; conversationId: string | null } | null = null;
-  // arrived は、会話を求める要求の、応答を待つ間に、届いた内容。
-  let arrived: Delivery[] = [];
+  // established は、会話を求める要求の、応答を待つ間に、成立していると分かった、1on1会話の識別子。鍵は、相手を識別する値である。
+  let established = new Map<string, string>();
   // state は、画面に示す形。
   const state = createStore(expose());
 
@@ -119,7 +112,6 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
         ...listRest,
         conversations: entries.map(({ partnerId, ...rest }) => ({ ...rest, partner: profileOf(partnerId) })),
       },
-      partner: found === null ? null : profileOf(found.partnerId),
       conversation: exposeConversation(conversation.get()),
     };
   }
@@ -145,25 +137,34 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
     return b === me.id ? a : null;
   }
 
+  // noteEstablished は、会話を求める要求の、応答を待つ間に、届いた内容と、完了した送信から、会話の識別子を覚える。
+  function noteEstablished(partnerId: string, { conversationId }: Message): void {
+    if (search.finding) established.set(partnerId, conversationId);
+  }
+
+  // opened は、会話を開いた回数を返す。
+  function opened(): number {
+    return conversation.get()?.generation ?? 0;
+  }
+
   function find(): void {
     if (search.finding) return;
-    found = null;
-    arrived = [];
+    const before = opened();
+    established = new Map();
     updateFind({ finding: true, findNotice: null });
     // 識別名は、送る前に検証しない。正は、サーバーである。
     requests.ask(transport.findConversation(search.handle), (outcome) => {
-      const meanwhile = arrived;
-      arrived = [];
       if (outcome.kind !== 'ok') {
         updateFind({ finding: false, findNotice: noticeFor('find', outcome) });
         return;
       }
-      const { partner, conversationId: id } = outcome.value;
-      // サーバーが会話を引いた後に、成立した会話を、メッセージのない会話として示さないために、待つ間に届いた内容を見る。
-      const delivery = meanwhile.find((candidate) => partnerIn(candidate) === partner.id);
+      const { partner, conversationId } = outcome.value;
       learn(partner);
-      found = { partnerId: partner.id, conversationId: id ?? delivery?.message.conversationId ?? null };
       updateFind({ finding: false });
+      // 待つ間に、一覧から会話を開いていれば、後に選ばれた、その会話を、示し続ける。
+      if (opened() !== before) return;
+      // サーバーが会話を引いた後に、成立した会話を、メッセージのない会話として示さないために、待つ間に分かった識別子を見る。
+      conversation.open(partner.id, conversationId ?? established.get(partner.id) ?? null);
     });
   }
 
@@ -171,8 +172,7 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
     const { message } = delivery;
     const partnerId = partnerIn(delivery);
     list.reflect(message);
-    if (search.finding) arrived.push(delivery);
-    if (found !== null && found.partnerId === partnerId) found = { ...found, conversationId: message.conversationId };
+    if (partnerId !== null) noteEstablished(partnerId, message);
     conversation.receive(partnerId, message);
   }
 
@@ -188,9 +188,6 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
     },
     setHandle: (text) => updateFind({ handle: text }),
     find,
-    openConversation() {
-      if (found !== null) conversation.open(found.partnerId, found.conversationId);
-    },
     setDraft: conversation.setDraft,
     send: conversation.send,
     loadOlder: conversation.loadOlder,
@@ -201,8 +198,7 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
       conversation.close();
       profiles.clear();
       search = initialFind;
-      found = null;
-      arrived = [];
+      established.clear();
       state.close(expose());
     },
   };

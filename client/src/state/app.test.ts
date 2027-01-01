@@ -110,7 +110,6 @@ async function openBobWithDraft(): Promise<void> {
   chat.find();
   last(transport.finds).response.reply(ok({ partner: bob, conversationId: CONV }));
   await settle();
-  chat.openConversation();
   last(transport.histories).response.reply(ok({ messages: [message(1)], hasMore: false }));
   await settle();
   chat.setDraft('入力中の本文');
@@ -658,7 +657,6 @@ describe('ログイン済みの画面の、プロフィールの編集と、連�
     chat.find();
     last(transport.finds).response.reply(ok({ partner: renamed, conversationId: CONV }));
     await settle();
-    chat.openConversation();
     expect(chat.getState().conversation?.partner).toEqual(renamed);
   });
 
@@ -937,7 +935,6 @@ describe('ログイン状態が無効になった時(AUTH-26)', () => {
       handle: '',
       finding: false,
       findNotice: null,
-      partner: null,
       conversation: null,
     });
   });
@@ -961,7 +958,6 @@ describe('ログイン状態が無効になった時(AUTH-26)', () => {
     if (operation !== 'find') {
       last(transport.finds).response.reply(ok({ partner: bob, conversationId: CONV }));
       await settle();
-      chat.openConversation();
     }
     if (operation === 'older') {
       last(transport.histories).response.reply(ok({ messages: [message(51)], hasMore: true }));
@@ -996,8 +992,8 @@ describe('ログイン状態が無効になった時(AUTH-26)', () => {
     stream.endSession();
     await settle();
     expect(home().me).toEqual(carol);
-    expect(home().chat.getState()).toMatchObject({ partner: null, conversation: null });
-    expect(old.getState().partner).toBeNull();
+    expect(home().chat.getState()).toMatchObject({ conversation: null });
+    expect(old.getState().conversation).toBeNull();
   });
 
   it('ログイン済みでない画面では、終わりが伝わっても、替わらない', async () => {

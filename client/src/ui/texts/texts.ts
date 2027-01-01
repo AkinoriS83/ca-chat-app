@@ -67,8 +67,6 @@ export interface Texts {
   contactChanged: string;
   // replacementSecret は、再設定と変更での、新しい秘密の、入力の名前。
   replacementSecret: string;
-  // identity は、利用者を示す表記。表示名と、識別名からなる。
-  identity: (profile: Profile) => string;
   // accountHeading は、ログインしている利用者の部分の見出し。
   accountHeading: string;
   // openEdit は、編集を選ぶ操作。
@@ -80,9 +78,11 @@ export interface Texts {
   loadMoreConversations: string;
   noMoreConversations: string;
   conversationsIncomplete: string;
+  findHeading: string;
   partnerHandle: string;
-  find: string;
   openConversation: string;
+  // conversationWith は、開いている会話の見出し。
+  conversationWith: (partner: Profile) => string;
   noMessages: string;
   loadOlder: string;
   noOlder: string;
