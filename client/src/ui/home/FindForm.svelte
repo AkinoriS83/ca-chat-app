@@ -14,7 +14,7 @@
 
 <section class="panel stack" aria-labelledby="find">
   <h2 id="find">{t.findHeading}</h2>
-  <form class="fields" onsubmit={submit}>
+  <form class="stack" onsubmit={submit}>
     <Field
       label={t.partnerHandle}
       kind="handle"

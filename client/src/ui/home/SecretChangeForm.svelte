@@ -14,7 +14,7 @@
 
 <section class="stack" aria-labelledby="change">
   <h2 id="change">{t.changeHeading}</h2>
-  <form class="fields" onsubmit={submit}>
+  <form class="stack" onsubmit={submit}>
     <Field
       label={t.currentSecret}
       kind="secret"

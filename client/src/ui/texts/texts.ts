@@ -106,6 +106,11 @@ export function textsFor(language: Language): Texts {
   return all[language];
 }
 
+// reasonText は、正しくない項目の理由の文言を返す。理由がない場合は、undefined である。
+export function reasonText(t: Texts, reason: FieldReason | undefined): string | undefined {
+  return reason === undefined ? undefined : t.fieldReasons[reason];
+}
+
 // languageChoices は、選べる言語と、その言語での名前。名前は、表示言語に依らない(LNG-03)ため、一覧に入れない。
 export const languageChoices: readonly { language: Language; name: string }[] = [
   { language: 'ja', name: '日本語' },

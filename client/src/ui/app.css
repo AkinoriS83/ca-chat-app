@@ -123,15 +123,13 @@ button[type='submit']:hover:not(:disabled) {
 }
 
 /* 縦に並べるもの。 */
-.stack,
-.fields {
+.stack {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
 }
 
-.stack > button,
-.fields > button {
+.stack > button {
   justify-self: start;
 }
 

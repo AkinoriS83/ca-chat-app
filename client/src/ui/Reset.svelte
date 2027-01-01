@@ -15,7 +15,7 @@
 
 <section class="panel stack" aria-labelledby="reset">
   <h1 id="reset">{t.resetHeading}</h1>
-  <form class="fields" onsubmit={submit}>
+  <form class="stack" onsubmit={submit}>
     <Field
       label={t.replacementSecret}
       kind="secret"

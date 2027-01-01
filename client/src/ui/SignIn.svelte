@@ -21,7 +21,7 @@
 
 <section class="panel stack" aria-labelledby="login">
   <h1 id="login">{t.loginHeading}</h1>
-  <form class="fields" onsubmit={submit}>
+  <form class="stack" onsubmit={submit}>
     <Field
       label={t.contact}
       kind="contact"

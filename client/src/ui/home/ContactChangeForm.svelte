@@ -14,7 +14,7 @@
 
 <section class="stack" aria-labelledby="contact-change">
   <h2 id="contact-change">{t.contactChangeHeading}</h2>
-  <form class="fields" onsubmit={submit}>
+  <form class="stack" onsubmit={submit}>
     <Field
       label={t.newContact}
       kind="contact"

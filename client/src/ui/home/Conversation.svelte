@@ -10,11 +10,15 @@
   let { chat, conversation, me, t }: { chat: Chat; conversation: ConversationState; me: Profile; t: Texts } = $props();
 
   let opened = $derived(conversation.status === 'open');
+  let failed = $derived(conversation.status === 'failed');
+  let section: HTMLElement | undefined = $state();
   let form: HTMLFormElement | undefined = $state();
 
-  // 会話を開いた時は、本文の入力が見えるまで、ページを動かす。1列の時は、会話が、一覧の下にあるためである。
+  // 会話を開いた時は、本文の入力が見えるまで、履歴を取得できなかった時は、この部分が見えるまで、ページを動かす。
+  // 1列の時は、会話が、一覧の下にあるためである。
   $effect(() => {
     if (opened) untrack(() => form?.scrollIntoView({ block: 'nearest' }));
+    else if (failed) untrack(() => section?.scrollIntoView({ block: 'nearest' }));
   });
 
   function submit(event: SubmitEvent): void {
@@ -23,7 +27,7 @@
   }
 </script>
 
-<section class="panel" aria-labelledby="conversation">
+<section class="panel" aria-labelledby="conversation" bind:this={section}>
   <div>
     <h2 id="conversation">{t.conversationWith(conversation.partner)}</h2>
     <p class="muted">@{conversation.partner.handle}</p>
@@ -38,7 +42,7 @@
   {#if opened}
     <Messages {chat} {conversation} {me} {t} />
 
-    <form class="fields" bind:this={form} onsubmit={submit}>
+    <form class="stack" bind:this={form} onsubmit={submit}>
       <textarea
         aria-label={t.body}
         rows="3"
@@ -62,6 +66,7 @@
     gap: 0.75rem;
     min-width: 0;
     min-height: 0;
+    scroll-margin-bottom: 0.75rem;
   }
 
   form {

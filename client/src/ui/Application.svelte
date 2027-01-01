@@ -17,7 +17,7 @@
 
 <section class="panel stack" aria-labelledby="application">
   <h1 id="application">{texts.heading}</h1>
-  <form class="fields" onsubmit={submit}>
+  <form class="stack" onsubmit={submit}>
     <Field
       label={t.contact}
       kind="contact"
