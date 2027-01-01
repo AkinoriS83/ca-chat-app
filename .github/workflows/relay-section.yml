@@ -52,9 +52,6 @@ on:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
     outputs:
-      ran:
-        description: "セクションを行ったか(行った場合に、true。承認にコメントがなく、行わなかった場合は、空)"
-        value: ${{ jobs.section.outputs.ran }}
       branch:
         description: "スライスのブランチ(セクションの後の、現在のブランチ)"
         value: ${{ jobs.section.outputs.branch }}
@@ -71,7 +68,7 @@ defaults:
 
 jobs:
   # 開発者の承認を待つ。承認の設定があることは、relay.yml の prepare が確かめる。
-  #   セクションの前: 環境 relay-step
+  #   ADR作成が、コミットを作らなかった場合の、詳細設計作成の前(gate の指定): 環境 relay-step
   #   作成の後の、判断の反映の前: 環境 relay-answer-<工程>。承認のコメントが、開発者の判断になる
   #   レビューの後の、指摘の反映と、工程の完了の前: 環境 relay-revise-<工程>。承認のコメントが、開発者の判断になる
   gate:
@@ -112,7 +109,6 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: ${{ inputs.timeout }}
     outputs:
-      ran: ${{ steps.run.outputs.ran }}
       branch: ${{ steps.run.outputs.branch }}
       committed: ${{ steps.run.outputs.committed }}
       report: ${{ steps.run.outputs.report }}
