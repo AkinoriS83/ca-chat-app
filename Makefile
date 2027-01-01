@@ -2,6 +2,7 @@
 #
 #   make check          すべてを、下の順に実行する。1つでも失敗すれば、そこで、失敗で終わる
 #   make <ターゲット>    1つだけを実行する
+#   make api-doc        Web API のドキュメントを作る。検査ではなく、make check に、含めない
 #
 # make は、端末で動き、それぞれの道具を、docker compose で、コンテナの中で実行する(ADR-0007)。
 
@@ -13,8 +14,8 @@ RM_PG   := $(COMPOSE) --profile check rm --stop --force --volumes postgres-test
 # E2Eテストのための PostgreSQL と、案内の受け口を、止めて、消す。
 RM_E2E  := $(RM_PG) mail-test
 
-# ターゲットは、すべて、ファイルを作らない。ビルドの省略は、Docker のキャッシュに任せる。
-.PHONY: check secrets lockfiles server-lint client-lint server-test client-test build external-refs e2e
+# api-doc のほかのターゲットは、ファイルを作らない。api-doc は、毎回、作り直す。ビルドの省略は、Docker のキャッシュに任せる。
+.PHONY: check secrets lockfiles server-lint client-lint server-test client-test build external-refs e2e api-doc
 # 並行の実行(-j)を指定されても、順を変えない。
 .NOTPARALLEL:
 
@@ -70,3 +71,16 @@ external-refs: build
 e2e: build
 	$(RM_E2E)
 	$(ONCE) e2e; status=$$?; $(RM_E2E); exit $$status
+
+# Web API のドキュメントを、サーバーのソースコードから作る(tools/apidoc)。出力先は、OUT で替えられる。
+# 途中の結果(.api-doc/new.md)を、成功した場合にだけ、出力先へ写す。失敗した場合は、前のファイルが、そのまま残る。
+# 既にあるファイルは、この手順が作ったもの(最初の行で見分ける)だけを、上書きする。
+# -T は、外さない。端末を割り当てると、改行の文字が変わる。
+OUT := .api-doc/api.md
+api-doc:
+	@if [ -e '$(OUT)' ] && [ "$$(head -n 1 '$(OUT)')" != '<!-- make api-doc が作った -->' ]; then \
+		echo 'make api-doc が作ったファイルではないため、上書きしない: $(OUT)' >&2; exit 1; fi
+	@mkdir -p .api-doc '$(dir $(OUT))'
+	@$(ONCE) -T api-doc > .api-doc/new.md
+	@cp .api-doc/new.md '$(OUT)'
+	@echo '書き出した: $(OUT)'

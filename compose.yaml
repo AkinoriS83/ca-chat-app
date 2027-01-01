@@ -170,6 +170,21 @@ services:
     volumes:
       - ./server:/src:ro
 
+  # Web API のドキュメントを作る道具(tools/apidoc)。make api-doc から実行する。make check には、含めない。
+  # 型を読むために、サーバーをコンパイルする。依存物が、まだない端末では、go と同じく、取得する。
+  api-doc:
+    profiles: ["check"]
+    image: golang:1.27.5-bookworm
+    working_dir: /tool
+    command: ["go", "run", ".", "/src"]
+    environment:
+      CGO_ENABLED: "0"
+    volumes:
+      - ./tools/apidoc:/tool:ro
+      - ./server:/src:ro
+      - go-mod:/go/pkg/mod
+      - go-build:/root/.cache/go-build
+
   # サーバーの、静的な検査
   golangci-lint:
     profiles: ["check"]
