@@ -13,7 +13,7 @@
   }
 </script>
 
-<section aria-labelledby="reset">
+<section class="panel stack" aria-labelledby="reset">
   <h1 id="reset">{t.resetHeading}</h1>
   <form class="fields" onsubmit={submit}>
     <Field

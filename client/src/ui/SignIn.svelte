@@ -19,7 +19,7 @@
   <p role="status">{t.signInReasons[screen.reason]}</p>
 {/if}
 
-<section aria-labelledby="login">
+<section class="panel stack" aria-labelledby="login">
   <h1 id="login">{t.loginHeading}</h1>
   <form class="fields" onsubmit={submit}>
     <Field
@@ -46,8 +46,20 @@
 </section>
 
 {#each purposes as purpose (purpose)}
-  <p>{t.applications[purpose].lead}</p>
-  <button type="button" disabled={screen.login.busy} onclick={() => app.openApplication(purpose)}>
-    {t.applications[purpose].open}
-  </button>
+  <div class="application">
+    <p class="muted">{t.applications[purpose].lead}</p>
+    <button type="button" disabled={screen.login.busy} onclick={() => app.openApplication(purpose)}>
+      {t.applications[purpose].open}
+    </button>
+  </div>
 {/each}
+
+<style>
+  .application {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    justify-content: space-between;
+  }
+</style>

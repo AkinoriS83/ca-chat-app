@@ -1,6 +1,8 @@
 <script lang="ts">
   // 示す画面を、状態から選ぶ(ADR-0012)。状態を示し、利用者の操作を、状態と手順へ渡す(ADR-0002)。
   // 値は、文字として示す機能(テキストの式)だけで示す(AUTH-27、MSG-18)。
+  import './app.css';
+
   import type { App } from '../state/app';
   import type { DisplayLanguage } from '../state/language';
   import Application from './Application.svelte';
@@ -29,72 +31,105 @@
   });
 </script>
 
-<main>
-  <!-- 表示言語を選ぶ部分。どの画面にも示すため、画面の種類による切り替えの外に置く(LNG-03)。 -->
-  <div class="languages" role="group" aria-label={t.languageLabel}>
-    {#each languageChoices as choice (choice.language)}
-      <button
-        type="button"
-        lang={choice.language}
-        aria-pressed={choice.language === current}
-        onclick={() => language.choose(choice.language)}
-      >
-        {choice.name}
-      </button>
-    {/each}
-  </div>
+<div class="app">
+  <!-- 題と、表示言語を選ぶ部分。どの画面にも示すため、画面の種類による切り替えの外に置く(LNG-03)。 -->
+  <header>
+    <p class="title">{t.title}</p>
+    <div class="languages" role="group" aria-label={t.languageLabel}>
+      {#each languageChoices as choice (choice.language)}
+        <button
+          type="button"
+          lang={choice.language}
+          aria-pressed={choice.language === current}
+          onclick={() => language.choose(choice.language)}
+        >
+          {choice.name}
+        </button>
+      {/each}
+    </div>
+  </header>
 
-  {#if screen.kind === 'checking'}
-    <p role="status">{t.checking}</p>
-  {:else if screen.kind === 'incomplete'}
-    <p class="notice" role="alert">{t.incomplete}</p>
-    <button type="button" onclick={() => app.open()}>{t.retry}</button>
-  {:else if screen.kind === 'signIn'}
-    <SignIn {app} {screen} {t} />
-  {:else if screen.kind === 'application'}
-    <Application {app} {screen} {t} />
-  {:else if screen.kind === 'register'}
-    <Register {app} {screen} {t} />
-  {:else if screen.kind === 'reset'}
-    <Reset {app} {screen} {t} />
-  {:else if screen.kind === 'confirmContact'}
-    <ConfirmContact {app} {screen} {t} />
+  {#if screen.kind === 'home'}
+    <main class="wide"><Home {app} {screen} {t} /></main>
   {:else}
-    <Home {app} {screen} {t} />
+    <main class="narrow stack">
+      {#if screen.kind === 'checking'}
+        <p role="status">{t.checking}</p>
+      {:else if screen.kind === 'incomplete'}
+        <p class="notice" role="alert">{t.incomplete}</p>
+        <button type="button" onclick={() => app.open()}>{t.retry}</button>
+      {:else if screen.kind === 'signIn'}
+        <SignIn {app} {screen} {t} />
+      {:else if screen.kind === 'application'}
+        <Application {app} {screen} {t} />
+      {:else if screen.kind === 'register'}
+        <Register {app} {screen} {t} />
+      {:else if screen.kind === 'reset'}
+        <Reset {app} {screen} {t} />
+      {:else}
+        <ConfirmContact {app} {screen} {t} />
+      {/if}
+    </main>
   {/if}
-</main>
+</div>
 
 <style>
-  main {
-    max-width: 40rem;
+  /* ログイン済みの画面が、残りの高さを使えるように、画面の高さの、縦の並びにする。 */
+  .app {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-height: 100dvh;
+    padding: 0.75rem;
+  }
+
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    max-width: 72rem;
     margin: 0 auto;
-    padding: 1rem;
-    font-family: sans-serif;
+  }
+
+  .title {
+    font-size: 1.125rem;
+    font-weight: bold;
   }
 
   .languages {
     display: flex;
-    gap: 0.5rem;
-    justify-content: flex-end;
+    gap: 0.25rem;
+  }
+
+  .languages button {
+    padding: 0.125rem 0.625rem;
+    font-size: 0.875rem;
   }
 
   .languages [aria-pressed='true'] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
     font-weight: bold;
   }
 
-  /* 画面に共通の見た目。それぞれの画面の部品にも、当てる。 */
-  main :global(h1),
-  main :global(h2) {
-    font-size: 1rem;
+  main {
+    width: 100%;
+    margin: 0 auto;
   }
 
-  main :global(.fields) {
-    display: grid;
-    gap: 0.5rem;
-    justify-items: start;
+  .narrow {
+    max-width: 28rem;
+    padding-top: 1rem;
   }
 
-  main :global(.notice) {
-    color: #b00020;
+  .wide {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+    gap: 0.75rem;
+    max-width: 72rem;
   }
 </style>

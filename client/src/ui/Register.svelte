@@ -18,7 +18,7 @@
   }
 </script>
 
-<section aria-labelledby="register">
+<section class="panel stack" aria-labelledby="register">
   <h1 id="register">{t.registerHeading}</h1>
   <form class="fields" onsubmit={submit}>
     <Field

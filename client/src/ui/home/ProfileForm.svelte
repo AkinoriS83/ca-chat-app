@@ -17,7 +17,7 @@
   }
 </script>
 
-<section aria-labelledby="profile">
+<section class="stack" aria-labelledby="profile">
   <h2 id="profile">{t.profileHeading}</h2>
   <form class="fields" onsubmit={submit}>
     <Field

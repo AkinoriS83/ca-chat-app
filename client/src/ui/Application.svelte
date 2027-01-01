@@ -15,7 +15,7 @@
   }
 </script>
 
-<section aria-labelledby="application">
+<section class="panel stack" aria-labelledby="application">
   <h1 id="application">{texts.heading}</h1>
   <form class="fields" onsubmit={submit}>
     <Field

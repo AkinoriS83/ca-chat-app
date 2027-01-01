@@ -39,7 +39,7 @@
     oninput={(event) => oninput(event.currentTarget.value)}
   />
   {#if rule !== undefined}
-    <p id={`${id}-rule`} class="rule">{rule}</p>
+    <p id={`${id}-rule`} class="muted">{rule}</p>
   {/if}
   {#if error !== undefined}
     <p id={`${id}-error`} class="notice" role="alert">{error}</p>
@@ -50,13 +50,5 @@
   .field {
     display: grid;
     gap: 0.25rem;
-  }
-
-  p {
-    margin: 0;
-  }
-
-  .rule {
-    font-size: 0.875rem;
   }
 </style>

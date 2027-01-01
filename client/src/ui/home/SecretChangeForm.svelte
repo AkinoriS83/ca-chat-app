@@ -12,7 +12,7 @@
   }
 </script>
 
-<section aria-labelledby="change">
+<section class="stack" aria-labelledby="change">
   <h2 id="change">{t.changeHeading}</h2>
   <form class="fields" onsubmit={submit}>
     <Field

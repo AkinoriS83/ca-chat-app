@@ -1,5 +1,7 @@
 <script lang="ts">
   // 開いている会話。相手の表示名と識別名(CNV-01)、メッセージの並び、入力欄と送信ボタン、完了しなかったことの表示からなる。
+  import { untrack } from 'svelte';
+
   import type { Chat, ConversationState } from '../../state/chat';
   import type { Profile } from '../../state/types';
   import type { Texts } from '../texts/texts';
@@ -7,15 +9,25 @@
 
   let { chat, conversation, me, t }: { chat: Chat; conversation: ConversationState; me: Profile; t: Texts } = $props();
 
+  let opened = $derived(conversation.status === 'open');
+  let form: HTMLFormElement | undefined = $state();
+
+  // 会話を開いた時は、本文の入力が見えるまで、ページを動かす。1列の時は、会話が、一覧の下にあるためである。
+  $effect(() => {
+    if (opened) untrack(() => form?.scrollIntoView({ block: 'nearest' }));
+  });
+
   function submit(event: SubmitEvent): void {
     event.preventDefault();
     chat.send();
   }
 </script>
 
-<section class="conversation" aria-labelledby="conversation">
-  <h2 id="conversation">{t.conversationWith(conversation.partner)}</h2>
-  <p class="handle">@{conversation.partner.handle}</p>
+<section class="panel" aria-labelledby="conversation">
+  <div>
+    <h2 id="conversation">{t.conversationWith(conversation.partner)}</h2>
+    <p class="muted">@{conversation.partner.handle}</p>
+  </div>
   {#if conversation.notice !== null}
     <p class="notice" role="alert">{t.notices[conversation.notice]}</p>
   {/if}
@@ -23,10 +35,10 @@
     <p class="notice" role="alert">{t.historyLost}</p>
   {/if}
 
-  {#if conversation.status === 'open'}
+  {#if opened}
     <Messages {chat} {conversation} {me} {t} />
 
-    <form onsubmit={submit}>
+    <form class="fields" bind:this={form} onsubmit={submit}>
       <textarea
         aria-label={t.body}
         rows="3"
@@ -43,27 +55,21 @@
 </section>
 
 <style>
-  .conversation {
-    border-top: 1px solid #ccc;
-    margin-top: 1rem;
-    padding-top: 1rem;
+  /* メッセージの並びが、残りの高さを使う。 */
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+    min-height: 0;
   }
 
   form {
-    display: grid;
-    gap: 0.5rem;
-    margin-top: 1rem;
+    scroll-margin-bottom: 1.75rem;
   }
 
   textarea {
-    font: inherit;
-  }
-
-  button[type='submit'] {
-    justify-self: start;
-  }
-
-  .notice {
-    color: #b00020;
+    display: block;
+    resize: none;
   }
 </style>

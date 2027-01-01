@@ -5,7 +5,7 @@
   let { profile }: { profile: Profile } = $props();
 </script>
 
-<span class="identity"><span class="name">{profile.displayName}</span> <span class="handle">@{profile.handle}</span></span>
+<span class="identity"><span class="name">{profile.displayName}</span> <span class="muted">@{profile.handle}</span></span>
 
 <style>
   .identity {
@@ -14,9 +14,5 @@
 
   .name {
     font-weight: bold;
-  }
-
-  .handle {
-    font-size: 0.875rem;
   }
 </style>

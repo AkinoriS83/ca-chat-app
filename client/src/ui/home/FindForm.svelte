@@ -12,7 +12,7 @@
   }
 </script>
 
-<section aria-labelledby="find">
+<section class="panel stack" aria-labelledby="find">
   <h2 id="find">{t.findHeading}</h2>
   <form class="fields" onsubmit={submit}>
     <Field
