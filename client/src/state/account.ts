@@ -5,8 +5,9 @@
 // 1回のログインに、1つ作り、ログイン済みの画面を離れると、捨てる。画面の種類を、知らない。画面を替えるのは、app.ts である。
 
 import type { Language } from './language';
-import { isLoginRequired, noticeFor, withTimeout, type Notice, type Outcome } from './request';
-import type { Profile, ProfileErrors, ProfilePatch, Result, Transport } from './types';
+import { createRequests, noticeFor, type Notice } from './request';
+import { createStore } from './store';
+import type { Profile, ProfileErrors, ProfilePatch, Transport } from './types';
 
 // SecretChangeForm は、秘密の変更の部分(AUTH-36)。changed は、変更したことを示す。次の入力まで、true である。
 export interface SecretChangeForm {
@@ -84,46 +85,33 @@ function profileForm({ handle, displayName }: Pick<Profile, 'handle' | 'displayN
 
 export function createAccount(deps: AccountDeps): Account {
   const { transport, language, onLoginRequired, onProfileChanged } = deps;
-  let state: AccountState = {
+  const requests = createRequests(onLoginRequired);
+  const store = createStore<AccountState>({
     secretChange: emptySecretChange,
     profile: profileForm(deps.me),
     contactChange: emptyContactChange,
-  };
+  });
   // current は、ログインしている利用者の、現在のプロフィール。編集の入力と比べる。
   let current = deps.me;
-  const listeners = new Set<(state: AccountState) => void>();
   let closed = false;
 
   function update(patch: Partial<AccountState>): void {
-    state = { ...state, ...patch };
-    for (const listener of listeners) listener(state);
-  }
-
-  // ask は、要求の結果を、handle に渡す。捨てた後の結果と、AUTH-03 の拒否は、渡さない。
-  function ask<T>(request: Promise<Result<T>>, handle: (outcome: Outcome<T>) => void): void {
-    void withTimeout(request).then((outcome) => {
-      if (closed) return;
-      if (isLoginRequired(outcome)) {
-        onLoginRequired();
-        return;
-      }
-      handle(outcome);
-    });
+    store.set({ ...store.get(), ...patch });
   }
 
   function updateSecretChange(patch: Partial<SecretChangeForm>): void {
-    update({ secretChange: { ...state.secretChange, ...patch } });
+    update({ secretChange: { ...store.get().secretChange, ...patch } });
   }
 
   function setSecretChange(patch: Partial<Pick<SecretChangeForm, 'current' | 'next'>>): void {
-    if (!closed && !state.secretChange.busy) updateSecretChange({ ...patch, changed: false });
+    if (!closed && !store.get().secretChange.busy) updateSecretChange({ ...patch, changed: false });
   }
 
   function changeSecret(): void {
-    if (closed || state.secretChange.busy) return;
-    const { current: currentSecret, next } = state.secretChange;
+    if (closed || store.get().secretChange.busy) return;
+    const { current: currentSecret, next } = store.get().secretChange;
     updateSecretChange({ busy: true, changed: false, notice: null });
-    ask(transport.changeSecret(currentSecret, next), (outcome) => {
+    requests.ask(transport.changeSecret(currentSecret, next), (outcome) => {
       // 完了したかどうかに依らず、2つの入力を、空にする。
       const done = { current: '', next: '', busy: false };
       if (outcome.kind === 'ok') updateSecretChange({ ...done, changed: true });
@@ -140,21 +128,21 @@ export function createAccount(deps: AccountDeps): Account {
   }
 
   function updateProfile(patch: Partial<ProfileForm>): void {
-    update({ profile: { ...state.profile, ...patch } });
+    update({ profile: { ...store.get().profile, ...patch } });
   }
 
   function setProfile(patch: ProfilePatch): void {
-    if (closed || state.profile.busy) return;
-    const next = { ...state.profile, ...patch, changed: false };
+    if (closed || store.get().profile.busy) return;
+    const next = { ...store.get().profile, ...patch, changed: false };
     updateProfile({ ...next, edited: Object.keys(editedItems(next)).length > 0 });
   }
 
   function editProfile(): void {
-    if (closed || state.profile.busy || !state.profile.edited) return;
+    if (closed || store.get().profile.busy || !store.get().profile.edited) return;
     // 書き換えられた項目だけを送る。送る前に検証しない。正は、サーバーである。
-    const patch = editedItems(state.profile);
+    const patch = editedItems(store.get().profile);
     updateProfile({ busy: true, changed: false, notice: null, errors: {} });
-    ask(transport.editProfile(patch), (outcome) => {
+    requests.ask(transport.editProfile(patch), (outcome) => {
       if (outcome.kind === 'ok') {
         current = outcome.value;
         update({ profile: { ...profileForm(current), changed: true } });
@@ -169,19 +157,19 @@ export function createAccount(deps: AccountDeps): Account {
   }
 
   function updateContactChange(patch: Partial<ContactChangeForm>): void {
-    update({ contactChange: { ...state.contactChange, ...patch } });
+    update({ contactChange: { ...store.get().contactChange, ...patch } });
   }
 
   function setContactChange(patch: Partial<Pick<ContactChangeForm, 'current' | 'contact'>>): void {
-    if (!closed && !state.contactChange.busy) updateContactChange({ ...patch, accepted: false });
+    if (!closed && !store.get().contactChange.busy) updateContactChange({ ...patch, accepted: false });
   }
 
   // applyContactChange は、その時点の表示言語を添えて、申し込む(LNG-07)。
   function applyContactChange(): void {
-    if (closed || state.contactChange.busy) return;
-    const { current: currentSecret, contact } = state.contactChange;
+    if (closed || store.get().contactChange.busy) return;
+    const { current: currentSecret, contact } = store.get().contactChange;
     updateContactChange({ busy: true, accepted: false, notice: null });
-    ask(transport.applyContactChange(currentSecret, contact, language()), (outcome) => {
+    requests.ask(transport.applyContactChange(currentSecret, contact, language()), (outcome) => {
       if (outcome.kind === 'ok') update({ contactChange: { ...emptyContactChange, accepted: true } });
       // 新しい連絡先を保ち、現在の秘密の入力を、空にする。
       else updateContactChange({ current: '', busy: false, notice: noticeFor('applyContactChange', outcome) });
@@ -190,19 +178,18 @@ export function createAccount(deps: AccountDeps): Account {
 
   function close(): void {
     closed = true;
-    listeners.clear();
+    requests.close();
     current = { id: '', handle: '', displayName: '' };
-    state = { secretChange: emptySecretChange, profile: profileForm(current), contactChange: emptyContactChange };
+    store.close({
+      secretChange: emptySecretChange,
+      profile: profileForm(current),
+      contactChange: emptyContactChange,
+    });
   }
 
   return {
-    getState: () => state,
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    getState: store.get,
+    subscribe: store.subscribe,
     setSecretChange,
     changeSecret,
     setProfile,

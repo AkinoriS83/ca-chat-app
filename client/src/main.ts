@@ -3,8 +3,9 @@
 import { mount } from 'svelte';
 
 import { createTransport } from './api/transport';
-import { createApp, linkFrom, type NoticeLink } from './state/app';
+import { createApp } from './state/app';
 import { createLanguage, type LanguageStore } from './state/language';
+import { linkFrom, type NoticeLink } from './state/link';
 import App from './ui/App.svelte';
 
 const target = document.getElementById('app');

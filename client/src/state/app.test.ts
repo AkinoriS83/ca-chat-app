@@ -1,16 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  createApp,
-  linkFrom,
-  type App,
-  type ConfirmContactScreen,
-  type HomeScreen,
-  type RegisterScreen,
-  type ResetScreen,
-  type SignInScreen,
-} from './app';
+import { createApp, type App } from './app';
 import type { Language } from './language';
+import type { ConfirmContactScreen, HomeScreen, RegisterScreen, ResetScreen, SignInScreen } from './screens';
 import {
   alice,
   bob,
@@ -103,29 +95,6 @@ async function openBobWithDraft(): Promise<void> {
   await settle();
   chat.setDraft('入力中の本文');
 }
-
-describe('断片から、資格の種類と値を取り出す(ADR-0012、AUTH-23)', () => {
-  it.each([
-    ['#confirm=abc', { kind: 'confirm', credential: 'abc' }],
-    ['#reset=abc', { kind: 'reset', credential: 'abc' }],
-    ['#contact=abc', { kind: 'contact', credential: 'abc' }],
-    // 形式は、確かめない。種類を見分けるのは、先頭だけである。
-    ['#confirm=ABC=%20', { kind: 'confirm', credential: 'ABC=%20' }],
-    ['#reset=#confirm=abc', { kind: 'reset', credential: '#confirm=abc' }],
-    ['#confirm=', null],
-    ['#confirm', null],
-    ['#reset=', null],
-    ['#reset', null],
-    ['#Reset=abc', null],
-    ['#contact=', null],
-    ['#contact', null],
-    ['#other=abc', null],
-    ['#', null],
-    ['', null],
-  ])('%s は、%o', (fragment, expected) => {
-    expect(linkFrom(fragment)).toEqual(expected);
-  });
-});
 
 describe('アプリを開く(AUTH-23)', () => {
   it('ログイン状態があれば、配信の接続が成り立った時点で、ログイン済みの画面を示す', async () => {

@@ -1,6 +1,7 @@
 <script lang="ts">
   // ログインと、登録の申し込みの画面(AUTH-23)。再設定の申し込み(AUTH-28)の部分を含む。ログインを求める表示(AUTH-26)を兼ねる。
-  import type { App, SignInScreen } from '../state/app';
+  import type { App } from '../state/app';
+  import type { SignInScreen } from '../state/screens';
   import type { Texts } from './texts/texts';
 
   let { app, screen, t }: { app: App; screen: SignInScreen; t: Texts } = $props();

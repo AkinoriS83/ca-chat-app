@@ -1,8 +1,6 @@
 <script lang="ts">
   // 示す画面を、状態から選ぶ(ADR-0012)。状態を示し、利用者の操作を、状態と手順へ渡す(ADR-0002)。
   // 値は、文字として示す機能(テキストの式)だけで示す(AUTH-27、MSG-18)。
-  import { untrack } from 'svelte';
-
   import type { App } from '../state/app';
   import type { DisplayLanguage } from '../state/language';
   import ConfirmContact from './ConfirmContact.svelte';
@@ -11,25 +9,16 @@
   import Reset from './Reset.svelte';
   import SignIn from './SignIn.svelte';
   import { languageChoices, textsFor } from './texts/texts';
+  import { watch } from './watch.svelte';
 
   let { app, language }: { app: App; language: DisplayLanguage } = $props();
 
-  let screen = $state.raw(untrack(() => app.getScreen()));
-  $effect(() => {
-    screen = app.getScreen();
-    return app.subscribe((next) => {
-      screen = next;
-    });
-  });
+  const watchedScreen = watch(() => app.getScreen(), (listener) => app.subscribe(listener));
+  let screen = $derived(watchedScreen.current);
 
   // 表示言語が変わるたびに、文言の一覧を選び直す(ADR-0016)。画面の部品は、作り直さない。
-  let current = $state.raw(untrack(() => language.get()));
-  $effect(() => {
-    current = language.get();
-    return language.subscribe((next) => {
-      current = next;
-    });
-  });
+  const watchedLanguage = watch(() => language.get(), (listener) => language.subscribe(listener));
+  let current = $derived(watchedLanguage.current);
   let t = $derived(textsFor(current));
 
   // 画面の題と、画面が、どの言語で書かれているかの指定(LNG-05)。

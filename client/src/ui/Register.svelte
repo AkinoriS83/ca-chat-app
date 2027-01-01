@@ -1,6 +1,7 @@
 <script lang="ts">
   // 登録を続ける画面(AUTH-11)。案内が無効であれば(AUTH-15)、入力を受け付けない。
-  import type { App, RegisterScreen } from '../state/app';
+  import type { App } from '../state/app';
+  import type { RegisterScreen } from '../state/screens';
   import type { FieldReason } from '../state/types';
   import type { Texts } from './texts/texts';
 

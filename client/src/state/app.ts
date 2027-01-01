@@ -1,103 +1,17 @@
 // 画面とログイン状態を扱う、状態と手順(ADR-0002、ADR-0012)。Svelte と、ブラウザの通信の機能に依らない。
 //
-// 示す画面の種類を、状態として持ち、アプリを開く手順(AUTH-23)、登録(AUTH-08、AUTH-11)、ログイン(AUTH-19)、
+// 示す画面の種類(screens.ts)を、状態として持ち、アプリを開く手順(AUTH-23)、登録(AUTH-08、AUTH-11)、ログイン(AUTH-19)、
 // 秘密の再設定(AUTH-28、AUTH-30)、連絡先の確認の完了(AUTH-51)、ログアウト(AUTH-25)、ログイン状態が無効になった時の扱い
 // (AUTH-26)を担う。会話は、chat.ts が、ログイン済みの画面の、秘密の変更、プロフィールの編集、連絡先の変更の申し込みは、
 // account.ts が扱う。
 
-import { createAccount, type Account } from './account';
-import { createChat, type Chat } from './chat';
+import { createAccount } from './account';
+import { createChat } from './chat';
 import type { Language } from './language';
-import { isLoginRequired, noticeFor, withTimeout, type Notice } from './request';
-import type { Profile, ProfileErrors, Registration, Result, Stream, Transport } from './types';
-
-// LoginForm は、ログインの部分。busy は、応答を待つ間、true である(ほかの部分も、同じ)。
-export interface LoginForm {
-  contact: string;
-  secret: string;
-  busy: boolean;
-  notice: Notice | null;
-}
-
-// ApplicationForm は、申し込みの部分(登録、再設定)。accepted は、案内を送ったことを示す(AUTH-08、AUTH-28)。
-export interface ApplicationForm {
-  contact: string;
-  busy: boolean;
-  accepted: boolean;
-  notice: Notice | null;
-}
-
-// SignInScreen は、ログインと、登録の申し込みの画面。再設定の申し込みの部分(AUTH-28)を含む。ログインを求める表示を兼ねる。
-export interface SignInScreen {
-  kind: 'signIn';
-  // reason は、この画面に替わった理由のうち、示すもの。
-  // loginRequired は、ログイン状態が無効になったこと(AUTH-26)、registered は、登録が完了したこと(AUTH-11)、
-  // resetCompleted は、再設定が完了したこと(AUTH-30)、contactChangeLogin は、連絡先の変更を完了するには、ログインが要ること
-  // (AUTH-23)である。
-  reason: 'loginRequired' | 'registered' | 'resetCompleted' | 'contactChangeLogin' | null;
-  login: LoginForm;
-  application: ApplicationForm;
-  resetApplication: ApplicationForm;
-}
-
-// RegisterScreen は、登録を続ける画面(AUTH-11)。
-export interface RegisterScreen {
-  kind: 'register';
-  input: Registration;
-  busy: boolean;
-  // invalid は、案内が、無効であることを示す(AUTH-15)。以後、入力を受け付けない。
-  invalid: boolean;
-  notice: Notice | null;
-  // errors は、正しくない項目と、その理由(AUTH-16)。
-  errors: ProfileErrors;
-}
-
-// ResetScreen は、再設定を続ける画面(AUTH-30)。
-export interface ResetScreen {
-  kind: 'reset';
-  // secret は、新しい秘密。
-  secret: string;
-  busy: boolean;
-  // invalid は、案内が、無効であることを示す(AUTH-34)。以後、入力を受け付けない。
-  invalid: boolean;
-  notice: Notice | null;
-}
-
-// ConfirmContactScreen は、連絡先の確認を完了する画面(AUTH-51)。
-export interface ConfirmContactScreen {
-  kind: 'confirmContact';
-  // me は、ログインしている利用者。
-  me: Profile;
-  busy: boolean;
-  // invalid は、案内が、無効であることを示す(AUTH-57)。以後、完了を受け付けない。
-  invalid: boolean;
-  notice: Notice | null;
-}
-
-// HomeScreen は、ログイン済みの画面(AUTH-23)。
-export interface HomeScreen {
-  kind: 'home';
-  me: Profile;
-  chat: Chat;
-  account: Account;
-  // contactChanged は、連絡先を変更したことを示す(AUTH-51)。確認を完了した後に、初めて示す画面でだけ、true である。
-  contactChanged: boolean;
-  // loggingOut は、ログアウトの応答を待つ間、true である。
-  loggingOut: boolean;
-  // notice は、ログアウトが、完了しなかった場合に、示すこと。
-  notice: Notice | null;
-}
-
-// Screen は、示す画面。画面が替わると、前の画面が持っていた情報は、残らない。
-// checking は、確かめている間、incomplete は、アプリを開く手順が、完了しなかった場合である。
-export type Screen =
-  | { kind: 'checking' }
-  | { kind: 'incomplete' }
-  | SignInScreen
-  | RegisterScreen
-  | ResetScreen
-  | ConfirmContactScreen
-  | HomeScreen;
+import { isLoginRequired, noticeFor, withTimeout } from './request';
+import type { ApplicationForm, LoginForm, RegisterScreen, Screen, SignInScreen } from './screens';
+import { createStore } from './store';
+import type { Profile, Registration, Result, Stream, Transport } from './types';
 
 export interface App {
   getScreen(): Screen;
@@ -136,28 +50,10 @@ export interface AppDeps {
   language: () => Language;
 }
 
-// NoticeLink は、案内の行き先が運ぶ、資格の種類と値。confirm は、確認のための資格、reset は、再設定のための資格、
-// contact は、変更のための資格である。
-export interface NoticeLink {
-  kind: 'confirm' | 'reset' | 'contact';
-  credential: string;
-}
-
-// linkFrom は、アドレスの断片から、資格の種類と値を取り出す(ADR-0012)。ない場合は、null である。
-// 種類は、断片の先頭で見分ける。形式は、確かめない。正は、サーバーである。
-export function linkFrom(fragment: string): NoticeLink | null {
-  for (const kind of ['confirm', 'reset', 'contact'] as const) {
-    const prefix = `#${kind}=`;
-    if (fragment.startsWith(prefix) && fragment.length > prefix.length) {
-      return { kind, credential: fragment.slice(prefix.length) };
-    }
-  }
-  return null;
-}
-
 export function createApp({ transport, newSendId, language }: AppDeps): App {
+  // screen は、今の画面。store に置いた値と、同じである。待った後に、古い画面を読まないように、ここから読む。
   let screen: Screen = { kind: 'checking' };
-  const listeners = new Set<(screen: Screen) => void>();
+  const store = createStore<Screen>(screen);
 
   // --- 画面に示さない値。
 
@@ -179,7 +75,7 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
 
   function show(next: Screen): void {
     screen = next;
-    for (const listener of listeners) listener(screen);
+    store.set(next);
   }
 
   // leave は、今の画面を離れる。配信の接続を閉じ、前の画面の情報を捨てて、新しい世代を返す。
@@ -447,13 +343,8 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
   }
 
   return {
-    getScreen: () => screen,
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    getScreen: store.get,
+    subscribe: store.subscribe,
     open,
     openConfirmation,
     openReset,
