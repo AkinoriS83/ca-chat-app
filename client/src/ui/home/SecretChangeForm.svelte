@@ -1,10 +1,10 @@
 <script lang="ts">
   // 秘密の変更(AUTH-36)。
-  import type { Account, SecretChangeForm } from '../../state/account';
+  import type { Account, SecretEdit } from '../../state/account';
   import Field from '../Field.svelte';
   import type { Texts } from '../texts/texts';
 
-  let { account, form, t }: { account: Account; form: SecretChangeForm; t: Texts } = $props();
+  let { account, edit, t }: { account: Account; edit: SecretEdit; t: Texts } = $props();
 
   function submit(event: SubmitEvent): void {
     event.preventDefault();
@@ -19,8 +19,8 @@
       label={t.currentSecret}
       kind="secret"
       autocomplete="current-password"
-      value={form.current}
-      readonly={form.busy}
+      value={edit.current}
+      readonly={edit.busy}
       oninput={(current) => account.setSecretChange({ current })}
     />
     <Field
@@ -28,16 +28,16 @@
       kind="secret"
       autocomplete="new-password"
       rule={t.rules.newSecret}
-      value={form.next}
-      readonly={form.busy}
+      value={edit.next}
+      readonly={edit.busy}
       oninput={(next) => account.setSecretChange({ next })}
     />
-    <button type="submit" disabled={form.busy}>{t.changeSecret}</button>
-    {#if form.changed}
+    <button type="submit" disabled={edit.busy}>{t.changeSecret}</button>
+    {#if edit.changed}
       <p role="status">{t.secretChanged}</p>
     {/if}
-    {#if form.notice !== null}
-      <p class="notice" role="alert">{t.notices[form.notice]}</p>
+    {#if edit.notice !== null}
+      <p class="notice" role="alert">{t.notices[edit.notice]}</p>
     {/if}
   </form>
 </section>

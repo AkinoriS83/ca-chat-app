@@ -3,6 +3,7 @@
 // どちらの一覧も、型 Texts に合わせる。一方の言語にしかない文言は、型の検査(svelte-check)が、エラーにする。
 // 画面の部品は、文言を、直接書かずに、渡された一覧から読む。
 
+import type { EditKind } from '../../state/account';
 import type { Language } from '../../state/language';
 import type { Notice } from '../../state/request';
 import type { Purpose, SignInScreen } from '../../state/screens';
@@ -68,7 +69,11 @@ export interface Texts {
   replacementSecret: string;
   // identity は、利用者を示す表記。表示名と、識別名からなる。
   identity: (profile: Profile) => string;
-  loggedInAs: (me: Profile) => string;
+  // accountHeading は、ログインしている利用者の部分の見出し。
+  accountHeading: string;
+  // openEdit は、編集を選ぶ操作。
+  openEdit: Record<EditKind, string>;
+  closeEdit: string;
   logout: string;
   conversationsHeading: string;
   noConversations: string;

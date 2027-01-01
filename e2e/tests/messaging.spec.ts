@@ -128,14 +128,20 @@ async function logIn(page: Page, person: Person): Promise<void> {
   await login.getByLabel('メールアドレス').fill(person.contact);
   await login.getByLabel('パスワード').fill(person.secret);
   await login.getByRole('button', { name: 'ログイン' }).click();
-  await expect(
-    page.getByText(`${person.displayName}(@${person.handle})としてログインしています`, { exact: true }),
-  ).toBeVisible();
+  // ログインしている利用者の、表示名と識別名が、文字として示される(AUTH-23、AUTH-27)。
+  await expect(page.getByRole('region', { name: 'ログインしている利用者' })).toContainText(
+    `${person.displayName} @${person.handle}`,
+  );
 }
 
 // ログインしている person の連絡先を、next の連絡先に変更する。新しい連絡先に届いた案内の行き先を開いて、確認を完了する
 // (AUTH-49、AUTH-51)。
 async function changeContact(page: Page, request: APIRequestContext, person: Person, next: Person): Promise<void> {
+  // 選んだ編集、1つだけが示される。
+  await page.getByRole('button', { name: 'プロフィールを編集する' }).click();
+  await expect(page.getByRole('region', { name: 'プロフィールの編集' })).toBeVisible();
+  await page.getByRole('button', { name: 'メールアドレスを変更する' }).click();
+  await expect(page.getByRole('region', { name: 'プロフィールの編集' })).toHaveCount(0);
   const application = page.getByRole('region', { name: 'メールアドレスの変更' });
   await application.getByLabel('新しいメールアドレス').fill(next.contact);
   await application.getByLabel('現在のパスワード').fill(person.secret);

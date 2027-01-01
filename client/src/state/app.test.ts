@@ -607,24 +607,26 @@ describe('ログイン済みの画面の、秘密の変更(AUTH-36)', () => {
   it('ログイン状態が無効であれば、情報を捨てて、ログインを求める(AUTH-26)', async () => {
     await openAsAlice();
     const { account } = home();
+    account.openEdit('secret');
     account.setSecretChange({ current: 'old', next: 'new' });
     account.changeSecret();
     last(transport.changes).response.reply(rejected('login_required'));
     await settle();
     expect(signIn().reason).toBe('loginRequired');
     expect(last(transport.streams).closed).toBe(true);
-    expect(account.getState().secretChange).toMatchObject({ current: '', next: '' });
+    expect(account.getState().edit).toBeNull();
   });
 
   it('応答を待つ間に、画面が替わると、結果を捨てる', async () => {
     await openAsAlice();
     const { account } = home();
+    account.openEdit('secret');
     account.changeSecret();
     last(transport.streams).endSession();
     last(transport.changes).response.reply(ok(null));
     await settle();
     expect(signIn().reason).toBe('loginRequired');
-    expect(account.getState().secretChange).toMatchObject({ busy: false, changed: false });
+    expect(account.getState().edit).toBeNull();
   });
 });
 
@@ -634,6 +636,7 @@ describe('ログイン済みの画面の、プロフィールの編集と、連�
     await openBobWithDraft();
     const { account, chat } = home();
     const changed = { ...alice, displayName: '新しい名前' };
+    account.openEdit('profile');
     account.setProfile({ displayName: changed.displayName });
     account.editProfile();
     last(transport.edits).response.reply(ok(changed));
@@ -662,11 +665,13 @@ describe('ログイン済みの画面の、プロフィールの編集と、連�
   it.each(['edit', 'contact'] as const)('ログイン状態が無効であれば(%s)、ログインを求める(AUTH-26)', async (operation) => {
     await openAsAlice();
     const { account } = home();
-    account.setProfile({ handle: 'alice2' });
     if (operation === 'edit') {
+      account.openEdit('profile');
+      account.setProfile({ handle: 'alice2' });
       account.editProfile();
       last(transport.edits).response.reply(rejected('login_required'));
     } else {
+      account.openEdit('contact');
       account.applyContactChange();
       last(transport.contactChanges).response.reply(rejected('login_required'));
     }
@@ -674,7 +679,7 @@ describe('ログイン済みの画面の、プロフィールの編集と、連�
     expect(signIn().reason).toBe('loginRequired');
     expect(last(transport.streams).closed).toBe(true);
     // 前の利用者の情報を、残さない。
-    expect(account.getState().profile).toMatchObject({ handle: '', displayName: '' });
+    expect(account.getState().edit).toBeNull();
   });
 });
 

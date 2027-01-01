@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createAccount, type Account } from './account';
+import { createAccount, type Account, type Edit, type EditKind } from './account';
 import type { Language } from './language';
 import { alice, FakeTransport, last, ok, rejected, settle } from './testing';
-import type { Profile } from './types';
+import type { Profile, Result } from './types';
 
 // ログイン済みの画面の部分を扱う、状態と手順のテスト。通信を、偽の実装に替え、時計を進める(ADR-0006「テストの割り当て」)。
 
@@ -27,9 +27,130 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+function edit(): Edit | null {
+  return account.getState().edit;
+}
+
+// それぞれの編集の、選んだ時の状態。
+const initialEdits = {
+  profile: {
+    kind: 'profile',
+    handle: 'alice',
+    displayName: 'Alice',
+    edited: false,
+    busy: false,
+    changed: false,
+    notice: null,
+    errors: {},
+  },
+  secret: { kind: 'secret', current: '', next: '', busy: false, changed: false, notice: null },
+  contact: { kind: 'contact', current: '', contact: '', busy: false, accepted: false, notice: null },
+} as const;
+
+// kind の編集に、入力する。送信する。送った数を返す。
+const operations: Record<EditKind, { input: () => void; submit: () => void; sent: () => number; reply: () => void }> = {
+  profile: {
+    input: () => account.setProfile({ handle: 'alice2' }),
+    submit: () => account.editProfile(),
+    sent: () => transport.edits.length,
+    reply: () => last(transport.edits).response.reply(ok({ ...alice, handle: 'alice2' })),
+  },
+  secret: {
+    input: () => account.setSecretChange({ current: 'old', next: 'new' }),
+    submit: () => account.changeSecret(),
+    sent: () => transport.changes.length,
+    reply: () => last(transport.changes).response.reply(ok(null)),
+  },
+  contact: {
+    input: () => account.setContactChange({ current: 'old', contact: 'new@example.com' }),
+    submit: () => account.applyContactChange(),
+    sent: () => transport.contactChanges.length,
+    reply: () => last(transport.contactChanges).response.reply(ok(null)),
+  },
+};
+const kinds = ['profile', 'secret', 'contact'] as const;
+
+describe('編集を選ぶ', () => {
+  it('初めは、どれも選んでいない。選ぶと、その1つだけになり、閉じると、選んでいない状態に戻る', () => {
+    expect(edit()).toBeNull();
+    for (const kind of kinds) {
+      account.openEdit(kind);
+      expect(edit()).toEqual(initialEdits[kind]);
+    }
+    account.closeEdit();
+    expect(edit()).toBeNull();
+    account.closeEdit();
+    expect(edit()).toBeNull();
+  });
+
+  it.each(kinds)('%s: 切り替えるか、閉じると、入力と、結果の表示が、残らない', async (kind) => {
+    const other = kind === 'secret' ? 'contact' : 'secret';
+    const { input, submit, reply } = operations[kind];
+    const leaves = [() => account.openEdit(other), () => account.closeEdit()];
+    for (const leave of leaves) {
+      account.openEdit(kind);
+      input();
+      expect(edit()).not.toEqual(initialEdits[kind]);
+      leave();
+      account.openEdit(kind);
+      expect(edit()).toEqual(initialEdits[kind]);
+    }
+    input();
+    submit();
+    reply();
+    await settle();
+    account.closeEdit();
+    account.openEdit(kind);
+    // プロフィールの、初めの値は、選んだ時点の、現在の値である。
+    expect(edit()).toEqual({ ...initialEdits[kind], ...(kind === 'profile' ? { handle: 'alice2' } : {}) });
+  });
+
+  it.each(kinds)('%s: 既に選んでいる編集を選んでも、入力は、変わらない', (kind) => {
+    account.openEdit(kind);
+    operations[kind].input();
+    const before = edit();
+    account.openEdit(kind);
+    expect(edit()).toBe(before);
+  });
+
+  it.each(kinds)('%s: 応答を待つ間は、切り替えることも、閉じることも、できない。応答の後は、できる', async (kind) => {
+    const { input, submit, reply } = operations[kind];
+    account.openEdit(kind);
+    input();
+    submit();
+    const waiting = edit();
+    expect(waiting).toMatchObject({ kind, busy: true });
+    for (const other of kinds) account.openEdit(other);
+    account.closeEdit();
+    expect(edit()).toBe(waiting);
+
+    reply();
+    await settle();
+    expect(edit()).toMatchObject({ kind, busy: false });
+    account.closeEdit();
+    expect(edit()).toBeNull();
+  });
+
+  it.each(kinds)('%s: 選んでいない間は、入力と送信が、働かない', (kind) => {
+    const { input, submit, sent } = operations[kind];
+    input();
+    submit();
+    expect(edit()).toBeNull();
+    for (const other of kinds.filter((candidate) => candidate !== kind)) {
+      account.openEdit(other);
+      input();
+      submit();
+      expect(edit()).toEqual(initialEdits[other]);
+    }
+    expect(sent()).toBe(0);
+  });
+});
+
 describe('秘密の変更(AUTH-36)', () => {
-  const empty = { current: '', next: '', busy: false, changed: false, notice: null };
-  const form = () => account.getState().secretChange;
+  const empty = initialEdits.secret;
+  const form = edit;
+
+  beforeEach(() => account.openEdit('secret'));
 
   it('変更すると、入力を空にし、変更したことを、次の入力まで示す', async () => {
     expect(form()).toEqual(empty);
@@ -73,24 +194,18 @@ describe('秘密の変更(AUTH-36)', () => {
 });
 
 describe('プロフィールの編集(AUTH-43、AUTH-44)', () => {
-  const form = () => account.getState().profile;
-  const initial = {
-    handle: 'alice',
-    displayName: 'Alice',
-    edited: false,
-    busy: false,
-    changed: false,
-    notice: null,
-    errors: {},
-  };
+  const initial = initialEdits.profile;
+  const form = edit;
+
+  beforeEach(() => account.openEdit('profile'));
 
   it('入力の、初めの値は、現在の値である。書き換えられていない間は、送らない', () => {
     expect(form()).toEqual(initial);
     account.editProfile();
     account.setProfile({ handle: 'alice2' });
-    expect(form().edited).toBe(true);
+    expect(form()).toMatchObject({ edited: true });
     account.setProfile({ handle: 'alice' });
-    expect(form().edited).toBe(false);
+    expect(form()).toMatchObject({ edited: false });
     account.editProfile();
     expect(transport.edits).toHaveLength(0);
   });
@@ -132,7 +247,7 @@ describe('プロフィールの編集(AUTH-43、AUTH-44)', () => {
     await settle();
     expect(form()).toEqual({ ...initial, handle: 'Ab', displayName: '', edited: true, errors: fields });
     account.editProfile();
-    expect(form().errors).toEqual({});
+    expect(form()).toMatchObject({ busy: true, errors: {} });
   });
 
   it.each([
@@ -157,8 +272,10 @@ describe('プロフィールの編集(AUTH-43、AUTH-44)', () => {
 });
 
 describe('連絡先の変更の申し込み(AUTH-49)', () => {
-  const empty = { current: '', contact: '', busy: false, accepted: false, notice: null };
-  const form = () => account.getState().contactChange;
+  const empty = initialEdits.contact;
+  const form = edit;
+
+  beforeEach(() => account.openEdit('contact'));
 
   it('申し込むと、入力を空にし、案内を送ったことを、次の入力まで示す。その時点の表示言語を添える(LNG-07)', async () => {
     expect(form()).toEqual(empty);
@@ -204,42 +321,44 @@ describe('連絡先の変更の申し込み(AUTH-49)', () => {
 });
 
 describe('ログイン状態と、画面の終わり(AUTH-26)', () => {
-  it('どの要求でも、ログイン状態が無効であれば、ログインが要ることを知らせる', async () => {
-    account.changeSecret();
-    last(transport.changes).response.reply(rejected('login_required'));
-    account.setProfile({ handle: 'alice2' });
-    account.editProfile();
-    last(transport.edits).response.reply(rejected('login_required'));
-    account.applyContactChange();
-    last(transport.contactChanges).response.reply(rejected('login_required'));
-    await settle();
-    expect(onLoginRequired).toHaveBeenCalledTimes(3);
+  const replies = (result: Result<never>): Record<EditKind, () => void> => ({
+    profile: () => last(transport.edits).response.reply(result),
+    secret: () => last(transport.changes).response.reply(result),
+    contact: () => last(transport.contactChanges).response.reply(result),
   });
 
-  it.each([ok(null), rejected('login_required')])('閉じた後は、情報と、待っていた結果を捨て、何も知らせない(%#)', async (result) => {
+  it.each(kinds)('%s: ログイン状態が無効であれば、ログインが要ることを知らせる', async (kind) => {
+    account.openEdit(kind);
+    operations[kind].input();
+    operations[kind].submit();
+    replies(rejected('login_required'))[kind]();
+    await settle();
+    expect(onLoginRequired).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(
+    kinds.flatMap((kind) => [
+      { kind, reply: '成功' },
+      { kind, reply: 'AUTH-03 の拒否' },
+    ]),
+  )('$kind: 閉じた後は、情報と、待っていた結果($reply)を捨て、何も知らせない', async ({ kind, reply }) => {
     const listener = vi.fn();
     account.subscribe(listener);
-    const input = (): void => {
-      account.setSecretChange({ current: 'old' });
-      account.changeSecret();
-      account.setProfile({ handle: 'alice2' });
-      account.editProfile();
-      account.setContactChange({ contact: 'new@example.com' });
-      account.applyContactChange();
-    };
+    const { input, submit, sent } = operations[kind];
+    account.openEdit(kind);
     input();
+    submit();
     listener.mockClear();
     account.close();
-    last(transport.changes).response.reply(result);
-    last(transport.edits).response.reply(result.kind === 'ok' ? ok(alice) : result);
-    last(transport.contactChanges).response.reply(result);
+    expect(edit()).toBeNull();
+    if (reply === '成功') operations[kind].reply();
+    else replies(rejected('login_required'))[kind]();
     await settle();
+    account.openEdit(kind);
     input();
-    const { secretChange, profile, contactChange } = account.getState();
-    expect(secretChange).toMatchObject({ current: '', busy: false, changed: false });
-    expect(profile).toMatchObject({ handle: '', displayName: '', busy: false, changed: false });
-    expect(contactChange).toMatchObject({ contact: '', busy: false, accepted: false });
-    expect([transport.changes, transport.edits, transport.contactChanges].map((sent) => sent.length)).toEqual([1, 1, 1]);
+    submit();
+    expect(edit()).toBeNull();
+    expect(sent()).toBe(1);
     expect(listener).not.toHaveBeenCalled();
     expect(onLoginRequired).not.toHaveBeenCalled();
     expect(onProfileChanged).not.toHaveBeenCalled();
