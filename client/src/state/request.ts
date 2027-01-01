@@ -30,6 +30,34 @@ export function isLoginRequired(outcome: Outcome<unknown>): boolean {
   return outcome.kind === 'rejected' && outcome.code === 'login_required';
 }
 
+// Ask は、要求の結果を、handle に渡す。
+export type Ask = <T>(request: Promise<Result<T>>, handle: (outcome: Outcome<T>) => void) => void;
+
+// Requests は、1回のログインの間の、要求の結果の受け取り。
+export interface Requests {
+  ask: Ask;
+  // 応答を待っている要求の結果を、捨てる(AUTH-26)。
+  close(): void;
+}
+
+// createRequests は、要求の結果を受け取る仕組みを作る。捨てた後の結果は、渡さない。ログイン状態を確かめられないことによる
+// 拒否(AUTH-03)も、渡さずに、onLoginRequired を呼ぶ。
+export function createRequests(onLoginRequired: () => void): Requests {
+  let closed = false;
+  return {
+    ask(request, handle) {
+      void withTimeout(request).then((outcome) => {
+        if (closed) return;
+        if (isLoginRequired(outcome)) onLoginRequired();
+        else handle(outcome);
+      });
+    },
+    close() {
+      closed = true;
+    },
+  };
+}
+
 // Notice は、完了しなかった操作について、画面が示すこと。文言は、表示(ui/)が持つ。
 export type Notice =
   | 'contactInvalid'
@@ -63,7 +91,6 @@ export type Operation =
   | 'register'
   | 'login'
   | 'logout'
-  | 'applyReset'
   | 'completeReset'
   | 'changeSecret'
   | 'editProfile'
@@ -123,7 +150,6 @@ export function noticeFor(operation: Operation, outcome: Outcome<unknown>): Noti
 function invalidInputNotice(operation: Operation): Notice {
   switch (operation) {
     case 'apply':
-    case 'applyReset':
       return 'contactInvalid';
     case 'login':
       return 'loginRejected';

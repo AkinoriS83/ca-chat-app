@@ -87,8 +87,18 @@ func New(cfg Config) *Handler {
 	mux.Handle("/api/", h.api(h.unknownPath))
 	// 端末の配布物。仕様の「要求」に当たらず、送信元の情報の判定を、当てない(ADR-0003)。
 	mux.Handle("/", staticFiles(cfg.StaticDir))
-	h.root = h.allowedHostOnly(mux)
+	h.root = noStore(h.allowedHostOnly(mux))
 	return h
+}
+
+// noStore は、すべての応答に、ブラウザと、経路の途中に、保たせない指定を付けて、next へ渡す(CMN-15、CMN-16、ADR-0003)。
+// 受け付ける名前の確認と、経路の振り分けの、外側に置く。拒否の応答と、標準ライブラリが作る応答(転送)にも、及ぼすためである。
+// 経路ごとには、付けない。例外は、中身から作った名前を持つ配布物だけである(staticFiles)。
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // ServeHTTP は、http.Handler を実装する。

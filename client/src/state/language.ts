@@ -3,6 +3,8 @@
 // 状態、決め方、選ぶ操作、ほかの画面から知らされた時の扱いを持つ。文言は、持たない。
 // 画面の状態(app.ts の Screen)とは、別に持つ。画面が替わっても、ログイン状態が変わっても、表示言語は、変わらない。
 
+import { createStore } from './store';
+
 // Language は、対応する言語。端末に保つ値と、要求に添える値(LNG-07)にも、同じ文字列を使う。
 export type Language = 'ja' | 'en';
 
@@ -47,23 +49,15 @@ function preferredLanguage(preferred: readonly string[]): Language {
 
 // createLanguage は、保っている値か、端末の言語の設定から、表示言語を決める(LNG-01)。この時点では、書かない。
 export function createLanguage({ store, preferred }: LanguageDeps): DisplayLanguage {
-  let current = parseLanguage(store.read()) ?? preferredLanguage(preferred);
-  const listeners = new Set<(language: Language) => void>();
+  const current = createStore(parseLanguage(store.read()) ?? preferredLanguage(preferred));
 
   function change(next: Language): void {
-    if (next === current) return;
-    current = next;
-    for (const listener of listeners) listener(current);
+    if (next !== current.get()) current.set(next);
   }
 
   return {
-    get: () => current,
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    get: current.get,
+    subscribe: current.subscribe,
     choose(language) {
       change(language);
       store.write(language);

@@ -291,7 +291,9 @@ func (s *syncBuffer) String() string {
 
 // fixture は、偽の口をつないだ、ハンドラー。
 type fixture struct {
-	handler   *Handler
+	handler *Handler
+	// static は、配布物の置き場所。
+	static    string
 	apply     *fakeApplyRegistration
 	complete  *fakeCompleteRegistration
 	login     *fakeLogin
@@ -318,6 +320,7 @@ func newFixture(t *testing.T) *fixture {
 	writeFile(t, filepath.Join(static, "index.html"), indexContent)
 	writeFile(t, filepath.Join(static, "assets", "app.js"), "console.log(1)")
 	f := &fixture{
+		static:   static,
 		apply:    &fakeApplyRegistration{},
 		complete: &fakeCompleteRegistration{},
 		login:    &fakeLogin{},

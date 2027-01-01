@@ -1,0 +1,205 @@
+// 会話を扱う、状態と手順の口(ADR-0002)。Svelte と、ブラウザの通信の機能に依らない。
+//
+// 会話の一覧(list.ts)と、開いている会話(conversation.ts)をまとめ、相手の特定(CNV-01)と、届いた内容の振り分け(MSG-14)を担う。
+// 相手のプロフィールは、相手ごとに、最後に得た1つだけを、ここで持ち、どの箇所にも、それを示す(AUTH-44)。
+// 1回のログインに、1つ作り、ログイン状態が無効になれば、捨てる(app.ts)。
+
+import { createConversation, type HeldConversation } from './conversation';
+import { createList, type HeldList } from './list';
+import { createRequests, noticeFor, type Notice } from './request';
+import { createStore } from './store';
+import type { Delivery, ListedConversation, Message, Profile, Transport } from './types';
+
+// ConversationState は、開いている会話について、画面が示すもの。
+export type ConversationState = Omit<HeldConversation, 'partnerId'> & { partner: Profile };
+
+// ListState は、会話の一覧について、画面が示すもの。並びは、HeldList の entries と、同じである。
+export type ListState = Omit<HeldList, 'entries'> & { conversations: readonly ListedConversation[] };
+
+// FindState は、相手の特定の状態。
+interface FindState {
+  // handle は、入力された、相手の識別名(CNV-01)。
+  handle: string;
+  // finding は、会話を求める要求の、応答を待つ間、true である。その間は、次の要求を、送らない。
+  finding: boolean;
+  findNotice: Notice | null;
+}
+
+// ChatState は、画面が示すもの。変わるたびに、新しい値になる。
+export interface ChatState extends FindState {
+  list: ListState;
+  conversation: ConversationState | null;
+}
+
+export interface Chat {
+  getState(): ChatState;
+  // 状態が変わるたびに、listener を呼ぶ。戻り値は、やめるための関数である。
+  subscribe(listener: (state: ChatState) => void): () => void;
+  // 会話の一覧を求める(CNV-08)。
+  loadList(): void;
+  // 一覧の続きを求める(CNV-08)。
+  loadMoreList(): void;
+  // 完了しなかった一覧の取得を、すべて、同じ内容で、やり直す(CNV-12)。
+  retryList(): void;
+  // 一覧の会話を開く(CNV-09)。会話を、求めない。
+  openListed(conversationId: string): void;
+  setHandle(text: string): void;
+  // 入力された識別名で、相手を特定して、会話を開く(CNV-01)。応答を待つ間と、完了しなかった場合は、開いている会話を変えない。
+  find(): void;
+  setDraft(text: string): void;
+  send(): void;
+  // 過去へ遡る(MSG-15)。
+  loadOlder(): void;
+  // 届いた内容を扱う(MSG-14、CNV-10)。
+  receive(delivery: Delivery): void;
+  // 持っている情報と、応答を待っている要求の結果を、捨てる(AUTH-26)。以後、使わない。
+  close(): void;
+}
+
+export interface ChatDeps {
+  transport: Transport;
+  // newSendId は、送信の識別子を作る(MSG-08)。
+  newSendId: () => string;
+  // me は、ログインしている利用者。
+  me: Profile;
+  // onLoginRequired は、要求が、ログイン状態を確かめられないことによって、拒否された時に、呼ぶ(AUTH-03)。
+  onLoginRequired: () => void;
+}
+
+const initialFind: FindState = { handle: '', finding: false, findNotice: null };
+
+export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDeps): Chat {
+  const requests = createRequests(onLoginRequired);
+  // profiles は、相手を識別する値ごとの、最後に得たプロフィール(AUTH-44)。
+  const profiles = new Map<string, Profile>();
+  const list = createList({ transport, ask: requests.ask, learn, onChange: publish });
+  const conversation = createConversation({
+    transport,
+    ask: requests.ask,
+    newSendId,
+    profileOf,
+    onSent: (partnerId, message) => {
+      list.reflect(message);
+      noteEstablished(partnerId, message);
+    },
+    onChange: publish,
+  });
+  // search は、相手の特定の状態。
+  let search = initialFind;
+  // established は、会話を求める要求の、応答を待つ間に、成立していると分かった、1on1会話の識別子。鍵は、相手を識別する値である。
+  let established = new Map<string, string>();
+  // state は、画面に示す形。
+  const state = createStore(expose());
+
+  // learn は、得たプロフィールを覚える。届いた順に、置き換える。画面には、続く publish で現れる。
+  function learn(profile: Profile): void {
+    profiles.set(profile.id, profile);
+  }
+
+  // profileOf は、最後に得たプロフィールを返す。状態が指す相手は、必ず、先に learn で覚えている。
+  function profileOf(id: string): Profile {
+    const profile = profiles.get(id);
+    if (profile === undefined) throw new Error('プロフィールを得ていない相手を、指している');
+    return profile;
+  }
+
+  // expose は、画面に示す形を作る。
+  function expose(): ChatState {
+    const { entries, ...listRest } = list.get();
+    return {
+      ...search,
+      list: {
+        ...listRest,
+        conversations: entries.map(({ partnerId, ...rest }) => ({ ...rest, partner: profileOf(partnerId) })),
+      },
+      conversation: exposeConversation(conversation.get()),
+    };
+  }
+
+  function exposeConversation(held: HeldConversation | null): ConversationState | null {
+    if (held === null) return null;
+    const { partnerId, ...rest } = held;
+    return { ...rest, partner: profileOf(partnerId) };
+  }
+
+  function publish(): void {
+    state.set(expose());
+  }
+
+  function updateFind(patch: Partial<FindState>): void {
+    search = { ...search, ...patch };
+    publish();
+  }
+
+  // partnerIn は、届いた内容の会話の、相手を識別する値を返す(MSG-14)。自分の会話でない場合は、null である。
+  function partnerIn({ participantIds: [a, b] }: Delivery): string | null {
+    if (a === me.id) return b;
+    return b === me.id ? a : null;
+  }
+
+  // noteEstablished は、会話を求める要求の、応答を待つ間に、届いた内容と、完了した送信から、会話の識別子を覚える。
+  function noteEstablished(partnerId: string, { conversationId }: Message): void {
+    if (search.finding) established.set(partnerId, conversationId);
+  }
+
+  // opened は、会話を開いた回数を返す。
+  function opened(): number {
+    return conversation.get()?.generation ?? 0;
+  }
+
+  function find(): void {
+    if (search.finding) return;
+    const before = opened();
+    established = new Map();
+    updateFind({ finding: true, findNotice: null });
+    // 識別名は、送る前に検証しない。正は、サーバーである。
+    requests.ask(transport.findConversation(search.handle), (outcome) => {
+      if (outcome.kind !== 'ok') {
+        updateFind({ finding: false, findNotice: noticeFor('find', outcome) });
+        return;
+      }
+      const { partner, conversationId } = outcome.value;
+      learn(partner);
+      updateFind({ finding: false });
+      // 待つ間に、一覧から会話を開いていれば、後に選ばれた、その会話を、示し続ける。
+      if (opened() !== before) return;
+      // サーバーが会話を引いた後に、成立した会話を、メッセージのない会話として示さないために、待つ間に分かった識別子を見る。
+      conversation.open(partner.id, conversationId ?? established.get(partner.id) ?? null);
+    });
+  }
+
+  function receive(delivery: Delivery): void {
+    const { message } = delivery;
+    const partnerId = partnerIn(delivery);
+    list.reflect(message);
+    if (partnerId !== null) noteEstablished(partnerId, message);
+    conversation.receive(partnerId, message);
+  }
+
+  return {
+    getState: state.get,
+    subscribe: state.subscribe,
+    loadList: list.load,
+    loadMoreList: list.loadMore,
+    retryList: list.retry,
+    openListed(id) {
+      const entry = list.entry(id);
+      if (entry !== undefined) conversation.open(entry.partnerId, id);
+    },
+    setHandle: (text) => updateFind({ handle: text }),
+    find,
+    setDraft: conversation.setDraft,
+    send: conversation.send,
+    loadOlder: conversation.loadOlder,
+    receive,
+    close() {
+      requests.close();
+      list.close();
+      conversation.close();
+      profiles.clear();
+      search = initialFind;
+      established.clear();
+      state.close(expose());
+    },
+  };
+}

@@ -65,12 +65,13 @@ async function openApp(browser: Browser, locale: string): Promise<Page> {
   return page;
 }
 
-// 英語で示されていることを確かめ、連絡先を入力してから、日本語を選ぶ。文言、題、言語の指定が替わり、入力は、残る(LNG-03、LNG-05)。
+// 英語で示されていることを確かめ、登録の申し込みの画面で、連絡先を入力してから、日本語を選ぶ。文言、題、言語の指定が替わり、入力は、残る(LNG-03、LNG-05)。
 async function switchToJapanese(page: Page, person: Person): Promise<void> {
   const root = page.locator('html');
   await expect(page).toHaveTitle('Chat');
   await expect(root).toHaveAttribute('lang', 'en');
-  await expect(page.getByRole('region', { name: 'Log in' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Log in', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Go to sign-up' }).click();
   await page.getByRole('region', { name: 'Sign up' }).getByLabel('Email address').fill(person.contact);
 
   await page.getByRole('button', { name: '日本語' }).click();
@@ -81,7 +82,7 @@ async function switchToJapanese(page: Page, person: Person): Promise<void> {
   );
 }
 
-// 登録を申し込み、案内の行き先を開いて、登録を完了する(AUTH-08、AUTH-11)。
+// 登録の申し込みの画面から、登録を申し込み、案内の行き先を開いて、登録を完了する(AUTH-08、AUTH-11)。
 async function register(page: Page, request: APIRequestContext, person: Person): Promise<void> {
   const application = page.getByRole('region', { name: '登録の申し込み' });
   await application.getByLabel('メールアドレス').fill(person.contact);
@@ -103,6 +104,7 @@ async function register(page: Page, request: APIRequestContext, person: Person):
 
 // 再設定を申し込み、案内の行き先を開いて、person の秘密に、再設定する(AUTH-28、AUTH-30)。
 async function resetSecret(page: Page, request: APIRequestContext, person: Person): Promise<void> {
+  await page.getByRole('button', { name: 'パスワードの再設定へ' }).click();
   const application = page.getByRole('region', { name: 'パスワードの再設定' });
   await application.getByLabel('メールアドレス').fill(person.contact);
   await application.getByRole('button', { name: '再設定を申し込む' }).click();
@@ -122,18 +124,24 @@ async function resetSecret(page: Page, request: APIRequestContext, person: Perso
 
 // ログインする(AUTH-19)。
 async function logIn(page: Page, person: Person): Promise<void> {
-  const login = page.getByRole('region', { name: 'ログイン' });
+  const login = page.getByRole('region', { name: 'ログイン', exact: true });
   await login.getByLabel('メールアドレス').fill(person.contact);
   await login.getByLabel('パスワード').fill(person.secret);
   await login.getByRole('button', { name: 'ログイン' }).click();
-  await expect(
-    page.getByText(`${person.displayName}(@${person.handle})としてログインしています`, { exact: true }),
-  ).toBeVisible();
+  // ログインしている利用者の、表示名と識別名が、文字として示される(AUTH-23、AUTH-27)。
+  await expect(page.getByRole('region', { name: 'ログインしている利用者' })).toContainText(
+    `${person.displayName} @${person.handle}`,
+  );
 }
 
 // ログインしている person の連絡先を、next の連絡先に変更する。新しい連絡先に届いた案内の行き先を開いて、確認を完了する
 // (AUTH-49、AUTH-51)。
 async function changeContact(page: Page, request: APIRequestContext, person: Person, next: Person): Promise<void> {
+  // 選んだ編集、1つだけが示される。
+  await page.getByRole('button', { name: 'プロフィールを編集する' }).click();
+  await expect(page.getByRole('region', { name: 'プロフィールの編集' })).toBeVisible();
+  await page.getByRole('button', { name: 'メールアドレスを変更する' }).click();
+  await expect(page.getByRole('region', { name: 'プロフィールの編集' })).toHaveCount(0);
   const application = page.getByRole('region', { name: 'メールアドレスの変更' });
   await application.getByLabel('新しいメールアドレス').fill(next.contact);
   await application.getByLabel('現在のパスワード').fill(person.secret);
@@ -155,24 +163,24 @@ async function changeContact(page: Page, request: APIRequestContext, person: Per
 // ログアウトする(AUTH-25)。
 async function logOut(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'ログアウト' }).click();
-  await expect(page.getByRole('region', { name: 'ログイン' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'ログイン', exact: true })).toBeVisible();
 }
 
-// 相手を、識別名で特定して、会話を開く(CNV-01)。
+// 相手を、識別名で特定して、会話を開く。1回の操作で、開く(CNV-01)。
 async function openConversation(page: Page, partner: Person): Promise<void> {
   await page.getByLabel('相手の識別名').fill(partner.handle);
-  await page.getByRole('button', { name: '探す' }).click();
-  // 表示名は、文字として示される(AUTH-27)。
-  await expect(page.getByText(`${partner.displayName}(@${partner.handle})`, { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '会話を開く' }).click();
+  // 開いた会話に、相手の表示名と識別名が示される。表示名は、文字として示される(AUTH-27)。
+  const conversation = page.getByRole('region', { name: `${partner.displayName} との会話`, exact: true });
+  await expect(conversation.getByText(`@${partner.handle}`, { exact: true })).toBeVisible();
 }
 
 // 会話の一覧が示す、会話を開くボタン(CNV-09)。表示名は、文字として示される(AUTH-27)。
 function listed(page: Page, partner: Person): Locator {
   return page
-    .getByRole('region', { name: '会話', exact: true })
+    .getByRole('region', { name: '会話の一覧' })
     .getByRole('listitem')
-    .getByRole('button', { name: `${partner.displayName}(@${partner.handle})`, exact: true });
+    .getByRole('button', { name: `${partner.displayName} @${partner.handle}`, exact: true });
 }
 
 function messages(page: Page): Locator {
@@ -200,6 +208,10 @@ test('2つのブラウザで、登録し、ログインし、相手を特定し�
   request,
 }) => {
   const alicePage = await openApp(browser, 'ja-JP');
+  // 申し込みの画面へ移り、ログインの画面へ戻れる(AUTH-23)。
+  await alicePage.getByRole('button', { name: 'パスワードの再設定へ' }).click();
+  await alicePage.getByRole('button', { name: 'ログインの画面へ' }).click();
+  await alicePage.getByRole('button', { name: '登録の申し込みへ' }).click();
   await register(alicePage, request, alice);
   await logIn(alicePage, alice);
   await changeContact(alicePage, request, alice, aliceAfterChange);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { later, mergeEntries, type ListEntry } from './conversations';
+import { later, mergeEntries, type ListEntry } from './list';
 import { at } from './testing';
 
 function entry(conversationId: string, n: number): ListEntry {

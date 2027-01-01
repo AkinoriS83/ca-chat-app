@@ -1,0 +1,59 @@
+<script lang="ts">
+  // ログイン済みの画面(AUTH-23)。部分の配置だけを持つ。
+  import type { App } from '../../state/app';
+  import type { HomeScreen } from '../../state/screens';
+  import type { Texts } from '../texts/texts';
+  import { watch } from '../watch.svelte';
+  import Account from './Account.svelte';
+  import Conversation from './Conversation.svelte';
+  import ConversationList from './ConversationList.svelte';
+  import FindForm from './FindForm.svelte';
+
+  let { app, screen, t }: { app: App; screen: HomeScreen; t: Texts } = $props();
+
+  let chat = $derived(screen.chat);
+  const watched = watch(() => chat.getState(), (listener) => chat.subscribe(listener));
+  let view = $derived(watched.current);
+</script>
+
+<Account {app} {screen} {t} />
+<div class="columns">
+  <div class="side">
+    <FindForm {chat} {view} {t} />
+    <ConversationList {chat} list={view.list} conversation={view.conversation} {t} />
+  </div>
+  {#if view.conversation !== null}
+    <!-- 会話を開くたびに、作り直す。同じ会話を開き直した場合も、最新のメッセージを見せるためである。 -->
+    {#key view.conversation.generation}
+      <Conversation {chat} conversation={view.conversation} me={screen.me} {t} />
+    {/key}
+  {/if}
+</div>
+
+<style>
+  /* 狭い画面では、1列にし、ページをスクロールさせる。一覧と、メッセージの並びの高さの上限は、それぞれの部品に置く。 */
+  .columns,
+  .side {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+  }
+
+  /* 広い画面では、2列にし、画面の残りの高さに収める。一覧と、メッセージの並びは、それぞれの枠の中でスクロールする。
+     24rem より低くせず、収まらなければ、ページをスクロールさせる。編集を開いた時に、並びがつぶれないためである。
+     幅の境は、ConversationList.svelte と Messages.svelte にもある。 */
+  @media (min-width: 48rem) {
+    .columns {
+      display: grid;
+      flex: 1 0 24rem;
+      grid-template-rows: minmax(0, 1fr);
+      grid-template-columns: 18rem minmax(0, 1fr);
+      min-height: 0;
+    }
+
+    .side {
+      min-height: 0;
+    }
+  }
+</style>

@@ -1,0 +1,226 @@
+// 開いている会話を扱う、状態と手順(ADR-0002)。履歴(MSG-15)、届いたメッセージ(MSG-14、MSG-19)、送信の識別子と送り直し(MSG-08)、
+// 過去へ遡ること(MSG-17)を担う。
+//
+// 相手は、識別する値で指す。プロフィールは、相手ごとに1つだけを、chat.ts が持つためである(AUTH-44)。
+// 会話の一覧(list.ts)を、知らない。
+
+import { mergeMessages } from './messages';
+import { noticeFor, type Ask, type Notice } from './request';
+import { createStore } from './store';
+import type { Message, Profile, Transport } from './types';
+
+// HeldConversation は、開いている会話の状態。
+export interface HeldConversation {
+  partnerId: Profile['id'];
+  // conversationId は、会話の識別子。成立していない、または、まだ分からない間は、null である。
+  conversationId: string | null;
+  // generation は、会話の世代。会話を開くたびに(同じ会話を開き直した場合も)、進む。前の会話についての、要求の結果を
+  // 捨てるためと、表示が、開き直したことを見分けるために使う。
+  generation: number;
+  // status は、会話を開く操作の進み具合。opening は、履歴の応答を待つ間、failed は、完了しなかった場合である。
+  status: 'opening' | 'open' | 'failed';
+  // messages は、順序の昇順である(MSG-18)。
+  messages: readonly Message[];
+  // hasMore は、より古いメッセージが、残っているか(MSG-15)。null は、履歴を取得していないことを表す。
+  hasMore: boolean | null;
+  loadingOlder: boolean;
+  // draft は、入力された本文。
+  draft: string;
+  // sending は、送信の応答を待つ間、true である。その間は、次の送信を、受け付けない。
+  sending: boolean;
+  // notice は、会話を開く操作と、遡る操作が、完了しなかった場合に、示すこと。
+  notice: Notice | null;
+  // sendNotice は、送信が、完了しなかった場合に、示すこと。
+  sendNotice: Notice | null;
+  // historyLost は、利用者の操作でない要求が、完了しなかったことを示す。会話を開き直すまで、保つ。
+  historyLost: boolean;
+}
+
+export interface Conversation {
+  // 会話を開いていない間は、null である。
+  get(): HeldConversation | null;
+  // 相手との会話を開く。id は、会話の識別子であり、null は、成立していないことを表す。
+  open(partnerId: string, id: string | null): void;
+  setDraft(text: string): void;
+  send(): void;
+  // 過去へ遡る(MSG-15)。
+  loadOlder(): void;
+  // 届いたメッセージを扱う(MSG-14)。partnerId は、そのメッセージの会話の、相手である。自分の会話でない場合は、null である。
+  receive(partnerId: string | null, message: Message): void;
+  // 持っている情報を、捨てる(AUTH-26)。
+  close(): void;
+}
+
+export interface ConversationDeps {
+  transport: Pick<Transport, 'readHistory' | 'sendMessage'>;
+  ask: Ask;
+  // newSendId は、送信の識別子を作る(MSG-08)。
+  newSendId: () => string;
+  // profileOf は、相手の、最後に得たプロフィールを返す。
+  profileOf: (id: string) => Profile;
+  // onSent は、送信が完了した時に、相手と、メッセージを渡して、呼ぶ。別の会話を開いた後に完了した送信でも、呼ぶ。
+  onSent: (partnerId: string, message: Message) => void;
+  // onChange は、状態が変わるたびに、呼ぶ。
+  onChange: () => void;
+}
+
+// 履歴の要求が、利用者の操作(会話を開く)の一部か、利用者の操作でない(識別子が分かった時)か。
+// 完了しなかった場合の表示が、異なる。
+type Origin = 'open' | 'background';
+
+export function createConversation(deps: ConversationDeps): Conversation {
+  const { transport, ask, newSendId, profileOf, onSent, onChange } = deps;
+  const held = createStore<HeldConversation | null>(null);
+  held.subscribe(onChange);
+  // retry は、完了しなかった送信の、本文と、送信の識別子。
+  let retry: { body: string; sendId: string } | null = null;
+
+  function update(patch: Partial<HeldConversation>): void {
+    const conversation = held.get();
+    if (conversation !== null) held.set({ ...conversation, ...patch });
+  }
+
+  function merge(incoming: readonly Message[]): readonly Message[] {
+    return mergeMessages(held.get()?.messages ?? [], incoming);
+  }
+
+  // isCurrent は、generation の会話が、開いたままかを返す。
+  function isCurrent(generation: number): boolean {
+    return held.get()?.generation === generation;
+  }
+
+  function open(partnerId: string, id: string | null): void {
+    // 送り直しのための、送信の識別子を捨てる。保つと、同じ識別子を、別の会話への送信に使うことになる。
+    retry = null;
+    held.set({
+      partnerId,
+      conversationId: id,
+      generation: (held.get()?.generation ?? 0) + 1,
+      // 成立していなければ、メッセージのない会話を示す。
+      status: id === null ? 'open' : 'opening',
+      messages: [],
+      hasMore: null,
+      loadingOlder: false,
+      draft: '',
+      sending: false,
+      notice: null,
+      sendNotice: null,
+      historyLost: false,
+    });
+    if (id !== null) readLatest(id, 'open');
+  }
+
+  // readLatest は、最新のメッセージからの履歴を求める(MSG-15)。
+  function readLatest(id: string, origin: Origin): void {
+    const generation = held.get()?.generation ?? 0;
+    ask(transport.readHistory(id, null), (outcome) => {
+      if (!isCurrent(generation)) return;
+      if (outcome.kind !== 'ok') {
+        if (origin === 'open') update({ status: 'failed', notice: noticeFor('history', outcome) });
+        // 利用者の操作でない要求は、符号に依らず、取得できなかったことを示す。
+        else update({ historyLost: true });
+        return;
+      }
+      // 応答を待つ間に届いたメッセージと、合わせる。
+      update({
+        status: 'open',
+        messages: merge(outcome.value.messages),
+        hasMore: outcome.value.hasMore,
+      });
+    });
+  }
+
+  // adopt は、開いている会話の、分かった識別子を採り、履歴を求める。
+  function adopt(id: string): void {
+    update({ conversationId: id });
+    readLatest(id, 'background');
+  }
+
+  // add は、開いている会話のメッセージであれば、合わせる。
+  function add(message: Message): void {
+    if (held.get()?.conversationId === message.conversationId) update({ messages: merge([message]) });
+  }
+
+  function receive(partnerId: string | null, message: Message): void {
+    const conversation = held.get();
+    if (conversation === null || conversation.status === 'failed') return;
+    // 開いている会話の識別子が、分からなければ、相手から見分けて、識別子を採る。
+    if (conversation.conversationId === null && conversation.partnerId === partnerId) adopt(message.conversationId);
+    add(message);
+  }
+
+  function setDraft(text: string): void {
+    const conversation = held.get();
+    if (conversation === null || conversation.status !== 'open' || conversation.sending) return;
+    update({ draft: text });
+  }
+
+  function send(): void {
+    const conversation = held.get();
+    if (conversation === null || conversation.status !== 'open' || conversation.sending) return;
+
+    const { generation, conversationId } = conversation;
+    // 本文は、送る前に検証しない。正は、サーバーである。
+    const body = conversation.draft;
+    // 本文を変えずに送り直すときは、同じ送信の識別子を添える(MSG-08)。
+    const sendId = retry !== null && retry.body === body ? retry.sendId : newSendId();
+    // 相手を指定する形では、最後に得た識別名と、識別する値の、両方を添える。相手が、識別名を変えた後に、その識別名を使う、
+    // 別の利用者へ、届かないようにするためである(MSG-06)。
+    const partner = profileOf(conversation.partnerId);
+    const target = conversationId !== null ? { conversationId } : { partner: partner.handle, partnerId: partner.id };
+    update({ sending: true, sendNotice: null });
+    ask(transport.sendMessage(target, sendId, body), (outcome) => {
+      if (outcome.kind === 'ok') onSent(partner.id, outcome.value);
+      if (!isCurrent(generation)) return;
+      if (outcome.kind !== 'ok') {
+        // 入力された本文を、保つ。
+        retry = { body, sendId };
+        update({ sending: false, sendNotice: noticeFor('send', outcome) });
+        return;
+      }
+      retry = null;
+      const message = outcome.value;
+      // 相手を指定した送信の完了で、会話の識別子が分かる。
+      if (held.get()?.conversationId === null) adopt(message.conversationId);
+      update({ sending: false, draft: '' });
+      add(message);
+    });
+  }
+
+  function loadOlder(): void {
+    const conversation = held.get();
+    if (conversation === null || conversation.conversationId === null) return;
+    if (conversation.status !== 'open' || conversation.loadingOlder || conversation.hasMore !== true) return;
+    // 示しているうちの、最も古いメッセージの順序を、起点とする。
+    const oldest = conversation.messages[0];
+    if (oldest === undefined) return;
+
+    const { generation, conversationId } = conversation;
+    update({ loadingOlder: true, notice: null });
+    ask(transport.readHistory(conversationId, oldest.position), (outcome) => {
+      if (!isCurrent(generation)) return;
+      if (outcome.kind !== 'ok') {
+        update({ loadingOlder: false, notice: noticeFor('history', outcome) });
+        return;
+      }
+      update({
+        loadingOlder: false,
+        messages: merge(outcome.value.messages),
+        hasMore: outcome.value.hasMore,
+      });
+    });
+  }
+
+  return {
+    get: held.get,
+    open,
+    setDraft,
+    send,
+    loadOlder,
+    receive,
+    close() {
+      retry = null;
+      held.close(null);
+    },
+  };
+}

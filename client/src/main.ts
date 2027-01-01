@@ -3,8 +3,9 @@
 import { mount } from 'svelte';
 
 import { createTransport } from './api/transport';
-import { createApp, linkFrom, type NoticeLink } from './chat/app';
-import { createLanguage, type LanguageStore } from './chat/language';
+import { createApp } from './state/app';
+import { createLanguage, type LanguageStore } from './state/language';
+import { linkFrom, type NoticeLink } from './state/link';
 import App from './ui/App.svelte';
 
 const target = document.getElementById('app');
@@ -73,6 +74,12 @@ else openLink(link);
 window.addEventListener('hashchange', () => {
   const changed = takeLink();
   if (changed !== null) openLink(changed);
+});
+
+// 別のページから戻った時に、ブラウザが、離れた画面を、そのまま復元した場合は、読み込み直す(CMN-15)。
+// 復元は、応答の指定に依らず、古い画面のままになるためである(ADR-0003)。入力されていた値は、残らない。
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) window.location.reload();
 });
 
 mount(App, { target, props: { app, language } });

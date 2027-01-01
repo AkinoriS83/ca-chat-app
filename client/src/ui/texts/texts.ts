@@ -3,12 +3,23 @@
 // どちらの一覧も、型 Texts に合わせる。一方の言語にしかない文言は、型の検査(svelte-check)が、エラーにする。
 // 画面の部品は、文言を、直接書かずに、渡された一覧から読む。
 
-import type { SignInScreen } from '../chat/app';
-import type { Language } from '../chat/language';
-import type { Notice } from '../chat/request';
-import type { FieldReason, Profile } from '../chat/types';
+import type { EditKind } from '../../state/account';
+import type { Language } from '../../state/language';
+import type { Notice } from '../../state/request';
+import type { Purpose, SignInScreen } from '../../state/screens';
+import type { FieldReason, Profile } from '../../state/types';
 import { en } from './texts-en';
 import { ja } from './texts-ja';
+
+export interface ApplicationTexts {
+  // lead と open は、ログインの画面が示す、申し込みの画面へ移る案内と、操作。
+  lead: string;
+  open: string;
+  heading: string;
+  submit: string;
+  // accepted は、案内を送ったこと。
+  accepted: string;
+}
 
 export interface Texts {
   // title は、ブラウザが示す、画面の題。
@@ -25,17 +36,16 @@ export interface Texts {
   secret: string;
   loginHeading: string;
   login: string;
-  applicationHeading: string;
-  apply: string;
-  accepted: string;
+  // applications は、申し込みの種類ごとの文言(AUTH-08、AUTH-28)。
+  applications: Record<Purpose, ApplicationTexts>;
+  backToSignIn: string;
   registerHeading: string;
   newHandle: string;
   newDisplayName: string;
   newSecret: string;
+  // rules は、入力の条件。入力の名前とは別に、近くに示す。
+  rules: { handle: string; displayName: string; newSecret: string };
   register: string;
-  resetApplicationHeading: string;
-  applyReset: string;
-  resetAccepted: string;
   resetHeading: string;
   completeReset: string;
   changeHeading: string;
@@ -57,18 +67,22 @@ export interface Texts {
   contactChanged: string;
   // replacementSecret は、再設定と変更での、新しい秘密の、入力の名前。
   replacementSecret: string;
-  // identity は、利用者を示す表記。表示名と、識別名からなる。
-  identity: (profile: Profile) => string;
-  loggedInAs: (me: Profile) => string;
+  // accountHeading は、ログインしている利用者の部分の見出し。
+  accountHeading: string;
+  // openEdit は、編集を選ぶ操作。
+  openEdit: Record<EditKind, string>;
+  closeEdit: string;
   logout: string;
   conversationsHeading: string;
   noConversations: string;
   loadMoreConversations: string;
   noMoreConversations: string;
   conversationsIncomplete: string;
+  findHeading: string;
   partnerHandle: string;
-  find: string;
   openConversation: string;
+  // conversationWith は、開いている会話の見出し。
+  conversationWith: (partner: Profile) => string;
   noMessages: string;
   loadOlder: string;
   noOlder: string;
@@ -81,7 +95,7 @@ export interface Texts {
   notices: Record<Notice, string>;
   // fieldReasons は、正しくない項目について、示す文言(AUTH-16、AUTH-47)。
   fieldReasons: Record<FieldReason, string>;
-  // signInReasons は、ログインと、登録の申し込みの画面に替わった理由について、示す文言。
+  // signInReasons は、ログインの画面に替わった理由について、示す文言。
   signInReasons: Record<NonNullable<SignInScreen['reason']>, string>;
 }
 
@@ -90,6 +104,11 @@ const all: Record<Language, Texts> = { ja, en };
 // textsFor は、表示言語の一覧を返す。言語から、文言を選ぶ記述は、ここだけに置く。
 export function textsFor(language: Language): Texts {
   return all[language];
+}
+
+// reasonText は、正しくない項目の理由の文言を返す。理由がない場合は、undefined である。
+export function reasonText(t: Texts, reason: FieldReason | undefined): string | undefined {
+  return reason === undefined ? undefined : t.fieldReasons[reason];
 }
 
 // languageChoices は、選べる言語と、その言語での名前。名前は、表示言語に依らない(LNG-03)ため、一覧に入れない。

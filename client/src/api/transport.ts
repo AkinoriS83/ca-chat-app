@@ -1,7 +1,7 @@
 // 通信(ADR-0002、ADR-0003)。状態と手順が定義した、Transport の実装である。
 // 要求は、fetch で送り、配信は、WebSocket で受ける。経路と、JSON の項目は、サーバーのハンドラーと、同じである。
 
-import type { Language } from '../chat/language';
+import type { Language } from '../state/language';
 import type {
   ConversationList,
   Delivery,
@@ -18,7 +18,7 @@ import type {
   SendTarget,
   Stream,
   Transport,
-} from '../chat/types';
+} from '../state/types';
 
 // アプリの端末が送ったことを示す、固定のヘッダー(CMN-03、ADR-0010)。値は、秘密ではなく、サーバーは、値を見ない。
 // 要求を送る、1箇所(request)で添える。配信の接続は、要さない(ブラウザの WebSocket は、ヘッダーを加えられない)。
