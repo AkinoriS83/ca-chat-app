@@ -5,8 +5,8 @@
 # 含まない。順は、.claude/skills/slice/SKILL.md の通りである。
 # 1つのセクションを、1つのジョブで行う(relay-section.yml)。セッションは、ジョブごとに、新しく始まる。
 # 工程(仕様、ADR、詳細設計、実装)ごとに、作成、開発者に確かめたい判断の反映(answer)、レビュー、指摘の反映と
-# 工程の完了(revise)を、この順に行う。2つめからのセクションの前では、開発者の承認を待つ。
-# answer と revise の前の、承認のコメントが、`/slice revise` に渡す、開発者の判断になる。
+# 工程の完了(revise)を、この順に行う。answer と revise の前で、開発者の承認を待ち、その後は、止まらずに、
+# 次のセクションに進む。承認のコメントが、`/slice revise` に渡す、開発者の判断になる。
 #   answer: コメントがない場合は、行わずに、レビューに進む。
 #   revise: コメントがない場合は、指摘を反映せずに、工程を完了とするだけを行う。承認は、工程を完了とする判断を兼ねる。
 #
@@ -93,11 +93,10 @@ jobs:
   # actions: read は、承認の記録を読むためである(呼び出されるワークフローの権限は、呼ぶ側の権限を、超えられない)。
   #
   # 工程ごとの4つのジョブの形は、同じである。
-  #   作成: 始めるセクション(from)でなければ、承認を待つ(環境 relay-step)。
+  #   作成: 前の工程の revise に続けて、承認を待たずに行う。
   #   answer-<工程>: 作成を行った場合に、続けて行う。承認を待ち(環境 relay-answer-<工程>)、承認のコメントを、
   #     作成の報告とともに渡す。コメントがない場合は、セッションを起こさない。
-  #   review-<工程>: answer のセッションを行った場合にだけ、承認を待つ(環境 relay-step。コメントのない承認の
-  #     すぐ後に、もう一度、承認を求めない)。
+  #   review-<工程>: answer に続けて、承認を待たずに行う。
   #   revise-<工程>: レビューを行った場合に、続けて行う。承認を待ち(環境 relay-revise-<工程>)、承認のコメントを、
   #     レビューの報告とともに渡す。コメントがなくても、工程を完了とするために、セッションを起こす。
 
@@ -144,7 +143,6 @@ jobs:
       section: review
       stage: spec
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
-      gate: ${{ needs.answer-spec.outputs.ran == 'true' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
     secrets:
@@ -177,14 +175,14 @@ jobs:
     with:
       section: adr
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
-      gate: ${{ inputs.from != 'adr' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
   # ADR作成が、コミットを作らなかったスライス(起こすADRも、直すADRもない)では、ADRの工程の、判断の反映、
-  # レビュー、指摘の反映と工程の完了を行わない。
+  # レビュー、指摘の反映と工程の完了を行わない。この場合は、開発者が確かめるところがないため、詳細設計作成の前で、
+  # 承認を待つ(環境 relay-step)。
   answer-adr:
     needs: [prepare, spec, answer-spec, review-spec, revise-spec, adr]
     if: ${{ !failure() && !cancelled() && contains(needs.prepare.outputs.run, ',adr,') && needs.adr.outputs.committed == 'true' }}
@@ -213,7 +211,6 @@ jobs:
       section: review
       stage: adr
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
-      gate: ${{ needs.answer-adr.outputs.ran == 'true' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
     secrets:
@@ -246,7 +243,7 @@ jobs:
     with:
       section: design
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
-      gate: ${{ inputs.from != 'design' }}
+      gate: ${{ needs.adr.outputs.committed == 'false' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
     secrets:
@@ -280,7 +277,6 @@ jobs:
       section: review
       stage: design
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
-      gate: ${{ needs.answer-design.outputs.ran == 'true' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
     secrets:
@@ -313,7 +309,6 @@ jobs:
     with:
       section: implement
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
-      gate: ${{ inputs.from != 'implement' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
       timeout: 300
@@ -348,7 +343,6 @@ jobs:
       section: review
       stage: implement
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
-      gate: ${{ needs.answer-implement.outputs.ran == 'true' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
     secrets:
@@ -383,7 +377,6 @@ jobs:
     with:
       section: pr
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
-      gate: ${{ inputs.from != 'pr' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
       timeout: 30

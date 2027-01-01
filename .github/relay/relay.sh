@@ -114,11 +114,11 @@ require_reviewers() {
 
 cmd_plan() {
   local from="${RELAY_FROM:?}" target="${RELAY_TARGET:-}" branch="${RELAY_BRANCH:-}"
-  local run="," found=false section count=0 stage
+  local run="," found=false section stage
 
   for section in "${order[@]}"; do
     [[ "$section" != "$from" ]] || found=true
-    ! $found || { run+="$section,"; count=$((count + 1)); }
+    ! $found || run+="$section,"
   done
   $found || die "from の値が、正しくありません: $from"
 
@@ -134,8 +134,8 @@ cmd_plan() {
   [[ "${RELAY_HAS_TOKEN:-}" == true ]] \
     || die "秘密 CLAUDE_CODE_OAUTH_TOKEN が、登録されていません。.github/relay/README.md「準備(GitHub の側の設定)」の通りに、設定します"
 
-  # 2つめからのセクションの前で、環境 relay-step の承認を待つ。
-  [[ "$count" -le 1 ]] || require_reviewers relay-step
+  # ADR作成が、コミットを作らなかった場合に、詳細設計作成の前で、環境 relay-step の承認を待つ。
+  [[ "$run" != *",adr,"* ]] || require_reviewers relay-step
   # 作成の後の、判断の反映の前では、環境 relay-answer-<工程> の、レビューの後の、指摘の反映の前では、
   # 環境 relay-revise-<工程> の承認を待つ(開発者の判断を、コメントで受け取る)。
   for stage in ${stages//|/ }; do
@@ -592,7 +592,6 @@ cmd_run() {
   note "- ブランチ: \`${branch:-(なし)}\`"
   note "- 次のセクションに進めるか: \`$status\`"
 
-  output ran true
   output branch "$branch"
   output committed "$committed"
   output code "$code"
