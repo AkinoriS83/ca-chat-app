@@ -8,3 +8,5 @@ e2e/playwright-report/
 .env
 # UML図。/uml が、出力先の指定がない場合に、書き出す。
 /.uml/
+# Web API のドキュメント。make api-doc が、出力先の指定がない場合に、書き出す。途中の結果も、ここに置く。
+/.api-doc/

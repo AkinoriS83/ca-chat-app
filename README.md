@@ -92,6 +92,21 @@ docker run --rm -u "$(id -u):$(id -g)" -e npm_config_cache=/tmp/npm-cache \
 | サーバーを、異常終了させる(アプリ、PostgreSQL、案内の受け口を、強制的に終わらせる) | `docker compose kill` |
 | 異常終了させた後に、起動する | `docker compose up -d` |
 
+## Web API のドキュメントを作る
+
+```sh
+make api-doc                         # .api-doc/api.md に書き出す(Git の対象外)
+make api-doc OUT=path/to/api.md      # 出力先を指定する
+```
+
+[tools/apidoc](tools/apidoc/) が、サーバーのソースコードを解析して、Markdown で書き出します。同じソースコードからは、いつも、同じ内容になります。正は、仕様とソースコードです。説明を直すときは、出力ではなく、ソースコードのコメントを直します。
+
+対応していない書き方(経路の登録の仕方など)が加わると、省かずに、位置を示して、失敗します。その場合は、道具を直し、次の命令で、道具のテストを実行します。
+
+```sh
+docker compose --profile check run --rm api-doc go test ./...
+```
+
 ## 保管データを作り直す
 
 保管データは、Docker が管理するボリューム(`ca-chat-app_chat-pgdata`)にあります。次の命令で、消して、作り直します。利用者、会話、メッセージは、すべて、消えます。保管データの形が変わった版に替えるときも、作り直します(前の形から移す手段は、ありません)。
