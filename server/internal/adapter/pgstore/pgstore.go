@@ -1,4 +1,4 @@
-// Package pgstore は、会話とメッセージ、利用者と申し込み(登録、再設定、連絡先の変更)、ログイン状態を、PostgreSQL に保管する(出力側のアダプター)。
+// Package pgstore は、会話とメッセージ、利用者と申し込み(登録、再設定、連絡先の変更)、ログイン状態、ブロックを、PostgreSQL に保管する(出力側のアダプター)。
 // import してよいのは、出力ポート、ドメイン、問い合わせを発行する口(sqldb)である。
 //
 // SQL と、保管先に固有の記述は、このパッケージの外に、出さない(ADR-0004)。文は、定数で書き、値は、すべて、
@@ -9,7 +9,7 @@
 // (Row.ScanUnique)で行う。制約のエラーは、キーの値(連絡先など)を持つためである。
 //
 // 会話とメッセージは、このファイルに、利用者と、登録の申し込みは、accounts.go に、再設定の申し込みと、秘密の置き換えは、
-// secrets.go に、連絡先の変更の申し込みと、連絡先の置き換えは、contacts.go に、ログイン状態は、sessions.go に置く。
+// secrets.go に、連絡先の変更の申し込みと、連絡先の置き換えは、contacts.go に、ログイン状態は、sessions.go に、ブロックは、blocks.go に置く。
 package pgstore
 
 import (
@@ -122,12 +122,18 @@ ORDER BY last_sent_at DESC, id DESC LIMIT $4`
 SELECT user_high FROM conversations WHERE user_low = $1
 UNION ALL
 SELECT user_low FROM conversations WHERE user_high = $1`
+
+	// 上の文の相手を、指定した集まりに限る。2人の順は、ドメインが決めるため、文の中で比べず、2つの側に分けて引く。
+	selectEstablishedAmong = `
+SELECT user_high FROM conversations WHERE user_low = $1 AND user_high = ANY($2)
+UNION ALL
+SELECT user_low FROM conversations WHERE user_high = $1 AND user_low = ANY($2)`
 )
 
 // errDuplicateSend は、同じ送信のメッセージを、既に保管していたことを、トランザクションの外へ伝える。
 var errDuplicateSend = errors.New("pgstore: 同じ送信のメッセージを、既に保管している")
 
-// Store は、outport.MessageStore、outport.Accounts、outport.Sessions を実装する。
+// Store は、outport.MessageStore、outport.Accounts、outport.Sessions、outport.Blocks を実装する。
 type Store struct {
 	db *sqldb.DB
 }
@@ -157,7 +163,7 @@ func Open(ctx context.Context, url, password string) (*Store, error) {
 // 索引を作る文は、索引が既にある場合も、その表への書き込みを止める排他を取る。ほかのプロセスが動いている間に開いても、
 // デッドロックにならないように、複数の表に書き込む操作の順に揃える。連絡先の置き換えは、連絡先の変更の申し込み、
 // 再設定の申し込みの順に、再設定の完了は、再設定の申し込み、ログイン状態の順に、メッセージの保管は、会話、メッセージの順に、
-// 書き込む。
+// 書き込む。ブロックの操作は、ほかの表に、書き込まない。
 func createTables(ctx context.Context, db *sqldb.DB) error {
 	return db.InTx(ctx, func(tx *sqldb.Tx) error {
 		if _, err := tx.Exec(ctx, lockSchema, schemaLockKey); err != nil {
@@ -199,7 +205,13 @@ func createTables(ctx context.Context, db *sqldb.DB) error {
 		if _, err := tx.Exec(ctx, createSessionsIndex); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, createSessionsUserIndex)
+		if _, err := tx.Exec(ctx, createSessionsUserIndex); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, createBlocks); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, createBlocksIndex)
 		return err
 	})
 }
@@ -415,6 +427,32 @@ func (s *Store) PartnersOf(ctx context.Context, user domain.UserID) ([]domain.Us
 		return nil, fmt.Errorf("pgstore: 会話の相手を、引けなかった: %w", err)
 	}
 	return partners, nil
+}
+
+// EstablishedAmong は、others のうち、利用者と、成立している会話を共有する利用者を返す。約束は、outport.MessageStore にある。
+func (s *Store) EstablishedAmong(ctx context.Context, user domain.UserID, others []domain.UserID) ([]domain.UserID, error) {
+	var established []domain.UserID
+	each := func(scan func(dest ...any) error) error {
+		var partner string
+		if err := scan(&partner); err != nil {
+			return err
+		}
+		established = append(established, domain.UserID(partner))
+		return nil
+	}
+	if err := s.db.Query(ctx, each, selectEstablishedAmong, string(user), rawUserIDs(others)); err != nil {
+		return nil, fmt.Errorf("pgstore: 会話が成立している相手を、引けなかった: %w", err)
+	}
+	return established, nil
+}
+
+// rawUserIDs は、利用者の識別子の集まりを、問い合わせに渡す形で返す。
+func rawUserIDs(ids []domain.UserID) []string {
+	raw := make([]string, 0, len(ids))
+	for _, id := range ids {
+		raw = append(raw, string(id))
+	}
+	return raw
 }
 
 // restoreMessage は、保管した値から、メッセージを再現する。検証を、やり直さない。

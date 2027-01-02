@@ -24,26 +24,38 @@ type ListPosition struct {
 // ParseListPosition は、形式を検証する。String が返す形の値を、受け付ける。
 func ParseListPosition(raw string) (ListPosition, error) {
 	digits, rawID, found := strings.Cut(raw, "_")
-	if !found || digits == "" || len(digits) > maxListPositionDigits {
+	if !found {
 		return ListPosition{}, ErrListPositionInvalid
 	}
-	for i := 0; i < len(digits); i++ {
-		if digits[i] < '0' || digits[i] > '9' {
-			return ListPosition{}, ErrListPositionInvalid
-		}
-	}
-	micros, err := strconv.ParseInt(digits, 10, 64)
-	if err != nil {
+	at, ok := parsePositionTime(digits)
+	if !ok {
 		return ListPosition{}, ErrListPositionInvalid
 	}
 	id, err := ParseConversationID(rawID)
 	if err != nil {
 		return ListPosition{}, ErrListPositionInvalid
 	}
-	return ListPosition{LastSentAt: time.UnixMicro(micros).UTC(), ID: id}, nil
+	return ListPosition{LastSentAt: at, ID: id}, nil
 }
 
 // String は、続きの位置を、端末に渡す文字列で返す。
 func (p ListPosition) String() string {
 	return strconv.FormatInt(p.LastSentAt.UnixMicro(), 10) + "_" + p.ID.String()
+}
+
+// parsePositionTime は、続きの位置の、日時の部分(Unix 時刻のマイクロ秒)を読む。1桁から、上限の桁数までの、数字だけを、受け付ける。
+func parsePositionTime(digits string) (at time.Time, ok bool) {
+	if digits == "" || len(digits) > maxListPositionDigits {
+		return time.Time{}, false
+	}
+	for i := 0; i < len(digits); i++ {
+		if digits[i] < '0' || digits[i] > '9' {
+			return time.Time{}, false
+		}
+	}
+	micros, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return time.UnixMicro(micros).UTC(), true
 }

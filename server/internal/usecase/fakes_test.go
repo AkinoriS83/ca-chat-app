@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -151,6 +152,18 @@ func (f *fakeStore) PartnersOf(ctx context.Context, user domain.UserID) ([]domai
 		}
 	}
 	return partners, nil
+}
+
+// EstablishedAmong は、others のうち、convs の会話を共有する利用者を返す。
+func (f *fakeStore) EstablishedAmong(_ context.Context, user domain.UserID, others []domain.UserID) ([]domain.UserID, error) {
+	noteEvent(f.events, "EstablishedAmong")
+	var established []domain.UserID
+	for _, conv := range f.convs {
+		if conv.Pair.Includes(user) && slices.Contains(others, conv.Pair.Other(user)) {
+			established = append(established, conv.Pair.Other(user))
+		}
+	}
+	return established, nil
 }
 
 // fakeCount は、CountOf が返す、数える登録の数と、順を示す値。

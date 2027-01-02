@@ -55,6 +55,37 @@ type MessageStore interface {
 
 	// PartnersOf は、user と、成立している会話(CNV-05)を共有する利用者を、すべて返す。重複は、ない。順は、定めない。
 	PartnersOf(ctx context.Context, user domain.UserID) ([]domain.UserID, error)
+
+	// EstablishedAmong は、others のうち、user と、成立している会話(CNV-05)を共有する利用者を返す。重複は、ない。順は、定めない。
+	// others の数に依らず、1回の読み取りで引く。others は、重なっていてもよく、空でもよい。
+	EstablishedAmong(ctx context.Context, user domain.UserID, others []domain.UserID) ([]domain.UserID, error)
+}
+
+// Blocks は、ブロックを保管する。ブロックの関係によって、結果を絞らず、項目を隠さない(ADR-0021)。
+type Blocks interface {
+	// Block は、blocker が、blocked をブロックしていることを、at の時点とともに保管する(BLK-01)。
+	//
+	//   - 既に保管していた場合(同時の保管を含む)は、何も変えず(時点を含む)、エラーにしない。保管は、組ごとに、1つである。
+	//   - blocked が居ること、blocker と異なること、逆の向きのブロックは、確かめない(ユースケースが、先に判定する)。
+	Block(ctx context.Context, blocker, blocked domain.UserID, at time.Time) error
+
+	// Unblock は、その保管を消し、消した場合に、removed を true にする。同時の解除のうち、true になるのは、1つである(BLK-06)。
+	Unblock(ctx context.Context, blocker, blocked domain.UserID) (removed bool, err error)
+
+	// ListBlocked は、blocker がブロックしている相手を、ブロックした時点が新しい順に返す(BLK-10)。
+	//
+	//   - 返すのは、blocker のブロックだけである。after が、どの値であっても、変わらない(AC-3)。
+	//   - 同じ時点の間も、並びは定まり、保管データが変わらない限り、呼ぶたびに、同じである。
+	//   - after がない(nil)場合は、並びの先頭から、ある場合は、並びの中で、その位置より後ろの相手を、limit 件まで返す。
+	//     after に当たる相手が、居るかどうかは、問わない。
+	//   - more は、返したものより後ろに、相手が残っているかを示す。
+	ListBlocked(ctx context.Context, blocker domain.UserID, after *domain.BlockListPosition, limit int) (blocked []domain.BlockedPartner, more bool, err error)
+
+	// Directions は、viewer と、others のそれぞれとの間の、ブロックの向きを、viewer から見た値で返す。
+	//
+	//   - others の数に依らず、1回の読み取りで引く。others は、重なっていてもよく、空でもよい。
+	//   - どちらの向きのブロックもない相手は、結果に含めない(引くと、ゼロ値になる)。
+	Directions(ctx context.Context, viewer domain.UserID, others []domain.UserID) (map[domain.UserID]domain.BlockDirection, error)
 }
 
 // DeliverySink は、出力ポートが定義する、端末へ届ける口。ユースケースが実装する。どの操作も、呼び出した側を、待たせない。
