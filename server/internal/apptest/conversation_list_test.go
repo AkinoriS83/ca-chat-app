@@ -110,9 +110,11 @@ func mustList(t *testing.T, resp response) (conversations []listed, next string)
 }
 
 // listedJSON は、一覧の1件の、応答の形を返す。最後の送信の日時は、last のものである。
+//
+// 相手は、オフラインである。どの利用者も、配信の接続を、まだ1度も求めていない場合に使う(順を示す値が、始めの 0 である)。
 func listedJSON(t *testing.T, partner user, last message) string {
 	t.Helper()
-	return `{"conversationId":"` + last.ConversationID + `","partner":` + partner.profile(t) + `,"lastSentAt":"` + last.SentAt + `"}`
+	return `{"conversationId":"` + last.ConversationID + `","partner":` + partner.profile(t) + `,"partnerPresence":{"online":false,"revision":0},"lastSentAt":"` + last.SentAt + `"}`
 }
 
 // wantConversations は、会話の識別子の並びを確かめる。
@@ -128,7 +130,8 @@ func wantConversations(t *testing.T, got []listed, want ...string) {
 }
 
 // CNV-08、CNV-13、AUTH-43、AUTH-44: 成立している、自分の会話だけを示す。示すのは、相手の、その時点のプロフィールと、
-// 最後の送信の日時であり、連絡先はない。1件分の応答は、一覧の1件と、同じ内容である。
+// プレゼンス、最後の送信の日時であり、連絡先はない。相手は、ログインしただけでは、オンラインにならない(PRES-01)。
+// 1件分の応答は、一覧の1件と、同じ内容である。
 func TestConversationList(t *testing.T) {
 	e := newChatEnv(t)
 	const list = "/api/conversation-list"

@@ -95,11 +95,18 @@ type historyJSON struct {
 	HasMore  bool          `json:"hasMore"`
 }
 
+// presenceJSON は、相手のプレゼンス(PRES-04)。revision は、順を示す値である。
+type presenceJSON struct {
+	Online   bool   `json:"online"`
+	Revision uint64 `json:"revision"`
+}
+
 // listedConversationJSON は、会話の一覧の1件。一覧と、1件分の応答で、同じ形を使う(CNV-08、CNV-13)。
 type listedConversationJSON struct {
-	ConversationID string      `json:"conversationId"`
-	Partner        profileJSON `json:"partner"`
-	LastSentAt     string      `json:"lastSentAt"`
+	ConversationID  string       `json:"conversationId"`
+	Partner         profileJSON  `json:"partner"`
+	PartnerPresence presenceJSON `json:"partnerPresence"`
+	LastSentAt      string       `json:"lastSentAt"`
 }
 
 // conversationListJSON は、会話の一覧の応答。続きが残っていない場合は、next が null になる。
@@ -110,6 +117,10 @@ type conversationListJSON struct {
 
 func toProfileJSON(out inport.ProfileOutput) profileJSON {
 	return profileJSON{ID: out.ID, Handle: out.Handle, DisplayName: out.DisplayName}
+}
+
+func toPresenceJSON(out inport.PresenceOutput) presenceJSON {
+	return presenceJSON{Online: out.Online, Revision: out.Revision}
 }
 
 func toMessageJSON(out inport.MessageOutput) messageJSON {
@@ -124,9 +135,10 @@ func toMessageJSON(out inport.MessageOutput) messageJSON {
 
 func toListedConversationJSON(out inport.ListedConversationOutput) listedConversationJSON {
 	return listedConversationJSON{
-		ConversationID: out.ConversationID,
-		Partner:        toProfileJSON(out.Partner),
-		LastSentAt:     formatSentAt(out.LastSentAt),
+		ConversationID:  out.ConversationID,
+		Partner:         toProfileJSON(out.Partner),
+		PartnerPresence: toPresenceJSON(out.PartnerPresence),
+		LastSentAt:      formatSentAt(out.LastSentAt),
 	}
 }
 

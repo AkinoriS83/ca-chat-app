@@ -250,10 +250,20 @@ type ReadListedConversationInput struct {
 	ConversationID string
 }
 
+// PresenceOutput は、端末へ渡すプレゼンス(PRES-04)。
+type PresenceOutput struct {
+	// Online は、オンラインであるか。false は、オフラインである。
+	Online bool
+	// Revision は、順を示す値。同じ利用者のプレゼンスについて、大きいほど、後に定めたものである。
+	Revision uint64
+}
+
 // ListedConversationOutput は、一覧の1件。連絡先は、持たない(CNV-08)。
 type ListedConversationOutput struct {
 	ConversationID string
 	Partner        ProfileOutput
+	// PartnerPresence は、相手の、応答を作る時点のプレゼンス。
+	PartnerPresence PresenceOutput
 	// LastSentAt は、最後の送信の日時。
 	LastSentAt time.Time
 }

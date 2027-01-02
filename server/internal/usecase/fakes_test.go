@@ -145,9 +145,18 @@ func (f *fakeStore) PartnersOf(_ context.Context, user domain.UserID) ([]domain.
 	return partners, nil
 }
 
-// fakeDelivery は、出力ポート Delivery の、偽の実装。登録の段階と、数を、持たない。
+// fakeCount は、CountOf が返す、数える登録の数と、順を示す値。
+type fakeCount struct {
+	counted  int
+	revision outport.Revision
+}
+
+// fakeDelivery は、出力ポート Delivery の、偽の実装。登録の段階を、持たない。
 type fakeDelivery struct {
 	events *[]string
+
+	// counts は、利用者ごとの、CountOf が返す値。
+	counts map[domain.UserID]fakeCount
 
 	deliveredTo   []domain.UserID
 	deliveredConv domain.Conversation
@@ -196,9 +205,9 @@ func (f *fakeDelivery) Terminate(session domain.SessionID) outport.PresenceShift
 	return outport.PresenceShift{}
 }
 
-func (f *fakeDelivery) CountOf(domain.UserID) (int, outport.Revision) {
+func (f *fakeDelivery) CountOf(user domain.UserID) (int, outport.Revision) {
 	noteEvent(f.events, "CountOf")
-	return 0, 0
+	return f.counts[user].counted, f.counts[user].revision
 }
 
 // Deliver は、届けるものが、メッセージであることを前提とする。
