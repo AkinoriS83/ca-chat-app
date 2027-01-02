@@ -24,15 +24,26 @@ const streamQueueSize = 64
 // その半分より短くし、合図が、1つ遅れただけでは、切れたとさせない。
 const heartbeatInterval = 10 * time.Second
 
+// pingInterval は、配信の接続へ、Ping を送る間隔。pingTimeout は、その応答を待つ時間(ADR-0018)。
+//
+// 通じなくなってから、知るまでは、最長で、2つを合わせた25秒である。PRES-02 の30秒に、処理の遅れの余裕(5秒)を残す。
+// 待つ時間を短くすると、応答が遅れただけの端末の接続を、閉じることが増える。合図の間隔と揃えないのは、Ping を、
+// 要る数より多く送らないためである。
+const (
+	pingInterval = 15 * time.Second
+	pingTimeout  = 10 * time.Second
+)
+
 // statusSessionEnded は、ログイン状態が無効になった接続を、閉じる時の符号。端末は、この符号だけで、ログインを求める表示に
 // 替わる(AUTH-26)。ほかの理由で閉じる時に、使わない。
 const statusSessionEnded websocket.StatusCode = 4001
 
-// stream は、配信の接続を受ける(MSG-13)。
+// stream は、配信の接続を受ける(MSG-13、PRES-04)。
 //
 // 順は、別の出所の判定、読み取り、登録(Subscribe)、接続の受け付けである。登録の後に、接続を受け付けるのは、
 // 接続が成り立った後に求めた履歴と、配信の間で、メッセージを欠かさないためである(MSG-19、ADR-0003)。
-// 登録の後は、どの終わり方でも(接続の受け付けに失敗した場合を含む)、登録を解除する。
+// 受け付けたことを、ユースケースに知らせてから、書き込みを始める。登録の後は、どの終わり方でも(接続の受け付けに
+// 失敗した場合を含む)、接続が終わったことを知らせる(endSubscription)。
 func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 	const operation = "配信の接続"
 	if _, ok := readQuery(r); !ok {
@@ -41,12 +52,13 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sink := newStreamSink()
-	out, unsubscribe, err := h.cfg.Subscribe.Execute(r.Context(), inport.SubscribeInput{Caller: caller(r)}, sink)
+	out, sub, err := h.cfg.Subscribe.Execute(r.Context(), inport.SubscribeInput{Caller: caller(r)}, sink)
 	if err != nil {
 		h.writePortError(w, r, operation, err)
 		return
 	}
-	defer unsubscribe()
+	// 後から登録した処理が、先に動くため、接続を閉じた後になる。
+	defer h.endSubscription(sub)
 
 	// ライブラリの、別の出所の検査は、既定のまま使う。
 	handshake := &handshakeWriter{w: w, header: make(http.Header)}
@@ -58,7 +70,44 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 	// 終わり方に依らず、接続を閉じる。
 	defer func() { _ = conn.CloseNow() }()
 
+	sub.Established(h.running)
 	h.serveStream(r, conn, sink, out.ExpiresAt)
+}
+
+// endSubscription は、接続が切れたことを知らせ、返された時点まで待って、もう1度、知らせる(ADR-0020)。
+//
+// 数えるのをやめるかどうかは、判定しない。時計と比べるのは、待つためだけである。サーバーが停止する時は、待つのをやめ、
+// 以後の知らせを、呼ばない。
+func (h *Handler) endSubscription(sub inport.Subscription) {
+	if h.running.Err() != nil {
+		return
+	}
+	if !h.waitUntil(sub.Disconnected(h.running)) {
+		return
+	}
+	sub.Released(h.running)
+}
+
+// waitUntil は、at の時点まで待つ。サーバーが停止する場合は、待つのをやめて、false を返す。
+//
+// 待った後に、時計を比べ直すのは、時計が、待つ間に合わせ直されて、at より前を指す場合があるためである。at より前の知らせでは、
+// 何も起きず、接続が、数えられ続ける。
+func (h *Handler) waitUntil(at time.Time) bool {
+	for {
+		left := time.Until(at)
+		if h.running.Err() != nil {
+			return false
+		}
+		if left <= 0 {
+			return true
+		}
+		timer := time.NewTimer(left)
+		select {
+		case <-timer.C:
+		case <-h.running.Done():
+			timer.Stop()
+		}
+	}
 }
 
 // rejectHandshake は、接続の受け付けに失敗した要求に、応答する。ライブラリが書こうとした応答は、使わない
@@ -79,11 +128,11 @@ func (h *Handler) rejectHandshake(w http.ResponseWriter, r *http.Request, operat
 	}
 }
 
-// serveStream は、待ち行列の内容と、合図を、接続へ書き込む。次のいずれかで、接続を閉じて、戻る。
+// serveStream は、待ち行列の内容と、合図を、接続へ書き込み、Ping を送る。次のいずれかで、接続を閉じて、戻る。
 //
 //   - ログイン状態の終わりを、伝えられた。または、expiresAt の時点になった。符号を付けて閉じる(AUTH-26)。
 //     時計と比べるのは、閉じる時点を待つためだけである。期限を過ぎた後に届けないことは、ユースケースが守る(ADR-0011)。
-//   - 接続が閉じた。書き込みに失敗した。待ち行列があふれた。サーバーが停止する。符号を付けない。
+//   - 接続が閉じた。書き込みに失敗した。Ping に、応答がない。待ち行列があふれた。サーバーが停止する。符号を付けない。
 func (h *Handler) serveStream(r *http.Request, conn *websocket.Conn, sink *streamSink, expiresAt time.Time) {
 	// 接続は、サーバーから端末への向きにだけ使う。端末からのメッセージは、読まない。
 	// 接続が閉じると、ctx が終わる。要求の ctx は、接続を受け付けた後には、使わない。
@@ -100,9 +149,16 @@ func (h *Handler) serveStream(r *http.Request, conn *websocket.Conn, sink *strea
 		defer close(written)
 		writeStream(ctx, conn, sink.queue, heartbeat.C, stop)
 	}()
+	// Ping は、応答を待つ間、戻らない。配信と合図を止めないように、別の処理が送る。
+	pinged := make(chan struct{})
+	go func() {
+		defer close(pinged)
+		h.pingStream(ctx, conn)
+	}()
 
 	select {
 	case <-written:
+	case <-pinged:
 	case <-sink.terminated:
 		endSession(conn, stop)
 	case <-expired.C:
@@ -110,12 +166,43 @@ func (h *Handler) serveStream(r *http.Request, conn *websocket.Conn, sink *strea
 	case <-sink.overflow:
 		// 書き込みが進まない接続である。この端末への配信を、やめる(ADR-0005)。
 		h.log.Warn("配信の待ち行列が、あふれたため、接続を閉じる", "source", source(r))
-	case <-h.done:
+	case <-h.running.Done():
 	}
 	// 書き込みの途中であっても、やめさせる。
 	cancel()
 	_ = conn.CloseNow()
 	<-written
+	<-pinged
+}
+
+// pingStream は、間隔ごとに、Ping を送って、応答を待つ。応答が、待つ時間のうちにないか、ctx が終わると、戻る。
+// 応答は、conn.CloseRead の処理が、受け取る。
+//
+// 符号を付けて閉じる処理(endSession)の間も、止めさせない。送る途中でやめさせると、ライブラリが、符号を送る前に、
+// 接続を切るためである。閉じた後の Ping は、失敗し、戻る。
+//
+// 接続への書き込みが進まず、Ping を送れない場合は、ライブラリが、5秒でやめる。待つ時間より短いが、書き込みの失敗として、
+// 同じく扱う。
+func (h *Handler) pingStream(ctx context.Context, conn *websocket.Conn) {
+	ticker := time.NewTicker(h.pingInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if !h.ping(ctx, conn) {
+			return
+		}
+	}
+}
+
+// ping は、Ping を1つ送り、待つ時間のうちに、応答があったかを返す。
+func (h *Handler) ping(ctx context.Context, conn *websocket.Conn) bool {
+	ctx, cancel := context.WithTimeout(ctx, h.pingTimeout)
+	defer cancel()
+	return conn.Ping(ctx) == nil
 }
 
 // endSession は、待ち行列の残りを書き込ませずに、符号を付けて、接続を閉じる。
@@ -131,7 +218,8 @@ func endSession(conn *websocket.Conn, stop chan<- struct{}) {
 // stop が閉じるか、ctx が終わるか、書き込みに失敗すると、戻る。
 //
 // 合図も、この処理が書くのは、接続を閉じる処理が待つ書き込みを、1つに限るためである(endSession)。
-// 合図は、待ち行列に入れず、あふれの判定に数えない。ユースケースを通さずに、接続へ書いてよいのは、合図だけである(ADR-0018)。
+// 合図は、待ち行列に入れず、あふれの判定に数えない。ユースケースを通さずに、接続へ送ってよいのは、
+// 合図と、Ping(pingStream)だけである(ADR-0018)。
 func writeStream(ctx context.Context, conn *websocket.Conn, queue <-chan inport.DeliveryOutput, heartbeat <-chan time.Time, stop <-chan struct{}) {
 	for {
 		var data []byte
@@ -142,7 +230,15 @@ func writeStream(ctx context.Context, conn *websocket.Conn, queue <-chan inport.
 		case <-stop:
 			return
 		case out := <-queue:
-			data, err = json.Marshal(deliveryJSON{ParticipantIDs: out.Participants, Message: toMessageJSON(out.Message)})
+			// 種類ごとに、別の型を渡すのは、合図(下)と同じ理由である。
+			switch {
+			case out.Message != nil:
+				data, err = json.Marshal(deliveryJSON{ParticipantIDs: out.Message.Participants, Message: toMessageJSON(out.Message.Message)})
+			case out.Presence != nil:
+				data, err = json.Marshal(presenceDeliveryJSON{Presence: userPresenceJSON{UserID: out.Presence.UserID, Online: out.Presence.Online, Revision: out.Presence.Revision}})
+			default:
+				continue
+			}
 		case <-heartbeat:
 			// 固定のバイト列で書かないのは、make api-doc が、接続で届く内容を、ここに渡す型から拾うためである。
 			data, err = json.Marshal(heartbeatJSON{})

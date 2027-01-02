@@ -27,7 +27,7 @@ class FakeRecovery implements Recovery {
   }
 
   receive(item: Delivery): void {
-    this.calls.push(`receive ${item.message.position}`);
+    this.calls.push(item.kind === 'message' ? `receive ${item.message.position}` : 'receive presence');
     this.received.push(item);
   }
 

@@ -25,10 +25,11 @@ func loginAttemptsKey(contact string) string {
 	return "login:contact:" + domain.ContactDigest(contact)
 }
 
-// Login は、ログインする(AUTH-19)。inport.Login を実装する。
+// Login は、ログインし、以前のログイン状態の利用者の、プレゼンスの変化を届ける(AUTH-19、PRES-04)。inport.Login を実装する。
 type Login struct {
 	accounts outport.Accounts
 	sessions outport.Sessions
+	store    outport.MessageStore
 	hasher   outport.SecretHasher
 	limiter  outport.Limiter
 	delivery outport.Delivery
@@ -40,8 +41,8 @@ type Login struct {
 var _ inport.Login = (*Login)(nil)
 
 // NewLogin は、Login を作る。now は、現在の時刻を返す関数、random は、暗号に使える乱数の、読み取り元である。
-func NewLogin(accounts outport.Accounts, sessions outport.Sessions, hasher outport.SecretHasher, limiter outport.Limiter, delivery outport.Delivery, log outport.EventLog, now func() time.Time, random io.Reader) *Login {
-	return &Login{accounts: accounts, sessions: sessions, hasher: hasher, limiter: limiter, delivery: delivery, log: log, now: now, random: random}
+func NewLogin(accounts outport.Accounts, sessions outport.Sessions, store outport.MessageStore, hasher outport.SecretHasher, limiter outport.Limiter, delivery outport.Delivery, log outport.EventLog, now func() time.Time, random io.Reader) *Login {
+	return &Login{accounts: accounts, sessions: sessions, store: store, hasher: hasher, limiter: limiter, delivery: delivery, log: log, now: now, random: random}
 }
 
 // Execute は、照合に成功した場合に、新しいログイン状態を与え、伴っていたログイン状態を、無効にする(AUTH-23)。
@@ -121,7 +122,8 @@ func (u *Login) Execute(ctx context.Context, in inport.LoginInput) (inport.Login
 	}
 	u.limiter.Clear(attempts.Key)
 	if hadPrevious {
-		u.delivery.Terminate(previous.ID)
+		// 以前のログイン状態の利用者は、ログインした利用者とは、限らない。
+		terminateSession(ctx, u.store, u.delivery, op, previous.User, previous.ID)
 	}
 	op.record(outport.EventLoginSucceeded)
 	return inport.LoginOutput{Token: token.Reveal(), ExpiresAt: session.ExpiresAt, User: toProfile(user)}, nil

@@ -1,7 +1,7 @@
 // 会話の一覧を扱う、状態と手順(ADR-0002)。取得(CNV-08)、1件分の取得(CNV-13)、やり直し(CNV-12)、即時の反映(CNV-10)、
 // 復帰の取得の結果に替えること(RCN-03)と、並べ方を担う。
 //
-// 相手は、識別する値で指す。プロフィールは、相手ごとに1つだけを、chat.ts が持つためである(AUTH-44)。
+// 相手は、識別する値で指す。プロフィールと、プレゼンスは、相手ごとに1つだけを、chat.ts が持つためである(AUTH-44、PRES-05)。
 // 開いている会話(conversation.ts)を、知らない。
 
 import type { Ask, Completed } from './request';
@@ -76,8 +76,8 @@ export interface List {
 export interface ListDeps {
   transport: Pick<Transport, 'listConversations' | 'readListedConversation'>;
   ask: Ask;
-  // learn は、応答が示した、相手のプロフィールを渡す。その相手を指す前に、呼ぶ。
-  learn: (profile: Profile) => void;
+  // learn は、応答が示した、相手のプロフィールと、プレゼンスを渡す。その相手を指す前に、呼ぶ。
+  learn: (listed: Pick<ListedConversation, 'partner' | 'partnerPresence'>) => void;
   // onChange は、状態が変わるたびに、呼ぶ。
   onChange: () => void;
 }
@@ -114,8 +114,8 @@ export function createList({ transport, ask, learn, onChange }: ListDeps): List 
 
   // admit は、応答が示した会話を、current に合わせた結果を返す。
   function admit(listed: readonly ListedConversation[], current = held.get().entries): readonly ListEntry[] {
-    const incoming = listed.map(({ conversationId: id, partner, lastSentAt }) => {
-      learn(partner);
+    const incoming = listed.map(({ conversationId: id, partner, partnerPresence, lastSentAt }) => {
+      learn({ partner, partnerPresence });
       const seen = singles.get(id)?.seen ?? lastSentAt;
       return { conversationId: id, partnerId: partner.id, lastSentAt: later(lastSentAt, seen) };
     });

@@ -1,11 +1,13 @@
 <script lang="ts">
-  // 開いている会話。相手の表示名と識別名(CNV-01)、メッセージの並び、入力欄と送信ボタン、完了しなかったことの表示からなる。
+  // 開いている会話。相手の表示名と識別名(CNV-01)、プレゼンス(PRES-05)、メッセージの並び、入力欄と送信ボタン、
+  // 完了しなかったことの表示からなる。
   import { untrack } from 'svelte';
 
   import type { Chat, ConversationState } from '../../state/chat';
   import type { Profile } from '../../state/types';
   import type { Texts } from '../texts/texts';
   import Messages from './Messages.svelte';
+  import Presence from './Presence.svelte';
 
   let { chat, conversation, me, t }: { chat: Chat; conversation: ConversationState; me: Profile; t: Texts } = $props();
 
@@ -30,7 +32,7 @@
 <section class="panel" aria-labelledby="conversation" bind:this={section}>
   <div>
     <h2 id="conversation">{t.conversationWith(conversation.partner)}</h2>
-    <p class="muted">@{conversation.partner.handle}</p>
+    <p class="muted"><span>@{conversation.partner.handle}</span> <Presence presence={conversation.presence} {t} /></p>
   </div>
   {#if conversation.notice !== null}
     <p class="notice" role="alert">{t.notices[conversation.notice]}</p>

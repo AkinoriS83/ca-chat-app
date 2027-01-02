@@ -11,27 +11,35 @@ import (
 )
 
 func (f *fixture) readListed(caller inport.Caller, conversationID string) (inport.ListedConversationOutput, error) {
-	return NewReadListedConversation(f.sessions, f.accounts, f.store, f.log, f.clock).
+	return NewReadListedConversation(f.sessions, f.accounts, f.store, f.delivery, f.log, f.clock).
 		Execute(context.Background(), inport.ReadListedConversationInput{Caller: caller, ConversationID: conversationID})
 }
 
-// CNV-13: 参加者の、どちらにも、もう一方のプロフィールと、最後の送信の日時を返す。
+// CNV-13、PRES-04: 参加者の、どちらにも、もう一方のプロフィールと、プレゼンス、最後の送信の日時を返す。
 func TestReadListedConversation(t *testing.T) {
-	for user, partner := range map[domain.UserID]inport.ProfileOutput{
-		alice: {ID: string(bob), Handle: "bob", DisplayName: "表示名 bob"},
-		bob:   {ID: string(alice), Handle: "alice", DisplayName: "表示名 alice"},
+	for user, want := range map[domain.UserID]inport.ListedConversationOutput{
+		alice: {
+			Partner:         inport.ProfileOutput{ID: string(bob), Handle: "bob", DisplayName: "表示名 bob"},
+			PartnerPresence: inport.PresenceOutput{Online: true, Revision: 4},
+		},
+		bob: {
+			Partner:         inport.ProfileOutput{ID: string(alice), Handle: "alice", DisplayName: "表示名 alice"},
+			PartnerPresence: inport.PresenceOutput{Online: false, Revision: 3},
+		},
 	} {
 		t.Run(string(user), func(t *testing.T) {
 			f := newFixture(t)
 			f.store.lastSentAt = listedNewer
+			f.delivery.counts = map[domain.UserID]fakeCount{alice: {0, 3}, bob: {1, 4}}
 			out, err := f.readListed(as(user), convAliceBob)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := (inport.ListedConversationOutput{ConversationID: convAliceBob, Partner: partner, LastSentAt: listedNewer}); out != want {
+			want.ConversationID, want.LastSentAt = convAliceBob, listedNewer
+			if out != want {
 				t.Errorf("got %+v, want %+v", out, want)
 			}
-			wantEvents(t, f.events, "FindSession", "Find", "LastSentAt", "FindByID")
+			wantEvents(t, f.events, "FindSession", "Find", "LastSentAt", "FindByID", "CountOf")
 			if f.store.lastSentAtID.String() != convAliceBob {
 				t.Errorf("引いた会話が違う: %s", f.store.lastSentAtID)
 			}
@@ -40,7 +48,7 @@ func TestReadListedConversation(t *testing.T) {
 	}
 }
 
-// CNV-14、CNV-06: どの場合も、同じ理由で拒否し、記録する(CMN-12)。最後の送信の日時と、相手は、引かない。
+// CNV-14、CNV-06: どの場合も、同じ理由で拒否し、記録する(CMN-12)。最後の送信の日時、相手、プレゼンスは、引かない。
 func TestReadListedConversationRejections(t *testing.T) {
 	for name, tt := range map[string]struct {
 		id     string

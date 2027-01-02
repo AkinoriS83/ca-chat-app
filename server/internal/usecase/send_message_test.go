@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +13,7 @@ import (
 )
 
 func (f *fixture) sendMessage() *SendMessage {
-	return NewSendMessage(f.sessions, f.accounts, f.store, f.delivery, f.log, f.clock)
+	return NewSendMessage(f.sessions, f.accounts, f.store, f.limiter, f.delivery, f.log, f.clock)
 }
 
 // MSG-05、MSG-06: 相手を指定する形。保管の後に、会話の2人へ届ける(MSG-13)。
@@ -228,6 +229,203 @@ func TestSendMessageRejections(t *testing.T) {
 				wantRecorded(t, f.log)
 			}
 		})
+	}
+}
+
+// sendLimitFixture は、1時間が過ぎた後も、ログイン状態が有効な fixture を作る。
+func sendLimitFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := newFixture(t)
+	for user, session := range f.sessions.sessions {
+		session.ExpiresAt = f.now.Add(24 * time.Hour)
+		f.sessions.sessions[user] = session
+	}
+	return f
+}
+
+func (f *fixture) send(in inport.SendMessageInput) error {
+	_, err := f.sendMessage().Execute(context.Background(), in)
+	return err
+}
+
+// toConversation は、会話の識別子を指定する送信。toPartner は、相手を指定する送信。
+func toConversation(sender domain.UserID, conversationID string) inport.SendMessageInput {
+	return inport.SendMessageInput{Caller: as(sender), ConversationID: ptr(conversationID), SendID: ptr(sendID1), Body: ptr("a")}
+}
+
+func toPartner(sender, partner domain.UserID) inport.SendMessageInput {
+	return inport.SendMessageInput{Caller: as(sender), Partner: ptr(handleOf(partner)), PartnerID: ptr(string(partner)), SendID: ptr(sendID1), Body: ptr("a")}
+}
+
+// MSG-20: 利用者ごとに、1分に60回まで。1分ちょうどが過ぎると、受け付ける。超過は、保管も、配信もせず、記録する(CMN-12)。
+func TestSendMessageLimit(t *testing.T) {
+	f := sendLimitFixture(t)
+	first := f.now
+	for i := range 60 {
+		if err := f.send(toConversation(alice, convAliceBob)); err != nil {
+			t.Fatalf("%d 回目: %v", i+1, err)
+		}
+	}
+	wantRecorded(t, f.log)
+
+	f.now = first.Add(time.Minute - time.Nanosecond)
+	f.events = nil
+	wantRejection(t, f.send(toConversation(alice, convAliceBob)), inport.ReasonRateLimited)
+	wantEvents(t, f.events, "FindSession")
+	wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventRateLimited, Operation: "send_message", Source: testSource, Actor: alice})
+	if err := f.send(toConversation(bob, convAliceBob)); err != nil {
+		t.Errorf("ほかの利用者を、拒否した: %v", err)
+	}
+
+	f.now = first.Add(time.Minute)
+	if err := f.send(toConversation(alice, convAliceBob)); err != nil {
+		t.Errorf("1分が過ぎた後も、拒否した: %v", err)
+	}
+}
+
+// MSG-21: 相手の指定を伴う送信は、利用者ごとに、1時間に30回まで。会話の識別子を指定する送信は、数えず、拒否しない。
+func TestSendMessagePartnerLimit(t *testing.T) {
+	f := sendLimitFixture(t)
+	first := f.now
+	// 会話の識別子を指定する送信は、先に送っても、数に入らない。
+	for range 30 {
+		if err := f.send(toConversation(alice, convAliceBob)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 30 {
+		if err := f.send(toPartner(alice, bob)); err != nil {
+			t.Fatalf("%d 回目: %v", i+1, err)
+		}
+	}
+
+	f.now = first.Add(time.Hour - time.Nanosecond)
+	f.events = nil
+	wantRejection(t, f.send(toPartner(alice, bob)), inport.ReasonRateLimited)
+	wantEvents(t, f.events, "FindSession")
+	wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventRateLimited, Operation: "send_message", Source: testSource, Actor: alice})
+	if err := f.send(toConversation(alice, convAliceBob)); err != nil {
+		t.Errorf("会話の識別子を指定する送信を、拒否した: %v", err)
+	}
+	if err := f.send(toPartner(bob, alice)); err != nil {
+		t.Errorf("ほかの利用者を、拒否した: %v", err)
+	}
+
+	f.now = first.Add(time.Hour)
+	if err := f.send(toPartner(alice, bob)); err != nil {
+		t.Errorf("1時間が過ぎた後も、拒否した: %v", err)
+	}
+}
+
+// CMN-11: 相手の指定を伴う送信は、MSG-20 と MSG-21 の、両方に数える。一方が達している間は、どちらにも数えない。
+func TestSendMessageBothLimits(t *testing.T) {
+	t.Run("MSG-20 にも数える", func(t *testing.T) {
+		f := sendLimitFixture(t)
+		for range 30 {
+			if err := f.send(toPartner(alice, bob)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 30 {
+			if err := f.send(toConversation(alice, convAliceBob)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		wantRejection(t, f.send(toConversation(alice, convAliceBob)), inport.ReasonRateLimited)
+	})
+	t.Run("MSG-21 に達している間は、MSG-20 に数えない", func(t *testing.T) {
+		f := sendLimitFixture(t)
+		for range 30 {
+			if err := f.send(toPartner(alice, bob)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.now = f.now.Add(time.Minute)
+		for range 10 {
+			wantRejection(t, f.send(toPartner(alice, bob)), inport.ReasonRateLimited)
+		}
+		for i := range 60 {
+			if err := f.send(toConversation(alice, convAliceBob)); err != nil {
+				t.Fatalf("拒否した送信を、MSG-20 に数えた(%d 回目): %v", i+1, err)
+			}
+		}
+	})
+	t.Run("MSG-20 に達している間は、MSG-21 に数えない", func(t *testing.T) {
+		f := sendLimitFixture(t)
+		for range 60 {
+			if err := f.send(toConversation(alice, convAliceBob)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 10 {
+			wantRejection(t, f.send(toPartner(alice, bob)), inport.ReasonRateLimited)
+		}
+		f.now = f.now.Add(time.Minute)
+		for i := range 30 {
+			if err := f.send(toPartner(alice, bob)); err != nil {
+				t.Fatalf("拒否した送信を、MSG-21 に数えた(%d 回目): %v", i+1, err)
+			}
+		}
+	})
+}
+
+// CMN-11、MSG-20、MSG-21: 後の判定で拒否する送信、失敗した送信、重複として扱う送信も、数える。上限は、どの判定よりも先に判定する。
+func TestSendMessageLimitCountsEverySend(t *testing.T) {
+	const (
+		byUser    = 60
+		byPartner = 30
+	)
+	invalidBody := toConversation(alice, convAliceBob)
+	invalidBody.Body = ptr("")
+	noSendID := toConversation(alice, convAliceBob)
+	noSendID.SendID = nil
+	onlyHandle := toPartner(alice, bob)
+	onlyHandle.PartnerID = nil
+	onlyID := toPartner(alice, bob)
+	onlyID.Partner = nil
+	both := toPartner(alice, bob)
+	both.ConversationID = ptr(convAliceBob)
+	otherHandle := toPartner(alice, bob)
+	otherHandle.Partner = ptr("carol")
+
+	for name, tt := range map[string]struct {
+		in     inport.SendMessageInput
+		inject func(f *fixture)
+		max    int
+	}{
+		"MSG-09 本文が空":              {invalidBody, nil, byUser},
+		"MSG-10 送信の識別子がない":         {noSendID, nil, byUser},
+		"MSG-12 参加していない会話":         {toConversation(alice, convBobCarol), nil, byUser},
+		"MSG-08 重複":                {toConversation(alice, convAliceBob), func(f *fixture) { f.store.saveCreated = false }, byUser},
+		"CMN-07 保管の失敗":             {toConversation(alice, convAliceBob), func(f *fixture) { f.store.saveErr = errInjected }, byUser},
+		"MSG-10 相手の識別名だけ":          {onlyHandle, nil, byPartner},
+		"MSG-10 相手を識別する値だけ":        {onlyID, nil, byPartner},
+		"MSG-10 会話と相手の、両方":         {both, nil, byPartner},
+		"MSG-11 自分自身":              {toPartner(alice, alice), nil, byPartner},
+		"MSG-12 識別名が、指定した値の利用者でない": {otherHandle, nil, byPartner},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := sendLimitFixture(t)
+			if tt.inject != nil {
+				tt.inject(f)
+			}
+			for i := range tt.max {
+				var rejection inport.Rejection
+				if err := f.send(tt.in); errors.As(err, &rejection) && rejection.Reason == inport.ReasonRateLimited {
+					t.Fatalf("%d 回目を、上限で拒否した", i+1)
+				}
+			}
+			wantRejection(t, f.send(tt.in), inport.ReasonRateLimited)
+		})
+	}
+}
+
+// AUTH-03: ログイン状態を確かめられない送信は、上限より先に拒否し、数えない。
+func TestSendMessageLimitAfterLogin(t *testing.T) {
+	f := newFixture(t)
+	wantRejection(t, f.send(inport.SendMessageInput{}), inport.ReasonLoginRequired)
+	if len(f.limiter.limits) != 0 {
+		t.Errorf("上限を、判定した: %+v", f.limiter.limits)
 	}
 }
 

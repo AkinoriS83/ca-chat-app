@@ -12,7 +12,7 @@ import (
 )
 
 func (f *fixture) listConversations(caller inport.Caller, after *string) (inport.ListConversationsOutput, error) {
-	return NewListConversations(f.sessions, f.accounts, f.store, f.log, f.clock).
+	return NewListConversations(f.sessions, f.accounts, f.store, f.delivery, f.log, f.clock).
 		Execute(context.Background(), inport.ListConversationsInput{Caller: caller, After: after})
 }
 
@@ -30,24 +30,27 @@ func (f *fixture) listBob() {
 	}
 }
 
-// CNV-08: 先頭から、50件までを求め、保管先が返した並びの通りに、相手の、その時点のプロフィールを添えて返す。
+// CNV-08: 先頭から、50件までを求め、保管先が返した並びの通りに、相手の、その時点のプロフィールと、
+// プレゼンス(PRES-04)を添えて返す。プレゼンスは、相手の、数える接続の数から決め、引いた時の、順を示す値を添える。
 func TestListConversations(t *testing.T) {
 	f := newFixture(t)
 	f.listBob()
 	name := domain.RestoreDisplayName("改めた表示名")
 	f.accounts.find(alice).user.DisplayName = name
+	// 要求を行った利用者(bob)の値は、どこにも現れない。
+	f.delivery.counts = map[domain.UserID]fakeCount{carol: {2, 7}, alice: {0, 8}, bob: {1, 9}}
 
 	out, err := f.listConversations(as(bob), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantEvents(t, f.events, "FindSession", "ListByParticipant", "FindByID", "FindByID")
+	wantEvents(t, f.events, "FindSession", "ListByParticipant", "FindByID", "CountOf", "FindByID", "CountOf")
 	if f.store.listedUser != bob || f.store.listedAfter != nil || f.store.listedLimit != 50 {
 		t.Fatalf("一覧の求め方が違う: user=%s after=%v limit=%d", f.store.listedUser, f.store.listedAfter, f.store.listedLimit)
 	}
 	want := []inport.ListedConversationOutput{
-		{ConversationID: convBobCarol, Partner: inport.ProfileOutput{ID: string(carol), Handle: "carol", DisplayName: "表示名 carol"}, LastSentAt: listedNewer},
-		{ConversationID: convAliceBob, Partner: inport.ProfileOutput{ID: string(alice), Handle: "alice", DisplayName: name.String()}, LastSentAt: listedOlder},
+		{ConversationID: convBobCarol, Partner: inport.ProfileOutput{ID: string(carol), Handle: "carol", DisplayName: "表示名 carol"}, PartnerPresence: inport.PresenceOutput{Online: true, Revision: 7}, LastSentAt: listedNewer},
+		{ConversationID: convAliceBob, Partner: inport.ProfileOutput{ID: string(alice), Handle: "alice", DisplayName: name.String()}, PartnerPresence: inport.PresenceOutput{Online: false, Revision: 8}, LastSentAt: listedOlder},
 	}
 	if !slices.Equal(out.Conversations, want) {
 		t.Errorf("got %+v, want %+v", out.Conversations, want)

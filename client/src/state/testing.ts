@@ -10,6 +10,7 @@ import type {
   History,
   ListedConversation,
   Message,
+  PresenceValue,
   Profile,
   ProfilePatch,
   Registration,
@@ -253,9 +254,14 @@ export function message(position: number, overrides: Partial<Message> = {}): Mes
   };
 }
 
-// delivery は、届いた内容を作る。参加者は、断りがなければ、Alice と Bob である。
+// delivery は、届いたメッセージの、配信の内容を作る。参加者は、断りがなければ、Alice と Bob である。
 export function delivery(item: Message, participantIds: readonly [string, string] = [alice.id, bob.id]): Delivery {
-  return { participantIds, message: item };
+  return { kind: 'message', participantIds, message: item };
+}
+
+// presenceChange は、user のプレゼンスの変化の、配信の内容を作る。revision は、順を示す値である。
+export function presenceChange(user: Profile, online: boolean, revision: number): Delivery {
+  return { kind: 'presence', userId: user.id, presence: { online, revision } };
 }
 
 // at は、テストの中で比べる日時を作る。n が大きいほど、新しい。
@@ -263,9 +269,13 @@ export function at(n: number): string {
   return new Date(Date.UTC(2026, 11, 27, 0, 0, 0, n)).toISOString();
 }
 
-// listed は、会話の一覧の1件を作る。会話は、相手によって決まる。
-export function listed(partner: Profile, n: number): ListedConversation {
-  return { conversationId: `conv-alice-${partner.handle}`, partner, lastSentAt: at(n) };
+// listed は、応答が示す、会話の一覧の1件を作る。会話は、相手によって決まる。相手は、断りがなければ、オフラインである。
+export function listed(
+  partner: Profile,
+  n: number,
+  partnerPresence: PresenceValue = { online: false, revision: 0 },
+): ListedConversation {
+  return { conversationId: `conv-alice-${partner.handle}`, partner, partnerPresence, lastSentAt: at(n) };
 }
 
 // settle は、約束の続きを、進める。時計は、進めない。

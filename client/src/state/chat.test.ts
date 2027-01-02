@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createChat, type Chat, type ConversationState } from './chat';
+import { createChat, type Chat, type ConversationState, type ListItem } from './chat';
+import type { ShownPresence } from './presence';
 import {
   alice,
   at,
@@ -14,6 +15,7 @@ import {
   message,
   ok,
   OTHER,
+  presenceChange,
   rejected,
   sendIds,
   settle,
@@ -549,6 +551,17 @@ describe('送信(MSG-05、MSG-07、MSG-08)', () => {
     expect(positions()).toEqual([1]);
   });
 
+  it('相手を指定する送信が、頻度の上限で拒否された場合も、しばらく待つことを示し、本文を保つ。会話は、成立していないままである(MSG-21)', async () => {
+    await openEmpty();
+    chat.setDraft('本文');
+    chat.send();
+    expect(last(transport.sends).target).toEqual({ partner: bob.handle, partnerId: bob.id });
+    last(transport.sends).response.reply(rejected('rate_limited'));
+    await settle();
+    expect(conversation()).toMatchObject({ sending: false, draft: '本文', sendNotice: 'tryLater', messages: [] });
+    expect(transport.histories).toHaveLength(0);
+  });
+
   it('完了しなかった送信を、本文を変えずに送り直すときは、同じ送信の識別子を添える(CMN-07、CMN-09)', async () => {
     await openEstablished();
     chat.setDraft('本文');
@@ -728,6 +741,11 @@ function listedIds(): string[] {
   return chat.getState().list.conversations.map((item) => item.conversationId);
 }
 
+// 一覧に示される1件。listed の、画面に示す形である。
+function row(partner: Profile, n: number, presence: ShownPresence = 'offline'): ListItem {
+  return { conversationId: `conv-alice-${partner.handle}`, partner, presence, lastSentAt: at(n) };
+}
+
 // 一覧の、最初の取得が、完了した状態にする。
 async function loadList(conversations: ListedConversation[], next: string | null = null): Promise<void> {
   chat.loadList();
@@ -761,9 +779,9 @@ describe('会話の一覧の取得(CNV-08)', () => {
     expect(last(transport.lists).after).toBeNull();
     expect(chat.getState().list).toMatchObject({ loading: true, hasMore: null });
 
-    const conversations = [listed(carol, 2), listed(bob, 1)];
-    last(transport.lists).response.reply(ok({ conversations, next: null }));
+    last(transport.lists).response.reply(ok({ conversations: [listed(carol, 2), listed(bob, 1)], next: null }));
     await settle();
+    const conversations = [row(carol, 2), row(bob, 1)];
     expect(chat.getState().list).toEqual({ conversations, loading: false, hasMore: false, failed: false });
   });
 
@@ -831,7 +849,7 @@ describe('一覧への、即時の反映(CNV-10、CNV-13、MSG-14)', () => {
     last(transport.histories).response.reply(ok({ messages: [], hasMore: false }));
     await settle();
     arrive(bob, 3);
-    expect(chat.getState().list.conversations).toEqual([listed(bob, 3), listed(carol, 2)]);
+    expect(chat.getState().list.conversations).toEqual([row(bob, 3), row(carol, 2)]);
     expect(positions()).toEqual([]);
 
     // 開いている会話も、移す。
@@ -847,7 +865,7 @@ describe('一覧への、即時の反映(CNV-10、CNV-13、MSG-14)', () => {
     arrive(bob, 4);
     expect(listedIds()).toEqual([OTHER, CONV, DAVE]);
     arrive(carol, 2);
-    expect(chat.getState().list.conversations).toEqual([listed(carol, 5), listed(bob, 4), listed(dave, 3)]);
+    expect(chat.getState().list.conversations).toEqual([row(carol, 5), row(bob, 4), row(dave, 3)]);
   });
 
   it('送信の完了で、移す。応答を待つ間に、別の会話を開いた場合も、同じである', async () => {
@@ -860,7 +878,7 @@ describe('一覧への、即時の反映(CNV-10、CNV-13、MSG-14)', () => {
     chat.openListed(OTHER);
     last(transport.sends).response.reply(ok(message(1, { senderId: alice.id, sentAt: at(3) })));
     await settle();
-    expect(chat.getState().list.conversations).toEqual([listed(bob, 3), listed(carol, 2)]);
+    expect(chat.getState().list.conversations).toEqual([row(bob, 3), row(carol, 2)]);
     expect(conversation()).toMatchObject({ partner: carol, messages: [] });
   });
 
@@ -891,7 +909,7 @@ describe('一覧への、即時の反映(CNV-10、CNV-13、MSG-14)', () => {
     // 応答は、後のメッセージが保管される前の姿である。
     last(transport.listed).response.reply(ok(listed(bob, 2)));
     await settle();
-    expect(chat.getState().list.conversations).toEqual([listed(bob, 4), listed(carol, 3)]);
+    expect(chat.getState().list.conversations).toEqual([row(bob, 4), row(carol, 3)]);
 
     // 加わった後は、求めない。
     arrive(bob, 5);
@@ -906,7 +924,7 @@ describe('一覧への、即時の反映(CNV-10、CNV-13、MSG-14)', () => {
     chat.loadMoreList();
     last(transport.lists).response.reply(ok({ conversations: [listed(bob, 1), listed(dave, 0)], next: null }));
     await settle();
-    expect(chat.getState().list.conversations).toEqual([listed(bob, 4), listed(carol, 3), listed(dave, 0)]);
+    expect(chat.getState().list.conversations).toEqual([row(bob, 4), row(carol, 3), row(dave, 0)]);
   });
 
   it.each(['一覧', '1件分'])('一覧の応答を待つ間に届いた会話を、1回だけ、新しい日時で示す(%s の応答が先)', async (first) => {
@@ -923,7 +941,7 @@ describe('一覧への、即時の反映(CNV-10、CNV-13、MSG-14)', () => {
     else last(transport.lists).response.reply(page);
     await settle();
     expect(chat.getState().list).toEqual({
-      conversations: [listed(bob, 4), listed(carol, 3)],
+      conversations: [row(bob, 4), row(carol, 3)],
       loading: false,
       hasMore: false,
       failed: false,
@@ -1005,7 +1023,7 @@ describe('一覧を取得できなかった場合(CNV-12)', () => {
     expect(transport.listed).toHaveLength(2);
     last(transport.listed).response.reply(ok(listed(bob, 4)));
     await settle();
-    expect(chat.getState().list).toMatchObject({ conversations: [listed(bob, 4), listed(carol, 1)], failed: false });
+    expect(chat.getState().list).toMatchObject({ conversations: [row(bob, 4), row(carol, 1)], failed: false });
   });
 
   it('1件分の取得が、完了しなかった会話を、一覧の応答が示すと、届いた日時で加え、表示を除く', async () => {
@@ -1018,7 +1036,7 @@ describe('一覧を取得できなかった場合(CNV-12)', () => {
     // 一覧の応答は、届いたメッセージが保管される前の姿である。
     last(transport.lists).response.reply(ok({ conversations: [listed(carol, 2), listed(bob, 1)], next: null }));
     await settle();
-    expect(chat.getState().list).toMatchObject({ conversations: [listed(bob, 3), listed(carol, 2)], failed: false });
+    expect(chat.getState().list).toMatchObject({ conversations: [row(bob, 3), row(carol, 2)], failed: false });
 
     // やり直すものは、ない。
     chat.retryList();
@@ -1040,7 +1058,7 @@ describe('一覧を取得できなかった場合(CNV-12)', () => {
     last(transport.lists).response.reply(ok({ conversations: [listed(carol, 1)], next: null }));
     transport.listed[2]?.response.reply(ok(listed(bob, 3)));
     await settle();
-    expect(chat.getState().list).toMatchObject({ conversations: [listed(bob, 3), listed(carol, 2)], failed: true });
+    expect(chat.getState().list).toMatchObject({ conversations: [row(bob, 3), row(carol, 2)], failed: true });
 
     last(transport.listed).response.reply(ok(listed(carol, 2)));
     await settle();
@@ -1108,6 +1126,110 @@ describe('相手のプロフィール(AUTH-44)', () => {
     last(transport.lists).response.reply(ok({ conversations: [listed(bob, 1)], next: null }));
     await settle();
     expect(shown()).toEqual([bob, bob]);
+  });
+});
+
+// Bob のプレゼンス。一覧と、開いている会話に、示されるもの。どちらかに、Bob との会話がない場合は、undefined である。
+function shownPresences(): (ShownPresence | undefined)[] {
+  const { list, conversation: open } = chat.getState();
+  const inList = list.conversations.find(({ partner }) => partner.id === bob.id);
+  return [inList?.presence, open?.partner.id === bob.id ? open.presence : undefined];
+}
+
+describe('相手のプレゼンス(PRES-05)', () => {
+  it('取得した値と、届いた変化を、一覧と、開いている会話に、同じ値で示す', async () => {
+    await loadList([listed(bob, 2, { online: true, revision: 3 }), listed(carol, 1, { online: false, revision: 3 })]);
+    chat.openListed(CONV);
+    expect(shownPresences()).toEqual(['online', 'online']);
+
+    chat.receive(presenceChange(bob, false, 4));
+    expect(shownPresences()).toEqual(['offline', 'offline']);
+    chat.receive(presenceChange(carol, true, 5));
+    expect(shownPresences()).toEqual(['offline', 'offline']);
+    expect(chat.getState().list.conversations).toEqual([row(bob, 2, 'offline'), row(carol, 1, 'online')]);
+  });
+
+  it('変化が届いても、一覧の並びと、開いている会話を変えず、何も求めない', async () => {
+    await loadList([listed(carol, 2), listed(bob, 1)]);
+    await openEstablished();
+    const before = chat.getState();
+    chat.receive(presenceChange(bob, true, 1));
+    expect(chat.getState()).toEqual({
+      ...before,
+      list: { ...before.list, conversations: [row(carol, 2), row(bob, 1, 'online')] },
+      conversation: { ...before.conversation, presence: 'online' },
+    });
+    expect([transport.lists, transport.listed, transport.finds, transport.histories].map((sent) => sent.length)).toEqual(
+      [1, 0, 1, 1],
+    );
+  });
+
+  it.each([
+    ['一覧の応答より新しい変化が、先に届く', 5, 'online'],
+    ['一覧の応答より古い変化が、先に届く', 3, 'offline'],
+  ])('%s場合は、順を示す値が、大きいほうを示す', async (_label, revision, expected) => {
+    chat.loadList();
+    chat.receive(presenceChange(bob, true, revision));
+    last(transport.lists).response.reply(
+      ok({ conversations: [listed(bob, 1, { online: false, revision: 4 })], next: null }),
+    );
+    await settle();
+    expect(shownPresences()).toEqual([expected, undefined]);
+  });
+
+  it('続く変化が、逆の順で届いた場合は、後に定めたプレゼンスを示す', async () => {
+    await loadList([listed(bob, 1, { online: true, revision: 1 })]);
+    chat.receive(presenceChange(bob, true, 3));
+    chat.receive(presenceChange(bob, false, 2));
+    expect(shownPresences()).toEqual(['online', undefined]);
+  });
+
+  it('1件分の応答が示した値も、同じ規則で合わせる', async () => {
+    await openEstablished();
+    arrive(bob, 2);
+    chat.receive(presenceChange(bob, true, 5));
+    last(transport.listed).response.reply(ok(listed(bob, 2, { online: false, revision: 4 })));
+    await settle();
+    expect(shownPresences()).toEqual(['online', 'online']);
+  });
+
+  it('一覧に取得していない会話の相手は、変化が届いた時から示す', async () => {
+    await openEstablished();
+    expect(shownPresences()).toEqual([undefined, null]);
+    chat.receive(presenceChange(bob, true, 1));
+    expect(shownPresences()).toEqual([undefined, 'online']);
+  });
+
+  it('会話を開く前に届いた、一覧にない相手の変化も、持つ', async () => {
+    chat.receive(presenceChange(bob, true, 1));
+    await openEstablished();
+    expect(shownPresences()).toEqual([undefined, 'online']);
+  });
+
+  it('成立していない会話の相手には、示さない。成立して、一覧に加わると、示す', async () => {
+    await openEmpty();
+    expect(shownPresences()).toEqual([undefined, null]);
+    deliver(message(1, { sentAt: at(1) }));
+    expect(shownPresences()).toEqual([undefined, null]);
+    last(transport.listed).response.reply(ok(listed(bob, 1, { online: true, revision: 1 })));
+    await settle();
+    expect(shownPresences()).toEqual(['online', 'online']);
+  });
+
+  it('成立していない会話を開いている間は、変化を得ていても、示さない', async () => {
+    await openEmpty();
+    chat.receive(presenceChange(bob, true, 1));
+    expect(shownPresences()).toEqual([undefined, null]);
+    deliver(message(1));
+    expect(shownPresences()).toEqual([undefined, 'online']);
+  });
+
+  it('変化が届くと、状態が変わったことを知らせる', async () => {
+    await loadList([listed(bob, 1)]);
+    const seen: (ShownPresence | undefined)[] = [];
+    chat.subscribe(({ list }) => seen.push(list.conversations[0]?.presence));
+    chat.receive(presenceChange(bob, true, 1));
+    expect(seen).toEqual(['online']);
   });
 });
 
@@ -1212,7 +1334,7 @@ describe('復帰の取得(RCN-03、RCN-04)', () => {
     await replyList([listed(bob, 2)], 'next-2');
     chat.commit();
     const replaced = chat.getState().list;
-    expect(replaced).toEqual({ conversations: [listed(bob, 2)], loading: false, hasMore: true, failed: false });
+    expect(replaced).toEqual({ conversations: [row(bob, 2)], loading: false, hasMore: true, failed: false });
 
     old.response.reply(result);
     await settle();
@@ -1324,11 +1446,11 @@ describe('復帰の取得(RCN-03、RCN-04)', () => {
     prepare();
     await replyList([listed(carol, 1)]);
     chat.commit();
-    expect(chat.getState().list).toMatchObject({ conversations: [listed(carol, 1)], failed: false });
+    expect(chat.getState().list).toMatchObject({ conversations: [row(carol, 1)], failed: false });
 
     last(transport.listed).response.reply(ok(listed(bob, 2)));
     await settle();
-    expect(chat.getState().list.conversations).toEqual([listed(bob, 3), listed(carol, 1)]);
+    expect(chat.getState().list.conversations).toEqual([row(bob, 3), row(carol, 1)]);
   });
 
   it.each([
@@ -1373,7 +1495,8 @@ describe('復帰の取得(RCN-03、RCN-04)', () => {
     const opened = conversation();
     chat.commit();
     expect(listedIds()).toEqual([CONV, OTHER]);
-    expect(conversation()).toEqual(opened);
+    // 変わるのは、取得した一覧で得た、相手のプレゼンスだけである(PRES-05)。
+    expect(conversation()).toEqual({ ...opened, presence: 'offline' });
     expect(opened).toMatchObject({ status: 'opening', partner });
 
     // 開いた会話の、履歴の応答は、受け取る。
@@ -1485,14 +1608,14 @@ describe('復帰の取得(RCN-03、RCN-04)', () => {
 
     chat.commit();
     expect(positions()).toEqual([1, 2, 4]);
-    expect(chat.getState().list.conversations).toEqual([listed(bob, 5), listed(carol, 2)]);
+    expect(chat.getState().list.conversations).toEqual([row(bob, 5), row(carol, 2)]);
 
     // 取得の前後に保管されたメッセージの、配信。
     deliver(message(2, { sentAt: at(1) }));
     deliver(message(3, { sentAt: at(4) }));
     deliver(sent);
     expect(positions()).toEqual([1, 2, 3, 4]);
-    expect(chat.getState().list.conversations).toEqual([listed(bob, 5), listed(carol, 2)]);
+    expect(chat.getState().list.conversations).toEqual([row(bob, 5), row(carol, 2)]);
   });
 
   it.each([
@@ -1551,7 +1674,7 @@ describe('復帰の取得(RCN-03、RCN-04)', () => {
     expect(settled).toEqual([true]);
     chat.commit();
     expect(positions()).toEqual([2]);
-    const shown = { conversations: [listed(carol, 2)], loading: false, hasMore: true, failed: true };
+    const shown = { conversations: [row(carol, 2, null)], loading: false, hasMore: true, failed: true };
     expect(chat.getState().list).toEqual(shown);
     old.response.reply(ok({ conversations: [listed(dave, 1)], next: null }));
     await settle();
@@ -1561,7 +1684,7 @@ describe('復帰の取得(RCN-03、RCN-04)', () => {
     expect(last(transport.lists).after).toBeNull();
     await replyList([listed(bob, 3)], 'next-2');
     expect(chat.getState().list).toEqual({
-      conversations: [listed(bob, 3)],
+      conversations: [row(bob, 3)],
       loading: false,
       hasMore: true,
       failed: false,
@@ -1572,6 +1695,55 @@ describe('復帰の取得(RCN-03、RCN-04)', () => {
     expect(last(transport.lists).after).toBe('next-2');
     await replyList([listed(carol, 2)]);
     expect(listedIds()).toEqual([CONV, OTHER]);
+  });
+
+  it('プレゼンスは、替えるまで、切れる前の値を示し続け、替えると、順を示す値が小さくても、取得した値を示す(PRES-05)', async () => {
+    await loadList([listed(bob, 1, { online: true, revision: 90 })]);
+    await openEstablished();
+    prepare();
+    // サーバーの再起動の後は、順を示す値が、始めに戻る。
+    await replyList([listed(bob, 1, { online: false, revision: 2 })]);
+    await replyHistory([message(1)]);
+    expect(shownPresences()).toEqual(['online', 'online']);
+
+    chat.commit();
+    expect(shownPresences()).toEqual(['offline', 'offline']);
+  });
+
+  it.each([
+    ['新しい', 3, 'online'],
+    ['古い', 1, 'offline'],
+  ])('復帰まで持たれた変化が、取得した値より%s場合も、順を示す値で合わせる(PRES-05)', async (_label, revision, expected) => {
+    await loadList([listed(bob, 1, { online: true, revision: 90 })]);
+    prepare();
+    await replyList([listed(bob, 1, { online: false, revision: 2 })]);
+    chat.commit();
+    chat.receive(presenceChange(bob, true, revision));
+    expect(shownPresences()).toEqual([expected, undefined]);
+  });
+
+  it('切れている間に、1件分の取得で得た値も、替える時に捨てる。取得した一覧にない相手には、示さない(PRES-05)', async () => {
+    await openEstablished();
+    arrive(bob, 2);
+    last(transport.listed).response.reply(ok(listed(bob, 2, { online: true, revision: 1 })));
+    await settle();
+    expect(shownPresences()).toEqual(['online', 'online']);
+    prepare();
+    await replyList([listed(carol, 3)], 'next-1');
+    await replyHistory([message(1), message(2)]);
+    chat.commit();
+    expect(shownPresences()).toEqual([undefined, null]);
+  });
+
+  it('一覧の取得が、拒否された場合も、切れる前のプレゼンスを捨てる(PRES-05)', async () => {
+    await loadList([listed(bob, 1, { online: true, revision: 1 })]);
+    await openEstablished();
+    prepare();
+    last(transport.lists).response.reply(rejected('invalid_input'));
+    await replyHistory([message(1)]);
+    expect(settled).toEqual([true]);
+    chat.commit();
+    expect(shownPresences()).toEqual([null, null]);
   });
 
   it('捨てた後は、応答が届いても、知らせず、替えない。得ていた結果も、替えない', async () => {

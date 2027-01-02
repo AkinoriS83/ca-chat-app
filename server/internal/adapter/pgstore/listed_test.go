@@ -10,7 +10,7 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
 )
 
-// 出力ポート MessageStore の、会話の一覧についての約束を確かめる(ADR-0001「決定」)。
+// 出力ポート MessageStore の、会話の一覧と、会話の相手についての約束を確かめる(ADR-0001「決定」)。
 
 // saveAt は、2人の間の会話に、送信の日時を指定して、メッセージを保管し、会話の識別子を返す。
 func saveAt(t *testing.T, s *Store, a, b domain.UserID, sentAt time.Time) domain.ConversationID {
@@ -200,6 +200,38 @@ func TestLastSentAt(t *testing.T) {
 	}
 }
 
+// PRES-04: 会話を共有する利用者を、利用者が、2人のうちの、先の側でも、後の側でも、1度ずつ返す。
+// 会話を共有しない利用者と、本人は、含まない。
+func TestPartnersOf(t *testing.T) {
+	s := openTestStore(t)
+	user, low, high, stranger := newUser(t, "m"), newUser(t, "a"), newUser(t, "z"), newUser(t, "b")
+	wantPartners := func(of domain.UserID, want ...domain.UserID) {
+		t.Helper()
+		got, err := s.PartnersOf(ctx, of)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s の相手が違う: got %v, want %v", of, got, want)
+		}
+	}
+	wantPartners(user)
+
+	saveAt(t, s, user, low, baseTime)
+	saveAt(t, s, user, high, baseTime)
+	// 2件目からのメッセージと、相手からのメッセージで、相手は、重ならない。
+	saveAt(t, s, user, low, baseTime.Add(time.Second))
+	saveAt(t, s, low, user, baseTime.Add(2*time.Second))
+	// 利用者が参加しない会話の相手は、含まれない。
+	saveAt(t, s, low, stranger, baseTime)
+
+	wantPartners(user, low, high)
+	wantPartners(low, user, stranger)
+	wantPartners(high, user)
+}
+
 // CMN-04: 処理の失敗のエラーの文面に、入力の値を含めない。
 func TestListErrorsDoNotContainInput(t *testing.T) {
 	s := openTestStore(t)
@@ -210,7 +242,8 @@ func TestListErrorsDoNotContainInput(t *testing.T) {
 	_, _, first := s.ListByParticipant(ctx, user, nil, 50)
 	_, _, next := s.ListByParticipant(ctx, user, &domain.ListPosition{LastSentAt: baseTime, ID: id}, 50)
 	_, _, last := s.LastSentAt(ctx, id)
-	for i, err := range []error{first, next, last} {
+	_, partners := s.PartnersOf(ctx, user)
+	for i, err := range []error{first, next, last, partners} {
 		if err == nil {
 			t.Fatalf("%d 番目が、失敗しなかった", i)
 		}

@@ -17,6 +17,7 @@ type ListConversations struct {
 	sessions outport.Sessions
 	accounts outport.Accounts
 	store    outport.MessageStore
+	delivery outport.Delivery
 	log      outport.EventLog
 	now      func() time.Time
 }
@@ -24,8 +25,8 @@ type ListConversations struct {
 var _ inport.ListConversations = (*ListConversations)(nil)
 
 // NewListConversations は、ListConversations を作る。now は、現在の時刻を返す関数である。
-func NewListConversations(sessions outport.Sessions, accounts outport.Accounts, store outport.MessageStore, log outport.EventLog, now func() time.Time) *ListConversations {
-	return &ListConversations{sessions: sessions, accounts: accounts, store: store, log: log, now: now}
+func NewListConversations(sessions outport.Sessions, accounts outport.Accounts, store outport.MessageStore, delivery outport.Delivery, log outport.EventLog, now func() time.Time) *ListConversations {
+	return &ListConversations{sessions: sessions, accounts: accounts, store: store, delivery: delivery, log: log, now: now}
 }
 
 // Execute は、要求を行った利用者の会話を、最後の送信の日時が新しい順に返す。会話がないことは、拒否ではない。
@@ -51,7 +52,7 @@ func (u *ListConversations) Execute(ctx context.Context, in inport.ListConversat
 	}
 	out := inport.ListConversationsOutput{Conversations: make([]inport.ListedConversationOutput, 0, len(listed))}
 	for _, one := range listed {
-		described, err := describeListed(ctx, u.accounts, op, one)
+		described, err := describeListed(ctx, u.accounts, u.delivery, op, one)
 		if err != nil {
 			return inport.ListConversationsOutput{}, err
 		}

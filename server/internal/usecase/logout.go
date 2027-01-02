@@ -8,9 +8,10 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/outport"
 )
 
-// Logout は、ログアウトする(AUTH-25)。inport.Logout を実装する。
+// Logout は、ログアウトし、プレゼンスの変化を届ける(AUTH-25、PRES-04)。inport.Logout を実装する。
 type Logout struct {
 	sessions outport.Sessions
+	store    outport.MessageStore
 	delivery outport.Delivery
 	log      outport.EventLog
 	now      func() time.Time
@@ -19,8 +20,8 @@ type Logout struct {
 var _ inport.Logout = (*Logout)(nil)
 
 // NewLogout は、Logout を作る。now は、現在の時刻を返す関数である。
-func NewLogout(sessions outport.Sessions, delivery outport.Delivery, log outport.EventLog, now func() time.Time) *Logout {
-	return &Logout{sessions: sessions, delivery: delivery, log: log, now: now}
+func NewLogout(sessions outport.Sessions, store outport.MessageStore, delivery outport.Delivery, log outport.EventLog, now func() time.Time) *Logout {
+	return &Logout{sessions: sessions, store: store, delivery: delivery, log: log, now: now}
 }
 
 // Execute は、伴うログイン状態だけを、無効にする。口を終わらせるのは、無効にした後である(ADR-0011)。
@@ -34,6 +35,6 @@ func (u *Logout) Execute(ctx context.Context, in inport.LogoutInput) error {
 	if err := u.sessions.DeleteSession(ctx, session.ID); err != nil {
 		return op.fail("ログイン状態を無効にできなかった", err)
 	}
-	u.delivery.Terminate(session.ID)
+	terminateSession(ctx, u.store, u.delivery, op, session.User, session.ID)
 	return nil
 }

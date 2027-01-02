@@ -21,11 +21,31 @@ export interface Message {
   body: string;
 }
 
-// Delivery は、配信で届く内容(MSG-13)。
-export interface Delivery {
+// PresenceValue は、システムが定めた、利用者のプレゼンス(PRES-04)。
+export interface PresenceValue {
+  online: boolean;
+  // revision は、順を示す値。同じ利用者について、大きいほど、新しい。
+  revision: number;
+}
+
+// Delivery は、配信で届く内容。メッセージか、プレゼンスの変化の、どちらかである。
+export type Delivery = MessageDelivery | PresenceDelivery;
+
+// MessageDelivery は、届いたメッセージ(MSG-13)。
+export interface MessageDelivery {
+  kind: 'message';
   // participantIds は、会話の参加者の2人の、利用者を識別する値。順は、定まらない。
   participantIds: readonly [string, string];
   message: Message;
+}
+
+// PresenceDelivery は、届いた、プレゼンスの変化(PRES-04)。
+export interface PresenceDelivery {
+  kind: 'presence';
+  // userId は、プレゼンスが変わった利用者を、識別する値。
+  userId: string;
+  // presence は、変わった後のプレゼンス。
+  presence: PresenceValue;
 }
 
 // FieldReason は、登録の完了と、プロフィールの編集の、項目ごとの、拒否の理由(AUTH-16、AUTH-47)。
@@ -56,6 +76,8 @@ export interface FoundConversation {
 export interface ListedConversation {
   conversationId: string;
   partner: Profile;
+  // partnerPresence は、応答を作る時点の、相手のプレゼンス(PRES-04)。
+  partnerPresence: PresenceValue;
   // lastSentAt は、最後の送信の日時。形は、Message の sentAt と、同じである。
   lastSentAt: string;
 }

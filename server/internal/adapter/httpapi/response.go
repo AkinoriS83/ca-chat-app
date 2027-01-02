@@ -80,10 +80,22 @@ type profileJSON struct {
 	DisplayName string `json:"displayName"`
 }
 
-// deliveryJSON は、配信で届ける内容(MSG-13)。
+// deliveryJSON は、配信で届けるメッセージ(MSG-13)。種類を示す項目は、置かない。端末は、内容の項目の名前で見分ける。
 type deliveryJSON struct {
 	ParticipantIDs [2]string   `json:"participantIds"`
 	Message        messageJSON `json:"message"`
+}
+
+// presenceDeliveryJSON は、配信で届ける、プレゼンスの変化(PRES-04)。
+type presenceDeliveryJSON struct {
+	Presence userPresenceJSON `json:"presence"`
+}
+
+// userPresenceJSON は、プレゼンスが変わった利用者と、変わった後のプレゼンス。revision は、順を示す値である。
+type userPresenceJSON struct {
+	UserID   string `json:"userId"`
+	Online   bool   `json:"online"`
+	Revision uint64 `json:"revision"`
 }
 
 // heartbeatJSON は、配信の接続が、通じていることを示す合図(ADR-0018)。利用者の情報を、含めない。
@@ -95,11 +107,18 @@ type historyJSON struct {
 	HasMore  bool          `json:"hasMore"`
 }
 
+// presenceJSON は、相手のプレゼンス(PRES-04)。revision は、順を示す値である。
+type presenceJSON struct {
+	Online   bool   `json:"online"`
+	Revision uint64 `json:"revision"`
+}
+
 // listedConversationJSON は、会話の一覧の1件。一覧と、1件分の応答で、同じ形を使う(CNV-08、CNV-13)。
 type listedConversationJSON struct {
-	ConversationID string      `json:"conversationId"`
-	Partner        profileJSON `json:"partner"`
-	LastSentAt     string      `json:"lastSentAt"`
+	ConversationID  string       `json:"conversationId"`
+	Partner         profileJSON  `json:"partner"`
+	PartnerPresence presenceJSON `json:"partnerPresence"`
+	LastSentAt      string       `json:"lastSentAt"`
 }
 
 // conversationListJSON は、会話の一覧の応答。続きが残っていない場合は、next が null になる。
@@ -110,6 +129,10 @@ type conversationListJSON struct {
 
 func toProfileJSON(out inport.ProfileOutput) profileJSON {
 	return profileJSON{ID: out.ID, Handle: out.Handle, DisplayName: out.DisplayName}
+}
+
+func toPresenceJSON(out inport.PresenceOutput) presenceJSON {
+	return presenceJSON{Online: out.Online, Revision: out.Revision}
 }
 
 func toMessageJSON(out inport.MessageOutput) messageJSON {
@@ -124,9 +147,10 @@ func toMessageJSON(out inport.MessageOutput) messageJSON {
 
 func toListedConversationJSON(out inport.ListedConversationOutput) listedConversationJSON {
 	return listedConversationJSON{
-		ConversationID: out.ConversationID,
-		Partner:        toProfileJSON(out.Partner),
-		LastSentAt:     formatSentAt(out.LastSentAt),
+		ConversationID:  out.ConversationID,
+		Partner:         toProfileJSON(out.Partner),
+		PartnerPresence: toPresenceJSON(out.PartnerPresence),
+		LastSentAt:      formatSentAt(out.LastSentAt),
 	}
 }
 

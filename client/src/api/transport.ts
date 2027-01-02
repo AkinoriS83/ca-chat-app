@@ -10,6 +10,9 @@ import type {
   History,
   ListedConversation,
   Message,
+  MessageDelivery,
+  PresenceDelivery,
+  PresenceValue,
   Profile,
   ProfileErrors,
   ProfilePatch,
@@ -72,12 +75,22 @@ function parseConversation(value: unknown): FoundConversation | undefined {
   return { partner, conversationId };
 }
 
+function parsePresence(value: unknown): PresenceValue | undefined {
+  if (!isRecord(value)) return undefined;
+  const { online, revision } = value;
+  if (typeof online !== 'boolean') return undefined;
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision)) return undefined;
+  return { online, revision };
+}
+
 function parseListedConversation(value: unknown): ListedConversation | undefined {
   if (!isRecord(value)) return undefined;
   const partner = parseProfile(value.partner);
+  const partnerPresence = parsePresence(value.partnerPresence);
   const { conversationId, lastSentAt } = value;
-  if (partner === undefined || typeof conversationId !== 'string' || !isDateTime(lastSentAt)) return undefined;
-  return { conversationId, partner, lastSentAt };
+  if (partner === undefined || partnerPresence === undefined) return undefined;
+  if (typeof conversationId !== 'string' || !isDateTime(lastSentAt)) return undefined;
+  return { conversationId, partner, partnerPresence, lastSentAt };
 }
 
 function parseConversationList(value: unknown): ConversationList | undefined {
@@ -88,13 +101,26 @@ function parseConversationList(value: unknown): ConversationList | undefined {
   return { conversations, next };
 }
 
-function parseDelivery(value: unknown): Delivery | undefined {
+function parseMessageDelivery(value: unknown): MessageDelivery | undefined {
   if (!isRecord(value) || !Array.isArray(value.participantIds)) return undefined;
   const [first, second, ...rest]: unknown[] = value.participantIds;
   const message = parseMessage(value.message);
   if (typeof first !== 'string' || typeof second !== 'string' || rest.length > 0) return undefined;
   if (message === undefined) return undefined;
-  return { participantIds: [first, second], message };
+  return { kind: 'message', participantIds: [first, second], message };
+}
+
+function parsePresenceDelivery(value: unknown): PresenceDelivery | undefined {
+  if (!isRecord(value) || !isRecord(value.presence)) return undefined;
+  const { userId } = value.presence;
+  const presence = parsePresence(value.presence);
+  if (typeof userId !== 'string' || presence === undefined) return undefined;
+  return { kind: 'presence', userId, presence };
+}
+
+// parseDelivery は、配信で届く内容を読む。種類を示す項目はなく、どの形に読めるかで、見分ける。
+function parseDelivery(value: unknown): Delivery | undefined {
+  return parseMessageDelivery(value) ?? parsePresenceDelivery(value);
 }
 
 // parseEmpty は、示すもののない、成功の応答を読む。

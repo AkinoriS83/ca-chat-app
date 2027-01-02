@@ -15,7 +15,7 @@ import (
 )
 
 func (f *fixture) changeSecret(caller inport.Caller, current, next *string) error {
-	return NewChangeSecret(f.accounts, f.sessions, f.hasher, f.limiter, f.delivery, f.log, f.clock).
+	return NewChangeSecret(f.accounts, f.sessions, f.store, f.hasher, f.limiter, f.delivery, f.log, f.clock).
 		Execute(context.Background(), inport.ChangeSecretInput{Caller: caller, Current: current, New: next})
 }
 
@@ -176,7 +176,7 @@ func TestConcurrentChangeAttempts(t *testing.T) {
 	f := newFixture(t)
 	const n = 12
 	errs := make([]error, n)
-	change := NewChangeSecret(f.accounts, f.sessions, f.hasher, f.limiter, f.delivery, f.log, func() time.Time { return f.now })
+	change := NewChangeSecret(f.accounts, f.sessions, f.store, f.hasher, f.limiter, f.delivery, f.log, func() time.Time { return f.now })
 	var wg sync.WaitGroup
 	for i := range n {
 		wg.Go(func() {

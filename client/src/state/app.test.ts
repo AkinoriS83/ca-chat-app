@@ -1079,7 +1079,8 @@ describe('配信の接続が切れた時(RCN-01〜07)', () => {
     await vi.advanceTimersByTimeAsync(20_000);
     expect(home().disconnected).toBe(false);
     expect(transport.sends).toHaveLength(2);
-    expect(chat.getState().conversation).toEqual(failed);
+    // 変わるのは、取得した一覧で得た、相手のプレゼンスだけである(PRES-05)。
+    expect(chat.getState().conversation).toEqual({ ...failed, presence: 'offline' });
   });
 
   it('要求が完了しないことでは、示さない(RCN-01)', async () => {

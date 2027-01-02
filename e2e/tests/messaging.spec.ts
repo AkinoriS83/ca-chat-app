@@ -5,7 +5,8 @@ import { expect, test, type APIRequestContext, type Browser, type Locator, type 
 // 一方は、英語の設定のブラウザで開き、日本語を選んでから、登録を申し込む(LNG-02、LNG-03、LNG-07)。登録の後に、秘密を
 // 再設定して、新しい秘密で、ログインする(AUTH-28、AUTH-30)。もう一方は、ログインの後に、連絡先を変更し、ログアウトして、
 // 新しい連絡先で、ログインする(AUTH-49、AUTH-51)。最初のメッセージで、受け取った側の一覧に、会話が現れ、アプリを
-// 開き直した後に、一覧から、その会話を開く(CNV-09、CNV-10)。
+// 開き直した後に、一覧から、その会話を開く(CNV-09、CNV-10)。最後に、受け取った側が、ログアウトし、ログインし直して、
+// 相手の画面に示されるプレゼンスが、そのたびに変わる(PRES-01、PRES-04、PRES-05)。
 
 interface Person {
   contact: string;
@@ -175,12 +176,21 @@ async function openConversation(page: Page, partner: Person): Promise<void> {
   await expect(conversation.getByText(`@${partner.handle}`, { exact: true })).toBeVisible();
 }
 
-// 会話の一覧が示す、会話を開くボタン(CNV-09)。表示名は、文字として示される(AUTH-27)。
+// 会話の一覧が示す、会話を開くボタン(CNV-09)。表示名は、文字として示される(AUTH-27)。名前の後ろに、プレゼンスが続くため、
+// 名前の先頭の一致で探す。
 function listed(page: Page, partner: Person): Locator {
+  const identity = `${partner.displayName} @${partner.handle}`.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
   return page
     .getByRole('region', { name: '会話の一覧' })
     .getByRole('listitem')
-    .getByRole('button', { name: `${partner.displayName} @${partner.handle}`, exact: true });
+    .getByRole('button', { name: new RegExp(`^${identity}( |$)`) });
+}
+
+// 一覧と、開いている会話の、どちらにも、相手のプレゼンスが、操作をしなくても、示されることを確かめる(PRES-05)。
+async function expectPresence(page: Page, partner: Person, presence: 'オンライン' | 'オフライン'): Promise<void> {
+  const conversation = page.getByRole('region', { name: `${partner.displayName} との会話`, exact: true });
+  await expect(listed(page, partner).getByText(presence, { exact: true })).toBeVisible();
+  await expect(conversation.getByText(presence, { exact: true })).toBeVisible();
 }
 
 function messages(page: Page): Locator {
@@ -254,4 +264,11 @@ test('2つのブラウザで、登録し、ログインし、相手を特定し�
   await bobPage.reload();
   await listed(bobPage, alice).click();
   await expectMessages(bobPage, second);
+
+  // Bob が、ログアウトし、ログインし直す。Alice の画面に示される、Bob のプレゼンスが、そのたびに変わる(PRES-01、PRES-04)。
+  await expectPresence(alicePage, bob, 'オンライン');
+  await logOut(bobPage);
+  await expectPresence(alicePage, bob, 'オフライン');
+  await logIn(bobPage, bobAfterReset);
+  await expectPresence(alicePage, bob, 'オンライン');
 });
