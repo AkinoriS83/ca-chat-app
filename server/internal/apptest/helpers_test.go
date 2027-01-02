@@ -395,12 +395,22 @@ func receive(t *testing.T, conn *websocket.Conn) message {
 	return receiveDelivery(t, conn).Message
 }
 
-// receiveDelivery は、配信の接続から、届いた内容を、1件読む。
-func receiveDelivery(t *testing.T, conn *websocket.Conn) delivery {
-	t.Helper()
+// readStream は、配信の接続から、合図(ADR-0018)のほかの内容を、1件読む。合図は、読み飛ばす。
+func readStream(conn *websocket.Conn) (websocket.MessageType, []byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	typ, data, err := conn.Read(ctx)
+	for {
+		typ, data, err := conn.Read(ctx)
+		if err != nil || string(data) != "{}" {
+			return typ, data, err
+		}
+	}
+}
+
+// receiveDelivery は、配信の接続から、届いた配信を、1件読む。
+func receiveDelivery(t *testing.T, conn *websocket.Conn) delivery {
+	t.Helper()
+	typ, data, err := readStream(conn)
 	if err != nil {
 		t.Fatalf("配信を、受け取れない: %v", err)
 	}
@@ -414,12 +424,10 @@ func receiveDelivery(t *testing.T, conn *websocket.Conn) delivery {
 	return out
 }
 
-// wantSessionEnded は、何も届かずに、ログイン状態の終わりの符号(4001)で、配信の接続が閉じることを確かめる(AUTH-26)。
+// wantSessionEnded は、合図のほかに、何も届かずに、ログイン状態の終わりの符号(4001)で、配信の接続が閉じることを確かめる(AUTH-26)。
 func wantSessionEnded(t *testing.T, conn *websocket.Conn) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, data, err := conn.Read(ctx); err == nil || websocket.CloseStatus(err) != 4001 {
+	if _, data, err := readStream(conn); err == nil || websocket.CloseStatus(err) != 4001 {
 		t.Errorf("符号 4001 で、閉じていない: %v %s", err, data)
 	}
 }

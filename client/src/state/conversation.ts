@@ -1,13 +1,13 @@
 // 開いている会話を扱う、状態と手順(ADR-0002)。履歴(MSG-15)、届いたメッセージ(MSG-14、MSG-19)、送信の識別子と送り直し(MSG-08)、
-// 過去へ遡ること(MSG-17)を担う。
+// 過去へ遡ること(MSG-17)、復帰の取得の結果に替えること(RCN-03)を担う。
 //
 // 相手は、識別する値で指す。プロフィールは、相手ごとに1つだけを、chat.ts が持つためである(AUTH-44)。
 // 会話の一覧(list.ts)を、知らない。
 
 import { mergeMessages } from './messages';
-import { noticeFor, type Ask, type Notice } from './request';
+import { noticeFor, type Ask, type Completed, type Notice, type Outcome } from './request';
 import { createStore } from './store';
-import type { Message, Profile, Transport } from './types';
+import type { History, Message, Profile, Transport } from './types';
 
 // HeldConversation は、開いている会話の状態。
 export interface HeldConversation {
@@ -47,6 +47,12 @@ export interface Conversation {
   loadOlder(): void;
   // 届いたメッセージを扱う(MSG-14)。partnerId は、そのメッセージの会話の、相手である。自分の会話でない場合は、null である。
   receive(partnerId: string | null, message: Message): void;
+  // 開いている会話の履歴を、取得し直したものに替える(RCN-03)。id は、その会話の識別子である。世代は、進めない。
+  // 送信の状態と、入力中の本文は、保つ。応答を待っている履歴の応答は、捨てる。加えると、替えた後の履歴との間が、欠けるためである。
+  replace(id: string, outcome: Completed<History>): void;
+  // 開いている、成立していない会話が、id の会話として成立していたと分かった時に、識別子を採り、履歴を求める(RCN-03)。
+  // 世代は、進めない。成立している会話を開いている場合は、何もしない。
+  establish(id: string): void;
   // 持っている情報を、捨てる(AUTH-26)。
   close(): void;
 }
@@ -74,6 +80,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
   held.subscribe(onChange);
   // retry は、完了しなかった送信の、本文と、送信の識別子。
   let retry: { body: string; sendId: string } | null = null;
+  // historyRound は、履歴の要求の回。会話を開いたまま、応答を待っている要求の結果を、捨てる時に、進める。
+  let historyRound = 0;
 
   function update(patch: Partial<HeldConversation>): void {
     const conversation = held.get();
@@ -87,6 +95,15 @@ export function createConversation(deps: ConversationDeps): Conversation {
   // isCurrent は、generation の会話が、開いたままかを返す。
   function isCurrent(generation: number): boolean {
     return held.get()?.generation === generation;
+  }
+
+  // askHistory は、開いている会話の履歴を求める。別の会話を開いた後と、履歴を替えた後に届いた結果は、捨てる。
+  function askHistory(id: string, before: number | null, handle: (outcome: Outcome<History>) => void): void {
+    const generation = held.get()?.generation ?? 0;
+    const round = historyRound;
+    ask(transport.readHistory(id, before), (outcome) => {
+      if (isCurrent(generation) && round === historyRound) handle(outcome);
+    });
   }
 
   function open(partnerId: string, id: string | null): void {
@@ -112,9 +129,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
 
   // readLatest は、最新のメッセージからの履歴を求める(MSG-15)。
   function readLatest(id: string, origin: Origin): void {
-    const generation = held.get()?.generation ?? 0;
-    ask(transport.readHistory(id, null), (outcome) => {
-      if (!isCurrent(generation)) return;
+    askHistory(id, null, (outcome) => {
       if (outcome.kind !== 'ok') {
         if (origin === 'open') update({ status: 'failed', notice: noticeFor('history', outcome) });
         // 利用者の操作でない要求は、符号に依らず、取得できなかったことを示す。
@@ -195,10 +210,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
     const oldest = conversation.messages[0];
     if (oldest === undefined) return;
 
-    const { generation, conversationId } = conversation;
     update({ loadingOlder: true, notice: null });
-    ask(transport.readHistory(conversationId, oldest.position), (outcome) => {
-      if (!isCurrent(generation)) return;
+    askHistory(conversation.conversationId, oldest.position, (outcome) => {
       if (outcome.kind !== 'ok') {
         update({ loadingOlder: false, notice: noticeFor('history', outcome) });
         return;
@@ -211,6 +224,23 @@ export function createConversation(deps: ConversationDeps): Conversation {
     });
   }
 
+  function replace(id: string, outcome: Completed<History>): void {
+    historyRound += 1;
+    // 履歴の取得が、完了しなかったことの表示は、やめる。
+    const replaced = { conversationId: id, loadingOlder: false, historyLost: false };
+    if (outcome.kind !== 'ok') {
+      // 会話を開く操作が、拒否された場合と、同じ状態にする(MSG-16)。
+      update({ ...replaced, status: 'failed', messages: [], hasMore: null, notice: noticeFor('history', outcome) });
+      return;
+    }
+    const { messages, hasMore } = outcome.value;
+    // 取得したのは、その時点の、最も新しいメッセージである。それより後の順序は、取得より後に保管され、既に示したもの(送信を
+    // 完了したメッセージなど)であるため、残す。
+    const latest = Math.max(...messages.map((message) => message.position));
+    const newer = (held.get()?.messages ?? []).filter((message) => message.position > latest);
+    update({ ...replaced, status: 'open', messages: mergeMessages(messages, newer), hasMore, notice: null });
+  }
+
   return {
     get: held.get,
     open,
@@ -218,6 +248,10 @@ export function createConversation(deps: ConversationDeps): Conversation {
     send,
     loadOlder,
     receive,
+    replace,
+    establish(id) {
+      if (held.get()?.conversationId === null) adopt(id);
+    },
     close() {
       retry = null;
       held.close(null);

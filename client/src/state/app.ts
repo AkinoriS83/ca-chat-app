@@ -2,16 +2,17 @@
 //
 // 示す画面の種類(screens.ts)を、状態として持ち、アプリを開く手順(AUTH-23)、登録(AUTH-08、AUTH-11)、ログイン(AUTH-19)、
 // 秘密の再設定(AUTH-28、AUTH-30)、連絡先の確認の完了(AUTH-51)、ログアウト(AUTH-25)、ログイン状態が無効になった時の扱い
-// (AUTH-26)を担う。会話は、chat.ts が、ログイン済みの画面の、秘密の変更、プロフィールの編集、連絡先の変更の申し込みは、
-// account.ts が扱う。
+// (AUTH-26)を担う。会話は、chat.ts が、配信の接続と、切れた後の復帰(RCN-01〜06)は、connection.ts が、ログイン済みの画面の、
+// 秘密の変更、プロフィールの編集、連絡先の変更の申し込みは、account.ts が扱い、ここで、つなぐ。
 
 import { createAccount } from './account';
 import { createChat } from './chat';
+import { createConnection, type Connection } from './connection';
 import type { Language } from './language';
 import { isLoginRequired, noticeFor, withTimeout } from './request';
 import type { ApplicationScreen, LoginForm, Purpose, RegisterScreen, Screen, SignInScreen } from './screens';
 import { createStore } from './store';
-import type { Profile, Registration, Stream, Transport } from './types';
+import type { Profile, Registration, Transport } from './types';
 
 export interface App {
   getScreen(): Screen;
@@ -62,8 +63,8 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
 
   // generation は、画面の世代。画面を離れるたびに進め、前の画面で送った要求の結果を、捨てる。
   let generation = 0;
-  // stream は、開こうとしている、または、開いている、配信の接続。
-  let stream: Stream | null = null;
+  // connection は、ログイン済みの画面の(示す前を含む)、配信の接続。
+  let connection: Connection | null = null;
   // credential は、案内の行き先が運んだ資格(登録を続ける画面では、確認のためのもの、再設定を続ける画面では、再設定のためのもの、
   // 確認を完了する画面では、変更のためのもの)。画面を離れると、捨てる。保存領域に置かず、記録に出さない(ADR-0012)。
   let credential: string | null = null;
@@ -84,8 +85,8 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
   // leave は、今の画面を離れる。配信の接続を閉じ、前の画面の情報を捨てて、新しい世代を返す。
   function leave(): number {
     generation += 1;
-    stream?.close();
-    stream = null;
+    connection?.close();
+    connection = null;
     credential = null;
     sessionEnded = false;
     if (screen.kind === 'home') {
@@ -151,17 +152,18 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
         if (gen === generation && screen.kind === 'home') show({ ...screen, me: changed });
       },
     });
-    const opening = transport.openStream(
-      (delivery) => {
-        if (gen === generation) chat.receive(delivery);
+    // 画面を離れる時に閉じるため、離れた後に、呼ばれることはない。
+    connection = createConnection({
+      transport,
+      meId: me.id,
+      recovery: chat,
+      onChange: (disconnected) => {
+        if (screen.kind === 'home') show({ ...screen, disconnected });
       },
-      onLoginRequired,
-    );
-    stream = opening;
-    void withTimeout(opening.opened).then((outcome) => {
-      if (gen !== generation) return;
-      if (outcome.kind !== 'ok') {
-        // 成り立たなかった接続は、閉じる。表示の後に成り立った接続を、残さないためである。
+      onSessionEnded: endSession,
+    });
+    connection.start((opened) => {
+      if (!opened) {
         leave();
         show({ kind: 'incomplete' });
         return;
@@ -176,6 +178,7 @@ export function createApp({ transport, newSendId, language }: AppDeps): App {
         me,
         chat,
         account,
+        disconnected: false,
         contactChanged,
         loggingOut: false,
         notice: null,

@@ -78,6 +78,8 @@ export interface HomeScreen {
   me: Profile;
   chat: Chat;
   account: Account;
+  // disconnected は、配信の接続が切れていることを、示すか(RCN-01)。復帰を終えるまで、true である。
+  disconnected: boolean;
   // contactChanged は、連絡先を変更したことを示す(AUTH-51)。確認を完了した後に、初めて示す画面でだけ、true である。
   contactChanged: boolean;
   // loggingOut は、ログアウトの応答を待つ間、true である。

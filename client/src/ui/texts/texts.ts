@@ -67,6 +67,8 @@ export interface Texts {
   contactChanged: string;
   // replacementSecret は、再設定と変更での、新しい秘密の、入力の名前。
   replacementSecret: string;
+  // disconnected は、配信の接続が切れていること(RCN-01)。
+  disconnected: string;
   // accountHeading は、ログインしている利用者の部分の見出し。
   accountHeading: string;
   // openEdit は、編集を選ぶ操作。

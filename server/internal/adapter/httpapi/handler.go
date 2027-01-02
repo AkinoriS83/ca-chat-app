@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/AkinoriS83/ca-chat-app/server/internal/inport"
 )
@@ -50,6 +51,8 @@ type Handler struct {
 	cfg  Config
 	log  *slog.Logger
 	root http.Handler
+	// heartbeatInterval は、合図を書く間隔。テストだけが、短くする。
+	heartbeatInterval time.Duration
 
 	// done は、Close で閉じる。配信の接続が、終わる合図である。
 	done      chan struct{}
@@ -59,9 +62,10 @@ type Handler struct {
 // New は、Handler を作る。
 func New(cfg Config) *Handler {
 	h := &Handler{
-		cfg:  cfg,
-		log:  slog.New(slog.NewTextHandler(cfg.Log, nil)),
-		done: make(chan struct{}),
+		cfg:               cfg,
+		log:               slog.New(slog.NewTextHandler(cfg.Log, nil)),
+		heartbeatInterval: heartbeatInterval,
+		done:              make(chan struct{}),
 	}
 
 	mux := http.NewServeMux()

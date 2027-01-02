@@ -86,6 +86,9 @@ type deliveryJSON struct {
 	Message        messageJSON `json:"message"`
 }
 
+// heartbeatJSON は、配信の接続が、通じていることを示す合図(ADR-0018)。利用者の情報を、含めない。
+type heartbeatJSON struct{}
+
 // historyJSON は、履歴の応答。
 type historyJSON struct {
 	Messages []messageJSON `json:"messages"`

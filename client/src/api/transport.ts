@@ -17,6 +17,7 @@ import type {
   Result,
   SendTarget,
   Stream,
+  StreamHandlers,
   Transport,
 } from '../state/types';
 
@@ -185,20 +186,23 @@ export function createTransport(origin: string): Transport {
     confirmContactChange: (change: string) =>
       request('POST', new URL('/api/contact-changes/completion', origin), parseEmpty, { change }),
 
-    openStream(onDelivery: (delivery: Delivery) => void, onSessionEnded: () => void): Stream {
+    openStream(handlers: StreamHandlers): Stream {
       const url = new URL('/api/stream', origin);
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
       const socket = new WebSocket(url);
       const opened = new Promise<Result<null>>((resolve) => {
         socket.addEventListener('open', () => resolve({ kind: 'ok', value: null }));
-        // 成り立つ前に、閉じた。ブラウザは、接続の拒否と、失敗を、見分けさせない。
-        // 成り立った後に閉じた場合は、結果が、既に決まっており、何も起きない。
-        socket.addEventListener('close', () => resolve({ kind: 'unreachable' }));
-      });
-      socket.addEventListener('close', (event: CloseEvent) => {
-        if (event.code === SESSION_ENDED) onSessionEnded();
+        socket.addEventListener('close', (event: CloseEvent) => {
+          if (event.code === SESSION_ENDED) handlers.onSessionEnded();
+          else handlers.onClosed();
+          // 成り立つ前に、閉じた。ブラウザは、接続の拒否と、失敗を、見分けさせない。
+          // 成り立った後に閉じた場合は、結果が、既に決まっており、何も起きない。
+          resolve({ kind: 'unreachable' });
+        });
       });
       socket.addEventListener('message', (event: MessageEvent<unknown>) => {
+        // 合図を、名指ししない。読み取れない内容も、受け取ったこととして知らせ、配信として読み取れたものだけを、届ける(ADR-0018)。
+        handlers.onReceived();
         if (typeof event.data !== 'string') return;
         let value: unknown;
         try {
@@ -207,7 +211,7 @@ export function createTransport(origin: string): Transport {
           return;
         }
         const delivery = parseDelivery(value);
-        if (delivery !== undefined) onDelivery(delivery);
+        if (delivery !== undefined) handlers.onDelivery(delivery);
       });
       return { opened, close: () => socket.close() };
     },

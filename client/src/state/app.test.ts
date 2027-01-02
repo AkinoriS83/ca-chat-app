@@ -1010,6 +1010,170 @@ describe('ログイン状態が無効になった時(AUTH-26)', () => {
   });
 });
 
+// 配信の接続が切れ、次の試みで、接続が成り立って、復帰の取得を求めた状態にする。
+async function loseAndReconnect(): Promise<void> {
+  last(transport.streams).disconnect();
+  await vi.advanceTimersByTimeAsync(1_000);
+  last(transport.streams).opened.reply(ok(null));
+  await settle();
+}
+
+describe('配信の接続が切れた時(RCN-01〜07)', () => {
+  it('切れていることを示し、一覧、会話、入力中の本文を保つ。取得し直し、同じ利用者と確かめると、示すのをやめる', async () => {
+    await openAsAlice();
+    last(transport.lists).response.reply(ok({ conversations: [listed(bob, 1)], next: null }));
+    await openBobWithDraft();
+    const before = home().chat.getState();
+    expect(home().disconnected).toBe(false);
+
+    last(transport.streams).disconnect();
+    expect(home().disconnected).toBe(true);
+    expect(home().chat.getState()).toEqual(before);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    last(transport.streams).opened.reply(ok(null));
+    await settle();
+    last(transport.streams).deliver(delivery(message(3)));
+    last(transport.lists).response.reply(ok({ conversations: [listed(carol, 3), listed(bob, 2)], next: null }));
+    last(transport.histories).response.reply(ok({ messages: [message(1), message(2)], hasMore: false }));
+    await settle();
+    expect(home().disconnected).toBe(true);
+    expect(home().chat.getState()).toEqual(before);
+
+    last(transport.currentUsers).response.reply(ok(alice));
+    await settle();
+    expect(home().disconnected).toBe(false);
+    const { list, conversation } = home().chat.getState();
+    expect(list.conversations.map(({ partner }) => partner.handle)).toEqual(['bob', 'carol']);
+    expect(conversation?.messages.map(({ position }) => position)).toEqual([1, 2, 3]);
+    expect(conversation?.draft).toBe('入力中の本文');
+  });
+
+  it('示している間も、送信は、要求を送り、完了すれば示す。到達できなければ、本文を保ち、復帰の後にも、送り直さない(RCN-07)', async () => {
+    await openAsAlice();
+    await openBobWithDraft();
+    const { chat } = home();
+    last(transport.streams).disconnect();
+
+    chat.send();
+    expect(transport.sends).toHaveLength(1);
+    const sent = message(2, { senderId: alice.id, body: '入力中の本文' });
+    last(transport.sends).response.reply(ok(sent));
+    await settle();
+    expect(chat.getState().conversation?.messages.map(({ position }) => position)).toEqual([1, 2]);
+
+    chat.setDraft('次の本文');
+    chat.send();
+    last(transport.sends).response.reply({ kind: 'unreachable' });
+    await settle();
+    const failed = chat.getState().conversation;
+    expect(failed).toMatchObject({ draft: '次の本文', sendNotice: 'incomplete' });
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    last(transport.streams).opened.reply(ok(null));
+    await settle();
+    last(transport.lists).response.reply(ok({ conversations: [listed(bob, 2)], next: null }));
+    last(transport.histories).response.reply(ok({ messages: [message(1), sent], hasMore: false }));
+    await settle();
+    last(transport.currentUsers).response.reply(ok(alice));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(home().disconnected).toBe(false);
+    expect(transport.sends).toHaveLength(2);
+    expect(chat.getState().conversation).toEqual(failed);
+  });
+
+  it('要求が完了しないことでは、示さない(RCN-01)', async () => {
+    await openAsAlice();
+    last(transport.lists).response.reply({ kind: 'unreachable' });
+    await openBobWithDraft();
+    home().chat.send();
+    last(transport.sends).response.reply({ kind: 'unreachable' });
+    await settle();
+    expect(home().disconnected).toBe(false);
+    expect(transport.streams).toHaveLength(1);
+  });
+
+  it.each(['一覧', '履歴'])('復帰の取得(%s)が、AUTH-03 で拒否された場合は、ログインを求め、試みをやめる(RCN-05)', async (which) => {
+    await openAsAlice();
+    await openBobWithDraft();
+    const { chat } = home();
+    await loseAndReconnect();
+    const { response } = which === '一覧' ? last(transport.lists) : last(transport.histories);
+    response.reply(rejected('login_required'));
+    await settle();
+    expect(signIn().reason).toBe('loginRequired');
+    expect(chat.getState().conversation).toBeNull();
+    expect(last(transport.streams).closed).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(transport.streams).toHaveLength(2);
+    // 1回は、アプリを開いた時のものである。
+    expect(transport.currentUsers).toHaveLength(1);
+  });
+
+  it('接続が成り立たず、ログイン状態が無効であれば、ログインを求め、試みをやめる(RCN-05)', async () => {
+    await openAsAlice();
+    last(transport.streams).disconnect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    last(transport.streams).opened.reply({ kind: 'unreachable' });
+    await settle();
+    last(transport.currentUsers).response.reply(rejected('login_required'));
+    await settle();
+    expect(signIn().reason).toBe('loginRequired');
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(transport.streams).toHaveLength(2);
+  });
+
+  it('別の利用者のログイン状態であれば、ログインを求め、取得の結果と、配信を、示さない(RCN-06)', async () => {
+    await openAsAlice();
+    await openBobWithDraft();
+    const { chat } = home();
+    const seen: string[] = [];
+    chat.subscribe((state) => seen.push(JSON.stringify(state)));
+    await loseAndReconnect();
+    last(transport.streams).deliver(delivery(message(7, { conversationId: 'conv-bob-carol' }), [bob.id, carol.id]));
+    last(transport.lists).response.reply(ok({ conversations: [listed(carol, 5)], next: null }));
+    last(transport.histories).response.reply(rejected('not_found'));
+    await settle();
+    last(transport.currentUsers).response.reply(ok(carol));
+    await settle();
+    expect(signIn().reason).toBe('loginRequired');
+    expect(seen).toEqual([]);
+    expect(chat.getState().list.conversations).toEqual([]);
+    expect(last(transport.streams).closed).toBe(true);
+  });
+
+  it.each([
+    ['次の試みを待つ間', 0],
+    ['試みの間', 1_000],
+  ])('%s に、画面を離れると、試みをやめる', async (_label, wait) => {
+    await openAsAlice();
+    last(transport.streams).disconnect();
+    await vi.advanceTimersByTimeAsync(wait);
+    const before = transport.streams.length;
+    app.openConfirmation('token-1');
+    expect(last(transport.streams).closed).toBe(true);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(transport.streams).toHaveLength(before);
+    expect(app.getScreen().kind).toBe('register');
+  });
+
+  it('ログアウトの応答を待つ間に、試みで、ログイン状態が無効と分かっても、ログインが必要であることを、示さない(AUTH-25)', async () => {
+    await openAsAlice();
+    last(transport.streams).disconnect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    app.logout();
+    last(transport.streams).opened.reply({ kind: 'unreachable' });
+    await settle();
+    last(transport.currentUsers).response.reply(rejected('login_required'));
+    await settle();
+    expect(home().loggingOut).toBe(true);
+    last(transport.logouts).response.reply(ok(null));
+    await settle();
+    expect(signIn().reason).toBeNull();
+  });
+});
+
 describe('ログアウト(AUTH-25)', () => {
   it.each([
     ['成功', ok(null)],

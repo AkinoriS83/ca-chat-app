@@ -93,6 +93,18 @@ export interface Stream {
   close(): void;
 }
 
+// StreamHandlers は、配信の接続から、状態と手順への知らせ(ADR-0018)。通信は、その接続が、捨てられたかどうかを、見分けない。
+export interface StreamHandlers {
+  // 接続で、何かを受け取るたびに呼ぶ(合図、配信、読み取れない内容)。配信では、onDelivery より先に呼ぶ。
+  onReceived(): void;
+  onDelivery(delivery: Delivery): void;
+  // 接続が閉じた時に、次のどちらかを、1回呼ぶ(成り立つ前に閉じた場合を含む)。onSessionEnded は、ログイン状態の終わりを示す符号
+  // (ADR-0011)で閉じた場合(AUTH-26)、onClosed は、そのほかの場合である。成り立つ前に閉じた場合は、opened が、成功でない結果に
+  // なるより先に呼ぶ。
+  onClosed(): void;
+  onSessionEnded(): void;
+}
+
 // Transport は、状態と手順が、通信に求める操作。応答を待つ時間(CMN-08)は、状態と手順が計る。
 // 示すもののない成功は、null である。
 export interface Transport {
@@ -117,8 +129,7 @@ export interface Transport {
   // 連絡先の確認を完了する(AUTH-51)。change は、変更のための資格である。
   confirmContactChange(change: string): Promise<Result<null>>;
   // 配信の接続を開く(MSG-13)。
-  // onSessionEnded は、ログイン状態が無効になったために、サーバーが接続を閉じた時に、呼ぶ(AUTH-26)。ほかの閉じ方では、呼ばない。
-  openStream(onDelivery: (delivery: Delivery) => void, onSessionEnded: () => void): Stream;
+  openStream(handlers: StreamHandlers): Stream;
   // 相手を、識別名で指定して、1on1会話を求める(CNV-02)。
   findConversation(handle: string): Promise<Result<FoundConversation>>;
   // 会話の一覧を求める(CNV-08)。after は、続きの位置を示す値であり、null は、指定がないことを表す。

@@ -25,6 +25,14 @@ export function withTimeout<T>(request: Promise<Result<T>>): Promise<Outcome<T>>
   });
 }
 
+// Completed は、完了した要求の結果。拒否を含む。
+export type Completed<T> = { kind: 'ok'; value: T } | { kind: 'rejected'; code: string };
+
+// isCompleted は、完了した結果かを返す。失敗、到達できない場合、応答を待つ時間が過ぎた場合は、完了していない(CMN-07〜09)。
+export function isCompleted<T>(outcome: Outcome<T>): outcome is Completed<T> {
+  return outcome.kind === 'ok' || outcome.kind === 'rejected';
+}
+
 // isLoginRequired は、ログイン状態を確かめられないことによる拒否(AUTH-03)かを返す。
 export function isLoginRequired(outcome: Outcome<unknown>): boolean {
   return outcome.kind === 'rejected' && outcome.code === 'login_required';
