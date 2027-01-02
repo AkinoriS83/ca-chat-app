@@ -115,8 +115,10 @@ func (c *connection) released(ctx context.Context) {
 
 // deliver は、変わった場合に、変化を届ける。at は、知らせを受けた時点である。記録に使う時刻は、出来事が発生した時刻であり
 // (CMN-12)、接続を求めた時からは、最長で、ログイン状態の有効期限まで、離れる。
+//
+// 操作の名前は、入れない。この操作が、記録を出すのは、相手を引けなかった場合だけであり、名前は、deliverPresence が入れる。
 func (c *connection) deliver(ctx context.Context, at time.Time, shift outport.PresenceShift) {
-	op := &operation{log: c.u.log, name: "subscribe", at: at, source: c.source, actor: c.session.User}
+	op := &operation{log: c.u.log, at: at, source: c.source, actor: c.session.User}
 	deliverPresence(ctx, c.u.store, c.u.delivery, op, c.session.User, shift)
 }
 
