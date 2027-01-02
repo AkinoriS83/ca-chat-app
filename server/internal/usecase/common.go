@@ -140,24 +140,34 @@ func findJoinedConversation(ctx context.Context, store outport.MessageStore, op 
 // errPartnerMissing は、会話の相手が、居ない。利用者は、除かれないため、起きないはずである。
 var errPartnerMissing = errors.New("会話の相手が、居ない")
 
-// describeListed は、一覧の1件を、端末へ渡すデータ構造に詰める(CNV-08、CNV-13)。
+// describeListed は、一覧の会話を、並びの通りに、端末へ渡すデータ構造に詰める(CNV-08、CNV-13)。
 //
 // 相手は、2人のうち、要求を行った利用者でない方である。プロフィールと、プレゼンス(PRES-04)は、その時点の値を引く。
-func describeListed(ctx context.Context, accounts outport.Accounts, delivery outport.Delivery, op *operation, listed domain.ListedConversation) (inport.ListedConversationOutput, error) {
-	partner, found, err := accounts.FindByID(ctx, listed.Conversation.Pair.Other(op.actor))
-	if err == nil && !found {
-		err = errPartnerMissing
+// プロフィールは、会話ごとに引かず、まとめて引く。
+func describeListed(ctx context.Context, accounts outport.Accounts, delivery outport.Delivery, op *operation, listed []domain.ListedConversation) ([]inport.ListedConversationOutput, error) {
+	ids := make([]domain.UserID, 0, len(listed))
+	for _, one := range listed {
+		ids = append(ids, one.Conversation.Pair.Other(op.actor))
 	}
+	partners, err := accounts.FindByIDs(ctx, ids)
 	if err != nil {
-		return inport.ListedConversationOutput{}, op.fail("会話の相手を引けなかった", err)
+		return nil, op.fail("会話の相手を引けなかった", err)
 	}
-	counted, revision := delivery.CountOf(partner.ID)
-	return inport.ListedConversationOutput{
-		ConversationID:  listed.Conversation.ID.String(),
-		Partner:         toProfile(partner),
-		PartnerPresence: toPresence(domain.PresenceOf(counted), revision),
-		LastSentAt:      listed.LastSentAt,
-	}, nil
+	described := make([]inport.ListedConversationOutput, 0, len(listed))
+	for i, one := range listed {
+		partner, found := partners[ids[i]]
+		if !found {
+			return nil, op.fail("会話の相手を引けなかった", errPartnerMissing)
+		}
+		counted, revision := delivery.CountOf(partner.ID)
+		described = append(described, inport.ListedConversationOutput{
+			ConversationID:  one.Conversation.ID.String(),
+			Partner:         toProfile(partner),
+			PartnerPresence: toPresence(domain.PresenceOf(counted), revision),
+			LastSentAt:      one.LastSentAt,
+		})
+	}
+	return described, nil
 }
 
 // toPresence は、プレゼンスと、順を示す値を、端末へ渡すデータ構造に詰め替える。

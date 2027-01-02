@@ -50,5 +50,9 @@ func (u *ReadListedConversation) Execute(ctx context.Context, in inport.ReadList
 	if err != nil {
 		return inport.ListedConversationOutput{}, op.fail("最後の送信の日時を引けなかった", err)
 	}
-	return describeListed(ctx, u.accounts, u.delivery, op, domain.ListedConversation{Conversation: conv, LastSentAt: at})
+	described, err := describeListed(ctx, u.accounts, u.delivery, op, []domain.ListedConversation{{Conversation: conv, LastSentAt: at}})
+	if err != nil {
+		return inport.ListedConversationOutput{}, err
+	}
+	return described[0], nil
 }
