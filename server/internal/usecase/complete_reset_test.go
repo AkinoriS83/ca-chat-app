@@ -24,7 +24,7 @@ func (f *fixture) addReset(t *testing.T, user domain.UserID, seed byte) domain.T
 }
 
 func (f *fixture) newCompleteReset() *CompleteReset {
-	return NewCompleteReset(f.accounts, f.hasher, f.limiter, f.delivery, f.notifier, f.log, f.detached, f.clock)
+	return NewCompleteReset(f.accounts, f.store, f.hasher, f.limiter, f.delivery, f.notifier, f.log, f.detached, f.clock)
 }
 
 // completeReset は、再設定を完了し、切り離した処理の終わりを待つ。

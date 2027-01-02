@@ -69,6 +69,49 @@ func TestPresenceOnConnect(t *testing.T) {
 	}
 }
 
+// PRES-01、PRES-04、AUTH-25、AUTH-26: ログアウトすると、ほかに数える接続がなければ、その時点で、オフラインになり、相手に届く。
+// 別の端末の接続が残れば、届かない。無効になった端末には、届かない。ログインし直しただけでは、オンラインに戻らない。
+func TestPresenceOnLogout(t *testing.T) {
+	e := newChatEnv(t)
+	conv := e.mustSendTo(e.alice, e.bob, "会話を、成立させる").ConversationID
+	alice := e.stream(e.alice)
+	other := e.login(e.bob)
+	// 別の端末の接続が成り立ったことを、変化で確かめてから、ログアウトする端末の接続を開く。接続が開いた時点では、サーバーが、
+	// まだ数えていないことがあるためである。
+	otherStream := e.stream(other)
+	online := receivePresence(t, alice)
+	if online.UserID != e.bob.id || !online.Online {
+		t.Fatalf("接続が成り立った時の変化が違う: %+v", online)
+	}
+	bobStream := e.stream(e.bob)
+
+	wantOK(t, e.do("DELETE", "/api/session", e.bob, ""), `{}`)
+	wantSessionEnded(t, bobStream)
+	sent := e.mustSendIn(e.alice, conv, "別の端末へ")
+	if got, before := receiveWithPresences(t, alice); got.Message != sent || len(before) != 0 {
+		t.Errorf("別の端末の接続が残るのに、変化が届いた: %+v", before)
+	}
+	if got := receive(t, otherStream); got != sent {
+		t.Errorf("別の端末に届いたメッセージが違う: %+v", got)
+	}
+
+	wantOK(t, e.do("DELETE", "/api/session", other, ""), `{}`)
+	offline := receivePresence(t, alice)
+	if offline.UserID != e.bob.id || offline.Online || offline.Revision <= online.Revision {
+		t.Errorf("ログアウトの変化が違う: %+v(前は %+v)", offline, online)
+	}
+	wantSessionEnded(t, otherStream)
+
+	again := e.login(e.bob)
+	if shown, revision := e.partnerPresence(e.alice, e.bob); shown || revision < offline.Revision {
+		t.Errorf("ログインし直しただけの相手の、プレゼンスが違う: %v %d", shown, revision)
+	}
+	e.stream(again)
+	if got := receivePresence(t, alice); got.UserID != e.bob.id || !got.Online || got.Revision <= offline.Revision {
+		t.Errorf("接続し直した時の変化が違う: %+v", got)
+	}
+}
+
 // PRES-01、PRES-04、AUTH-24: 期限の時点に閉じた接続は、待たずに、数えるのをやめ、オフラインになったことが、相手に届く。
 // 30秒の経過(PRES-02)は、時計を進められないため、ここでは確かめない。
 func TestPresenceOnExpiry(t *testing.T) {

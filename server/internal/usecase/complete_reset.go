@@ -15,9 +15,10 @@ const (
 	completeResetMaxBySource = 20
 )
 
-// CompleteReset は、再設定を完了する(AUTH-30)。inport.CompleteReset を実装する。
+// CompleteReset は、再設定を完了し、プレゼンスの変化を届ける(AUTH-30、PRES-04)。inport.CompleteReset を実装する。
 type CompleteReset struct {
 	accounts outport.Accounts
+	store    outport.MessageStore
 	hasher   outport.SecretHasher
 	limiter  outport.Limiter
 	delivery outport.Delivery
@@ -30,8 +31,8 @@ type CompleteReset struct {
 var _ inport.CompleteReset = (*CompleteReset)(nil)
 
 // NewCompleteReset は、CompleteReset を作る。now は、現在の時刻を返す関数である。
-func NewCompleteReset(accounts outport.Accounts, hasher outport.SecretHasher, limiter outport.Limiter, delivery outport.Delivery, notifier outport.Notifier, log outport.EventLog, detached *Detached, now func() time.Time) *CompleteReset {
-	return &CompleteReset{accounts: accounts, hasher: hasher, limiter: limiter, delivery: delivery, notifier: notifier, log: log, detached: detached, now: now}
+func NewCompleteReset(accounts outport.Accounts, store outport.MessageStore, hasher outport.SecretHasher, limiter outport.Limiter, delivery outport.Delivery, notifier outport.Notifier, log outport.EventLog, detached *Detached, now func() time.Time) *CompleteReset {
+	return &CompleteReset{accounts: accounts, store: store, hasher: hasher, limiter: limiter, delivery: delivery, notifier: notifier, log: log, detached: detached, now: now}
 }
 
 // Execute は、申し込みの利用者の秘密を置き換え、すべてのログイン状態を、無効にする。ログイン状態は、与えない。
@@ -100,12 +101,12 @@ func (u *CompleteReset) Execute(ctx context.Context, in inport.CompleteResetInpu
 	return op.fail("秘密を置き換えられなかった", errSecretKeepsChanging)
 }
 
-// finish は、置き換えた後に行うことを、行う。ログインの制限を終わらせ(AUTH-21)、除いたログイン状態の口を終わらせ(ADR-0011)、
-// 記録してから、再設定の完了の案内を送る処理を、切り離す。要求を中断することで、案内を止められないようにするためである(ADR-0013)。
+// finish は、置き換えた後に行うことを、行う。ログインの制限を終わらせ(AUTH-21)、除いたログイン状態の口を終わらせて(ADR-0011)、
+// プレゼンスの変化を届け、記録してから、再設定の完了の案内を送る処理を、切り離す。要求を中断することで、案内を止められないようにするためである(ADR-0013)。
 func (u *CompleteReset) finish(ctx context.Context, op *operation, reset domain.ResetApplication, removed []domain.SessionID, lang domain.Language) {
 	u.limiter.Clear(loginAttemptsKey(reset.Contact.String()))
 	for _, session := range removed {
-		u.delivery.Terminate(session)
+		terminateSession(ctx, u.store, u.delivery, op, reset.User, session)
 	}
 	op.record(outport.EventSecretReset)
 	u.detached.Go(ctx, func(ctx context.Context) {

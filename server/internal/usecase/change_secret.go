@@ -9,10 +9,11 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/outport"
 )
 
-// ChangeSecret は、認証に用いる秘密を変更する(AUTH-36)。inport.ChangeSecret を実装する。
+// ChangeSecret は、認証に用いる秘密を変更し、プレゼンスの変化を届ける(AUTH-36、PRES-04)。inport.ChangeSecret を実装する。
 type ChangeSecret struct {
 	accounts outport.Accounts
 	sessions outport.Sessions
+	store    outport.MessageStore
 	hasher   outport.SecretHasher
 	limiter  outport.Limiter
 	delivery outport.Delivery
@@ -23,8 +24,8 @@ type ChangeSecret struct {
 var _ inport.ChangeSecret = (*ChangeSecret)(nil)
 
 // NewChangeSecret は、ChangeSecret を作る。now は、現在の時刻を返す関数である。
-func NewChangeSecret(accounts outport.Accounts, sessions outport.Sessions, hasher outport.SecretHasher, limiter outport.Limiter, delivery outport.Delivery, log outport.EventLog, now func() time.Time) *ChangeSecret {
-	return &ChangeSecret{accounts: accounts, sessions: sessions, hasher: hasher, limiter: limiter, delivery: delivery, log: log, now: now}
+func NewChangeSecret(accounts outport.Accounts, sessions outport.Sessions, store outport.MessageStore, hasher outport.SecretHasher, limiter outport.Limiter, delivery outport.Delivery, log outport.EventLog, now func() time.Time) *ChangeSecret {
+	return &ChangeSecret{accounts: accounts, sessions: sessions, store: store, hasher: hasher, limiter: limiter, delivery: delivery, log: log, now: now}
 }
 
 // Execute は、要求を行った利用者の秘密を置き換え、操作した端末のものを除く、すべてのログイン状態を、無効にする。
@@ -94,7 +95,7 @@ func (u *ChangeSecret) Execute(ctx context.Context, in inport.ChangeSecretInput)
 			// 置き換えとは、ともに確定しない(ADR-0014「帰結」)。
 			u.limiter.Clear(attempts.Key)
 			for _, removed := range result.Removed {
-				u.delivery.Terminate(removed)
+				terminateSession(ctx, u.store, u.delivery, op, session.User, removed)
 			}
 			op.record(outport.EventSecretChanged)
 			return nil

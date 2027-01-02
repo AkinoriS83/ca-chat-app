@@ -135,11 +135,14 @@ func (f *fakeStore) LastSentAt(_ context.Context, id domain.ConversationID) (tim
 	return f.lastSentAt, !f.lastSentAt.IsZero(), f.lastSentAtErr
 }
 
-// PartnersOf は、convs から、相手を返す。
-func (f *fakeStore) PartnersOf(_ context.Context, user domain.UserID) ([]domain.UserID, error) {
+// PartnersOf は、convs から、相手を返す。中断された文脈では、失敗する。
+func (f *fakeStore) PartnersOf(ctx context.Context, user domain.UserID) ([]domain.UserID, error) {
 	noteEvent(f.events, "PartnersOf")
 	if f.partnersErr != nil {
 		return nil, f.partnersErr
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	var partners []domain.UserID
 	for _, conv := range f.convs {

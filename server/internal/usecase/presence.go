@@ -11,6 +11,16 @@ import (
 // disconnectedCountWindow は、切れたことを知った接続を、オンラインに数え続ける時間(PRES-02)。
 const disconnectedCountWindow = 30 * time.Second
 
+// terminateSession は、user の、無効にした後のログイン状態の登録を終わらせ(AUTH-26、ADR-0011)、プレゼンスが変わった場合に、変化を
+// 届ける(PRES-01、PRES-04)。op は、ログイン状態を無効にした操作である。
+//
+// 相手を求める間は、要求の中断を受けない。無効にすることは、済んでおり、ログアウトの直後に画面を閉じた利用者の変化が、
+// 届かないままになるためである。
+func terminateSession(ctx context.Context, store outport.MessageStore, delivery outport.Delivery, op *operation, user domain.UserID, session domain.SessionID) {
+	shift := delivery.Terminate(session)
+	deliverPresence(context.WithoutCancel(ctx), store, delivery, op, user, shift)
+}
+
 // deliverPresence は、user の登録を変えた操作の結果から、プレゼンスが変わった場合にだけ、user の相手へ、変化を届ける(PRES-04)。
 //
 // 相手を求められなかった場合は、届けず、やり直さない。処理の失敗として記録し、エラーを返さない。きっかけになった操作は、
@@ -23,9 +33,10 @@ func deliverPresence(ctx context.Context, store outport.MessageStore, delivery o
 	partners, err := store.PartnersOf(ctx, user)
 	if err != nil {
 		// 操作の名前を、きっかけに依らず、1つにする。きっかけの操作の名前(ログアウトなど)からは、変わった後のプレゼンスが、
-		// 分かるためである。文面にも、変わった後のプレゼンスと、届ける相手を、含めない。
+		// 分かるためである。ログインと、再設定の完了だけが持つ利用者(subject)も、同じ理由で、除く。文面にも、変わった後の
+		// プレゼンスと、届ける相手を、含めない。
 		failed := *op
-		failed.name = "deliver_presence"
+		failed.name, failed.subject = "deliver_presence", ""
 		_ = failed.fail("プレゼンスの変化を届ける相手を引けなかった", err)
 		return
 	}

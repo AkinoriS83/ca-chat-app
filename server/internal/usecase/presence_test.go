@@ -215,42 +215,188 @@ func TestPresenceNotEstablished(t *testing.T) {
 	wantPresences(t, f)
 }
 
-// PRES-01、PRES-02、AUTH-26: ログイン状態が無効になり、終わらされた接続は、切れた後に、待たせず、重ねて届けない。
-// 切れた接続が残る間に、終わらされた場合も、同じである。別の端末のログイン状態が終わっても、切れた接続を、数え続ける。
-func TestPresenceTerminated(t *testing.T) {
+// PRES-01、PRES-02、PRES-04、AUTH-26: ログアウトした接続は、その時点で、数えなくなり、相手に届ける。切れた後に、待たせず、重ねて
+// 届けない。切れた接続が残る間の、同じ端末でのログアウトも、同じである。別の端末でのログアウトでは、切れた接続を、数え続ける。
+func TestPresenceLogout(t *testing.T) {
 	ctx := context.Background()
 	t.Run("切れる前", func(t *testing.T) {
 		f := newFixture(t)
 		sub := f.connect(t, as(bob))
-		f.delivery.Terminate(sessionOf(bob))
+		f.events = nil
+		if err := f.logout(as(bob)); err != nil {
+			t.Fatal(err)
+		}
+		wantEvents(t, f.events, "FindSession", "DeleteSession", "Terminate", "PartnersOf", "Deliver")
+		wantPresences(t, f, domain.Online, domain.Offline)
 		if at := sub.Disconnected(ctx); !at.Equal(f.now) {
 			t.Errorf("終わらされた接続で、待たせる: %v", at.Sub(f.now))
 		}
 		sub.Released(ctx)
-		wantPresences(t, f, domain.Online)
+		wantPresences(t, f, domain.Online, domain.Offline)
+		// プレゼンスの変化を、記録しない(PRES-03)。
+		wantRecorded(t, f.log)
 	})
 	t.Run("切れた接続が残る間", func(t *testing.T) {
 		f := newFixture(t)
 		sub := f.connect(t, as(bob))
-		f.now = sub.Disconnected(ctx)
-		f.delivery.Terminate(sessionOf(bob))
-		sub.Released(ctx)
-		wantPresences(t, f, domain.Online)
-	})
-	t.Run("切れた接続が残る間の、別の端末", func(t *testing.T) {
-		f := newFixture(t)
-		caller, other := f.otherDevice(t, bob)
-		sub := f.connect(t, as(bob))
-		f.connect(t, caller)
 		releaseAt := sub.Disconnected(ctx)
-		f.delivery.Terminate(other)
-		if counted, _ := f.delivery.CountOf(bob); counted != 1 {
-			t.Errorf("数が違う: %d", counted)
+		if err := f.logout(as(bob)); err != nil {
+			t.Fatal(err)
 		}
+		wantPresences(t, f, domain.Online, domain.Offline)
 		f.now = releaseAt
 		sub.Released(ctx)
 		wantPresences(t, f, domain.Online, domain.Offline)
 	})
+	t.Run("切れた接続が残る間の、別の端末", func(t *testing.T) {
+		f := newFixture(t)
+		other, _ := f.otherDevice(t, bob)
+		sub := f.connect(t, as(bob))
+		f.connect(t, other)
+		releaseAt := sub.Disconnected(ctx)
+		if err := f.logout(other); err != nil {
+			t.Fatal(err)
+		}
+		if counted, _ := f.delivery.CountOf(bob); counted != 1 {
+			t.Errorf("数が違う: %d", counted)
+		}
+		wantPresences(t, f, domain.Online)
+		f.now = releaseAt
+		sub.Released(ctx)
+		wantPresences(t, f, domain.Online, domain.Offline)
+	})
+	t.Run("数えていない接続", func(t *testing.T) {
+		f := newFixture(t)
+		if _, _, err := f.subscribe(as(bob), &fakeSink{}); err != nil {
+			t.Fatal(err)
+		}
+		f.events = nil
+		if err := f.logout(as(bob)); err != nil {
+			t.Fatal(err)
+		}
+		wantEvents(t, f.events, "FindSession", "DeleteSession", "Terminate")
+	})
+	// 無効にした後に、要求が中断されても、届ける。
+	t.Run("中断された要求", func(t *testing.T) {
+		f := newFixture(t)
+		f.connect(t, as(bob))
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		if err := NewLogout(f.sessions, f.store, f.delivery, f.log, f.clock).Execute(canceled, inport.LogoutInput{Caller: as(bob)}); err != nil {
+			t.Fatal(err)
+		}
+		wantPresences(t, f, domain.Online, domain.Offline)
+	})
+}
+
+// invalidation は、bob のログイン状態(sessionOf)を、無効にする操作。
+type invalidation struct {
+	run func(t *testing.T, f *fixture) error
+	// keepsOther は、bob の、別の端末のログイン状態(otherDevice)を、無効にしないことを示す。
+	keepsOther bool
+	// actor は、要求を行った利用者。
+	actor domain.UserID
+	// recorded は、操作が成功した時に、記録する出来事。
+	recorded func(f *fixture) []outport.Event
+}
+
+func invalidations() map[string]invalidation {
+	login := func(contact string) func(*testing.T, *fixture) error {
+		return func(_ *testing.T, f *fixture) error {
+			_, err := f.login(as(bob).Token, ptr(contact), ptr(validSecret))
+			return err
+		}
+	}
+	loggedIn := func(subject domain.UserID) func(*fixture) []outport.Event {
+		return func(f *fixture) []outport.Event {
+			return []outport.Event{f.loginEvent(outport.EventLoginSucceeded, bob, subject)}
+		}
+	}
+	return map[string]invalidation{
+		"ログアウト": {
+			run:        func(_ *testing.T, f *fixture) error { return f.logout(as(bob)) },
+			keepsOther: true, actor: bob,
+			recorded: func(*fixture) []outport.Event { return nil },
+		},
+		"同じ端末での、同じ利用者のログイン": {run: login("bob@example.com"), keepsOther: true, actor: bob, recorded: loggedIn(bob)},
+		// 変わるのは、以前のログイン状態の利用者(bob)だけである。
+		"同じ端末での、別の利用者のログイン": {run: login("alice@example.com"), keepsOther: true, actor: bob, recorded: loggedIn(alice)},
+		"再設定の完了": {
+			run: func(t *testing.T, f *fixture) error {
+				return f.completeReset(ptr(f.addReset(t, bob, 1).Reveal()), ptr(newSecret))
+			},
+			recorded: func(f *fixture) []outport.Event {
+				return []outport.Event{f.completeResetEvent(outport.EventSecretReset, bob)}
+			},
+		},
+		"ほかの端末での、秘密の変更": {
+			run: func(t *testing.T, f *fixture) error {
+				caller, _ := f.otherDevice(t, bob)
+				return f.changeSecret(caller, ptr(validSecret), ptr(newSecret))
+			},
+			keepsOther: true, actor: bob,
+			recorded: func(f *fixture) []outport.Event {
+				return []outport.Event{f.changeEvent(outport.EventSecretChanged, bob)}
+			},
+		},
+	}
+}
+
+// PRES-01、PRES-04、AUTH-26: ログイン状態が無効になると、その端末の接続を、すべて、その時点で、数えなくなり、相手に、1度だけ届ける。
+// 別の端末の接続が残れば、オンラインのままであり、届けない。
+func TestPresenceInvalidated(t *testing.T) {
+	for name, op := range invalidations() {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.connect(t, as(bob))
+			f.connect(t, as(bob))
+			f.log.recorded = nil
+			if err := op.run(t, f); err != nil {
+				t.Fatal(err)
+			}
+			if counted, _ := f.delivery.CountOf(bob); counted != 0 {
+				t.Errorf("数えている: %d", counted)
+			}
+			wantPresences(t, f, domain.Online, domain.Offline)
+			wantRecorded(t, f.log, op.recorded(f)...)
+		})
+		t.Run(name+"(別の端末の接続が残る)", func(t *testing.T) {
+			f := newFixture(t)
+			other, _ := f.otherDevice(t, bob)
+			f.connect(t, as(bob))
+			f.connect(t, other)
+			if err := op.run(t, f); err != nil {
+				t.Fatal(err)
+			}
+			if op.keepsOther {
+				wantPresences(t, f, domain.Online)
+			} else {
+				wantPresences(t, f, domain.Online, domain.Offline)
+			}
+		})
+	}
+}
+
+// PRES-04、CMN-12: ログイン状態を無効にする操作は、相手を求められなくても、成功で戻り、届けられなかったことを、1件、記録する。
+// 記録から、きっかけになった操作と、変わった後のプレゼンスを、見分けられる値(操作の名前、ログインした利用者など)を、含めない。
+func TestPresenceInvalidatedDeliveryFailure(t *testing.T) {
+	for name, op := range invalidations() {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.connect(t, as(bob))
+			f.store.partnersErr = errInjected
+			f.log.recorded = nil
+			if err := op.run(t, f); err != nil {
+				t.Fatalf("操作の結果が、変わった: %v", err)
+			}
+			if counted, _ := f.delivery.CountOf(bob); counted != 0 {
+				t.Errorf("数えている: %d", counted)
+			}
+			wantPresences(t, f, domain.Online)
+			failure := outport.Event{At: f.now, Kind: outport.EventFailure, Operation: "deliver_presence", Source: testSource, Actor: op.actor}
+			wantRecorded(t, f.log, append([]outport.Event{failure}, op.recorded(f)...)...)
+		})
+	}
 }
 
 // PRES-04、CMN-12: 相手を求められなかった場合は、届けず、やり直さず、処理の失敗として、1件、記録する。数えることは、変わらない。
