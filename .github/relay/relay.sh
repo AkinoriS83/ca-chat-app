@@ -24,9 +24,9 @@ order=(spec review-spec adr review-adr design review-design implement review-imp
 # 工程。作成のセクションの名前でもある。工程ごとに、判断の反映、レビュー、指摘の反映と工程の完了を行う。
 stages='spec|adr|design|implement'
 
-# モデルの設定を引く名前(スキルのセクションの名前)。判断の反映(answer)は、`/slice revise` を呼ぶため、
-# revise の設定を使う。
-model_keys='default|spec|adr|design|implement|review|revise|pr'
+# モデルの設定を引く名前。判断の反映(answer)と、指摘の反映と工程の完了(revise)は、対象の工程の、作成の設定を
+# 使う(例: answer-spec と revise-spec は、spec)。
+model_keys='default|spec|adr|design|implement|review|pr'
 
 # 報告の、進めるかどうかの行(system-prompt.md が求める)。
 relay_line='^[[:space:]`*]*RELAY:[[:space:]]*(continue|next|stop)[[:space:]`*]*$'
@@ -428,7 +428,7 @@ run_answer() {
     echo "開発者は、この承認では、工程を完了とすると、示していません。完了とするかどうかは、レビューの後の承認で示します(\`.github/relay/README.md\`「作成の後に、判断を示す」)。"
   } > "$out/answer-input-$stage.md"
 
-  run_claude "answer-$stage" revise "/slice revise $out/answer-input-$stage.md"
+  run_claude "answer-$stage" "$stage" "/slice revise $out/answer-input-$stage.md"
 }
 
 # レビューの指摘の反映と、工程の完了を行う(`/slice revise`)。レビューとは、別のジョブの、新しいセッションである
@@ -449,7 +449,7 @@ run_revise() {
       echo
       echo "$(approver_label)は、$day に、リレーの承認を、コメントを書かずに行いました。リレーでは、この承認が、レビューの指摘を反映せずに、工程を完了とする、開発者の判断です(\`.github/relay/README.md\`「レビューの指摘に、判断を示す」)。工程を完了とするだけの呼び出し(\`/slice revise $stage 完了\`)として、行ってください。"
     } > "$out/revise-input-$stage.md"
-    run_claude "revise-$stage" revise "/slice revise $out/revise-input-$stage.md"
+    run_claude "revise-$stage" "$stage" "/slice revise $out/revise-input-$stage.md"
     return 0
   fi
 
@@ -479,7 +479,7 @@ run_revise() {
     echo "- 指摘の箇所が、現在の内容と合わないために、反映しなかった指摘がある。"
   } > "$out/revise-input-$stage.md"
 
-  run_claude "revise-$stage" revise "/slice revise $out/revise-input-$stage.md"
+  run_claude "revise-$stage" "$stage" "/slice revise $out/revise-input-$stage.md"
 }
 
 cmd_run() {

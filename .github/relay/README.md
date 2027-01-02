@@ -134,12 +134,12 @@ gh workflow run relay.yml --ref main -f branch=feature/chat -f from=review-imple
 
 ## モデル
 
-セクションごとのモデルと effort は、[config.json](config.json) の `sections` にあります。`sections` にないセクションは、`default` を使います。answer は、`/slice revise` を呼ぶため、`revise` の設定を使います。
+セクションごとのモデルと effort は、[config.json](config.json) の `sections` にあります。`sections` にないセクションは、`default` を使います。answer と revise は、対象の工程の、作成の設定を使います(例: answer-spec と revise-spec は、`spec`)。
 
-- 起こすときに、`models` で上書きできます。`<名前>=<モデル>:<effort>` を、空白で区切って並べます(例: `implement=claude-fable-5-2:high default=:medium`)。名前は、`default`、`spec`、`adr`、`design`、`implement`、`review`、`revise`、`pr` です。モデルか、effort の一方は、省けます。`default=` は、すべてのセクションに当たります。
-- 本体のモデルが Fable のセクション(spec、adr、design、review、revise)では、サブエージェントを、`subagent_model` のモデルで動かします。`subagent_model` がないセクションでは、サブエージェントは、本体のモデルで動きます。起こすときには、上書きできません。
+- 起こすときに、`models` で上書きできます。`<名前>=<モデル>:<effort>` を、空白で区切って並べます(例: `implement=claude-fable-5-2:high default=:medium`)。名前は、`default`、`spec`、`adr`、`design`、`implement`、`review`、`pr` です。モデルか、effort の一方は、省けます。工程の名前(`spec`、`adr`、`design`、`implement`)での上書きは、その工程の answer と revise にも当たります。`default=` は、すべてのセクションに当たります。
+- 本体のモデルが Fable のセクション(spec、adr、design と、その answer、revise、および review)では、サブエージェントを、`subagent_model` のモデルで動かします。`subagent_model` がないセクションでは、サブエージェントは、本体のモデルで動きます。起こすときには、上書きできません。
   - 仕組みは、Claude Code の環境変数 `CLAUDE_CODE_SUBAGENT_MODEL` です。本体が、サブエージェントを起こすときに、モデルを渡した場合は、そちらが優先されます。会話を引き継ぐサブエージェント(fork)は、本体のモデルで動き、この指定が効かないため、`subagent_model` があるセクションでは、起こせなくします(`CLAUDE_CODE_FORK_SUBAGENT=0`)。出所は、Claude Code Docs(<https://code.claude.com/docs/en/env-vars>、<https://code.claude.com/docs/en/sub-agents>。2026-12-23 に、AIが、ページの要約を通して読んだ)です。
-- spec、adr、design、review では、`Workflow`(多数のエージェントを起こすツール)を、使わせません(`disallowed_tools`。消費の量を、数倍にしうるため。起こすときには、上書きできません)。
+- spec、adr、design と、その answer、revise、および review では、`Workflow`(多数のエージェントを起こすツール)を、使わせません(`disallowed_tools`。消費の量を、数倍にしうるため。起こすときには、上書きできません)。
 - 導入する Claude Code の版(`claude_code_version`)は、開発者の手元の版に合わせてあります。手で改めます。
 - セッションの、許可の方式(`permission_mode`)は、`auto` です(操作ごとに、別のモデルが、行ってよいかを判定する)。対応するモデルは、Claude Code Docs「Permission modes」に、Opus 4.6 以降、Sonnet 4.6 以降、Haiku 5.5、Fable とあります(2026-12-18 に、AIが、ページの要約を通して読んだ)。対応しないモデルを指定すると、承認が要る操作が退けられ、セクションが止まります。
 - `timezone` は、開発者の判断に添える日付を求めるための、時間帯です。
