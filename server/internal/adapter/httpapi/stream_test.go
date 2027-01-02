@@ -339,16 +339,28 @@ func TestStreamOverflowClosesOnlyThatConnection(t *testing.T) {
 // readUntilClosed は、接続が閉じるまで読み、読めた数と、閉じた符号を返す。
 func readUntilClosed(t *testing.T, conn *websocket.Conn) (count int, code websocket.StatusCode) {
 	t.Helper()
+	deliveries, heartbeats, code := countUntilClosed(t, conn)
+	return deliveries + heartbeats, code
+}
+
+// countUntilClosed は、接続が閉じるまで読み、読めた配信と、合図の数と、閉じた符号を返す。
+func countUntilClosed(t *testing.T, conn *websocket.Conn) (deliveries, heartbeats int, code websocket.StatusCode) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for {
-		if _, _, err := conn.Read(ctx); err != nil {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
 			if ctx.Err() != nil {
 				t.Fatalf("接続が、閉じない")
 			}
-			return count, websocket.CloseStatus(err)
+			return deliveries, heartbeats, websocket.CloseStatus(err)
 		}
-		count++
+		if string(data) == heartbeatText {
+			heartbeats++
+		} else {
+			deliveries++
+		}
 	}
 }
 
@@ -419,13 +431,25 @@ func TestStreamClosesAtExpiry(t *testing.T) {
 }
 
 // ADR-0011: 閉じる処理と、待ち行列の書き込みが重なっても、符号が、端末に届く。終わりを伝えられた場合と、期限の時点の、両方で確かめる。
+// ADR-0018: 合図の書き込みが、重なった場合も、同じである。
 func TestStreamCloseCodeWhileWriting(t *testing.T) {
 	body := strings.Repeat("😀", 2000)
-	for name, byExpiry := range map[string]bool{"終わりを伝えられた": false, "期限の時点": true} {
-		t.Run(name, func(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		byExpiry  bool
+		heartbeat time.Duration
+	}{
+		{name: "終わりを伝えられた", heartbeat: heartbeatInterval},
+		{name: "期限の時点", byExpiry: true, heartbeat: heartbeatInterval},
+		{name: "終わりを伝えられた、合図が重なる", heartbeat: 20 * time.Microsecond},
+		{name: "期限の時点、合図が重なる", byExpiry: true, heartbeat: 20 * time.Microsecond},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			total := 0
 			for i := range 20 {
 				f := newFixture(t)
-				if byExpiry {
+				f.handler.heartbeatInterval = tt.heartbeat
+				if tt.byExpiry {
 					f.subscribe.expiresAt = time.Now().Add(time.Duration(20+i) * time.Millisecond)
 				}
 				conn, sink := f.mustDial(t, f.serve(t), "alice")
@@ -445,34 +469,97 @@ func TestStreamCloseCodeWhileWriting(t *testing.T) {
 						}
 					}
 				}()
-				if !byExpiry {
+				if !tt.byExpiry {
 					go func() {
 						time.Sleep(time.Duration(i) * time.Millisecond)
 						sink.Terminate()
 					}()
 				}
-				count, code := readUntilClosed(t, conn)
+				deliveries, heartbeats, code := countUntilClosed(t, conn)
+				total += heartbeats
 				close(stop)
 				<-stopped
 				if code != 4001 {
-					t.Fatalf("%d 回目: 符号が、届かない: %d(%d件の後)", i+1, code, count)
+					t.Fatalf("%d 回目: 符号が、届かない: %d(配信 %d件、合図 %d件の後)", i+1, code, deliveries, heartbeats)
 				}
+			}
+			if overlapped := tt.heartbeat < heartbeatInterval; overlapped != (total > 0) {
+				t.Errorf("届いた合図の数が、想定と違う: %d", total)
 			}
 		})
 	}
 }
 
-// AUTH-26: 終わりを伝えられた後は、待ち行列に残る内容も、書き込まない。書き込みの途中の1件だけは、届きうる。
+// AUTH-26: 終わりを伝えられた後は、待ち行列に残る内容も、合図も、書き込まない。書き込みの途中の1件だけは、届きうる。
 func TestStreamDropsQueueOnTerminate(t *testing.T) {
 	queue := make(chan inport.DeliveryOutput, 1)
-	queue <- output(1, "残っていた内容")
+	heartbeat := make(chan time.Time, 1)
 	stop := make(chan struct{})
 	close(stop)
 	// 接続がなくても、書き込まないため、止まらない。
 	for range 100 {
-		writeDeliveries(context.Background(), nil, queue, stop)
 		if len(queue) == 0 {
 			queue <- output(1, "残っていた内容")
 		}
+		if len(heartbeat) == 0 {
+			heartbeat <- time.Time{}
+		}
+		writeStream(context.Background(), nil, queue, heartbeat, stop)
+	}
+}
+
+// heartbeatText は、合図の内容。
+const heartbeatText = `{}`
+
+// ADR-0018: 配信がない間も、間隔ごとに、合図が届く。最初の合図は、接続を受け付けた時から、間隔だけ後である。
+func TestStreamWritesHeartbeats(t *testing.T) {
+	const interval = 50 * time.Millisecond
+	f := newFixture(t)
+	if f.handler.heartbeatInterval != 10*time.Second {
+		t.Errorf("既定の間隔が違う: %v", f.handler.heartbeatInterval)
+	}
+	f.handler.heartbeatInterval = interval
+	srv := f.serve(t)
+	start := time.Now()
+	conn, _ := f.mustDial(t, srv, "alice")
+	for i := 1; i <= 3; i++ {
+		if got := readText(t, conn); got != heartbeatText {
+			t.Fatalf("%d 件目が、合図でない: %s", i, got)
+		}
+		if elapsed := time.Since(start); elapsed < time.Duration(i)*interval {
+			t.Errorf("%d 件目が、間隔より早く届いた: %v", i, elapsed)
+		}
+	}
+}
+
+// ADR-0018: 合図は、配信とともに届く。待ち行列の大きさを超える数を書いても、あふれの判定に数えられず、配信は、欠けない。
+func TestStreamHeartbeatsDoNotFillQueue(t *testing.T) {
+	f := newFixture(t)
+	f.handler.heartbeatInterval = time.Millisecond
+	conn, sink := f.mustDial(t, f.serve(t), "alice")
+	for i := range 2 * streamQueueSize {
+		if got := readText(t, conn); got != heartbeatText {
+			t.Fatalf("%d 件目が、合図でない: %s", i+1, got)
+		}
+	}
+	for i := int64(1); i <= streamQueueSize; i++ {
+		sink.Deliver(output(i, "本文"))
+	}
+	for i := int64(1); i <= streamQueueSize; {
+		got := readText(t, conn)
+		if got == heartbeatText {
+			continue
+		}
+		if !strings.Contains(got, `"position":`+itoa(i)+`,`) {
+			t.Fatalf("%d 件目の配信が違う: %s", i, got)
+		}
+		i++
+	}
+	// 配信の後も、合図が続く。
+	if got := readText(t, conn); got != heartbeatText {
+		t.Errorf("合図でない: %s", got)
+	}
+	if got := f.log.String(); got != "" {
+		t.Errorf("記録に書いた: %s", got)
 	}
 }
