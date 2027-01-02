@@ -5,8 +5,9 @@ import { expect, test, type APIRequestContext, type Browser, type Locator, type 
 // 一方は、英語の設定のブラウザで開き、日本語を選んでから、登録を申し込む(LNG-02、LNG-03、LNG-07)。登録の後に、秘密を
 // 再設定して、新しい秘密で、ログインする(AUTH-28、AUTH-30)。もう一方は、ログインの後に、連絡先を変更し、ログアウトして、
 // 新しい連絡先で、ログインする(AUTH-49、AUTH-51)。最初のメッセージで、受け取った側の一覧に、会話が現れ、アプリを
-// 開き直した後に、一覧から、その会話を開く(CNV-09、CNV-10)。最後に、受け取った側が、ログアウトし、ログインし直して、
-// 相手の画面に示されるプレゼンスが、そのたびに変わる(PRES-01、PRES-04、PRES-05)。
+// 開き直した後に、一覧から、その会話を開く(CNV-09、CNV-10)。受け取った側が、ログアウトし、ログインし直して、
+// 相手の画面に示されるプレゼンスが、そのたびに変わる(PRES-01、PRES-04、PRES-05)。最後に、一方が、相手をブロックし、相手の
+// 送信と、相手の特定が、拒否され、解除の後に、送信できる(BLK-01、BLK-06、BLK-08、MSG-23、CNV-04)。
 
 interface Person {
   contact: string;
@@ -172,7 +173,7 @@ async function openConversation(page: Page, partner: Person): Promise<void> {
   await page.getByLabel('相手の識別名').fill(partner.handle);
   await page.getByRole('button', { name: '会話を開く' }).click();
   // 開いた会話に、相手の表示名と識別名が示される。表示名は、文字として示される(AUTH-27)。
-  const conversation = page.getByRole('region', { name: `${partner.displayName} との会話`, exact: true });
+  const conversation = opened(page, partner);
   await expect(conversation.getByText(`@${partner.handle}`, { exact: true })).toBeVisible();
 }
 
@@ -188,9 +189,14 @@ function listed(page: Page, partner: Person): Locator {
 
 // 一覧と、開いている会話の、どちらにも、相手のプレゼンスが、操作をしなくても、示されることを確かめる(PRES-05)。
 async function expectPresence(page: Page, partner: Person, presence: 'オンライン' | 'オフライン'): Promise<void> {
-  const conversation = page.getByRole('region', { name: `${partner.displayName} との会話`, exact: true });
+  const conversation = opened(page, partner);
   await expect(listed(page, partner).getByText(presence, { exact: true })).toBeVisible();
   await expect(conversation.getByText(presence, { exact: true })).toBeVisible();
+}
+
+// 開いている会話の部分。解除の操作は、ブロックしている相手の一覧にもあるため、この部分で絞る。
+function opened(page: Page, partner: Person): Locator {
+  return page.getByRole('region', { name: `${partner.displayName} との会話`, exact: true });
 }
 
 function messages(page: Page): Locator {
@@ -271,4 +277,32 @@ test('2つのブラウザで、登録し、ログインし、相手を特定し�
   await expectPresence(alicePage, bob, 'オフライン');
   await logIn(bobPage, bobAfterReset);
   await expectPresence(alicePage, bob, 'オンライン');
+
+  // Alice が、Bob をブロックする。ブロックしていることが示され、送信の操作が、止まる(BLK-01、BLK-08)。
+  await listed(bobPage, alice).click();
+  await expectMessages(bobPage, second);
+  const blocking = opened(alicePage, bob).getByText('この相手を、ブロックしています。');
+  await opened(alicePage, bob).getByRole('button', { name: 'ブロックする', exact: true }).click();
+  await expect(blocking).toBeVisible();
+  await expect(alicePage.getByRole('button', { name: '送信', exact: true })).toBeDisabled();
+
+  // Bob の送信は、理由を示さずに拒否され、本文は、残る。どちらの会話にも、加わらない(MSG-23)。
+  await send(bobPage, '届かないはずです');
+  await expect(opened(bobPage, alice).getByRole('alert')).toHaveText('送信できませんでした');
+  await expect(bobPage.getByRole('textbox', { name: '本文' })).toHaveValue('届かないはずです');
+  await expectMessages(bobPage, second);
+  await expectMessages(alicePage, second);
+
+  // Bob は、Alice を、相手として特定できない(CNV-04)。
+  await bobPage.getByLabel('相手の識別名').fill(alice.handle);
+  await bobPage.getByRole('button', { name: '会話を開く' }).click();
+  await expect(bobPage.getByText('相手が見つかりません', { exact: true })).toBeVisible();
+
+  // Alice が、解除する。Bob が、送信できるようになり、双方に示される(BLK-06)。
+  await opened(alicePage, bob).getByRole('button', { name: 'ブロックを解除する', exact: true }).click();
+  await expect(blocking).toHaveCount(0);
+  await send(bobPage, '解除の後です');
+  const third = [...second, { sender: bob, body: '解除の後です' }];
+  await expectMessages(bobPage, third);
+  await expectMessages(alicePage, third);
 });
