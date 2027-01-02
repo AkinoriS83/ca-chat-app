@@ -1,12 +1,12 @@
-// 会話の一覧を扱う、状態と手順(ADR-0002)。取得(CNV-08)、1件分の取得(CNV-13)、やり直し(CNV-12)、即時の反映(CNV-10)と、
-// 並べ方を担う。
+// 会話の一覧を扱う、状態と手順(ADR-0002)。取得(CNV-08)、1件分の取得(CNV-13)、やり直し(CNV-12)、即時の反映(CNV-10)、
+// 復帰の取得の結果に替えること(RCN-03)と、並べ方を担う。
 //
 // 相手は、識別する値で指す。プロフィールは、相手ごとに1つだけを、chat.ts が持つためである(AUTH-44)。
 // 開いている会話(conversation.ts)を、知らない。
 
-import type { Ask } from './request';
+import type { Ask, Completed } from './request';
 import { createStore } from './store';
-import type { ListedConversation, Message, Profile, Transport } from './types';
+import type { ConversationList, ListedConversation, Message, Profile, Transport } from './types';
 
 // ListEntry は、会話の一覧の1件として、状態が持つもの。
 export interface ListEntry {
@@ -66,6 +66,9 @@ export interface List {
   retry(): void;
   // 届いたメッセージか、送信を完了したメッセージを、反映する(CNV-10)。
   reflect(message: Message): void;
+  // 取得し直した、最初の一覧に替える(RCN-03)。応答を待っている一覧(最初と、続き)の応答は、捨てる。加えると、替えた後の一覧との
+  // 間が、欠けるためである。拒否されていた場合は、替えずに、取得できなかったことを示し(CNV-12)、次に得た、最初の一覧で、替える。
+  replace(outcome: Completed<ConversationList>): void;
   // 持っている情報を、捨てる(AUTH-26)。
   close(): void;
 }
@@ -96,6 +99,10 @@ export function createList({ transport, ask, learn, onChange }: ListDeps): List 
   let after: string | null = null;
   // pageFailed は、一覧(最初か、続き)の取得が、完了しなかったことを示す。求め直す内容は、after が示す。
   let pageFailed = false;
+  // pageRound は、一覧(最初と、続き)の要求の回。応答を待っている要求の結果を、捨てる時に、進める。
+  let pageRound = 0;
+  // replaceNext は、次に得た一覧に、合わせるのでなく、替えることを示す。その間、after は、null である。
+  let replaceNext = false;
   // singles は、完了していない、一覧の1件分の取得。鍵は、会話の識別子である。
   const singles = new Map<string, SingleRead>();
 
@@ -105,24 +112,30 @@ export function createList({ transport, ask, learn, onChange }: ListDeps): List 
     held.set({ ...held.get(), ...patch, failed });
   }
 
-  // admit は、応答が示した会話を、一覧に合わせた結果を返す。
-  function admit(listed: readonly ListedConversation[]): readonly ListEntry[] {
+  // admit は、応答が示した会話を、current に合わせた結果を返す。
+  function admit(listed: readonly ListedConversation[], current = held.get().entries): readonly ListEntry[] {
     const incoming = listed.map(({ conversationId: id, partner, lastSentAt }) => {
       learn(partner);
       const seen = singles.get(id)?.seen ?? lastSentAt;
       return { conversationId: id, partnerId: partner.id, lastSentAt: later(lastSentAt, seen) };
     });
-    return mergeEntries(held.get().entries, incoming);
+    return mergeEntries(current, incoming);
   }
 
   // readPage は、after の位置からの、一覧を求める。
   function readPage(): void {
     if (held.get().loading) return;
     update({ loading: true });
+    const round = pageRound;
     ask(transport.listConversations(after), (outcome) => {
+      if (round !== pageRound) return;
       if (outcome.kind !== 'ok') {
         pageFailed = true;
         update({ loading: false });
+        return;
+      }
+      if (replaceNext) {
+        replaceWith(outcome.value);
         return;
       }
       const { conversations, next } = outcome.value;
@@ -136,6 +149,23 @@ export function createList({ transport, ask, learn, onChange }: ListDeps): List 
       }
       update({ entries, loading: false, hasMore: next !== null });
     });
+  }
+
+  // replaceWith は、一覧を、取得した会話だけに替える。今の一覧から残すのは、取得した会話について、既に反映していた、より新しい、
+  // 最後の送信の日時だけである。1件分の取得は、応答を待つものだけを残す。会話を1つ加えるだけであり、欠けを生まないためである。
+  function replaceWith({ conversations, next }: ConversationList): void {
+    replaceNext = false;
+    pageFailed = false;
+    after = next;
+    const ids = new Set(conversations.map((listed) => listed.conversationId));
+    const entries = admit(
+      conversations,
+      held.get().entries.filter((known) => ids.has(known.conversationId)),
+    );
+    for (const [id, single] of singles) {
+      if (!single.waiting) singles.delete(id);
+    }
+    update({ entries, loading: false, hasMore: next !== null });
   }
 
   // readSingle は、一覧の1件分を求める(CNV-13)。
@@ -185,10 +215,26 @@ export function createList({ transport, ask, learn, onChange }: ListDeps): List 
       singles.set(id, single);
       if (!single.waiting) readSingle(id, single);
     },
+    replace(outcome) {
+      pageRound += 1;
+      if (outcome.kind === 'ok') {
+        // 完了しなかったことの表示は、やめる。応答を待つ、1件分の取得は、その結果に任せる。
+        for (const single of singles.values()) {
+          if (single.waiting) single.failed = false;
+        }
+        replaceWith(outcome.value);
+        return;
+      }
+      replaceNext = true;
+      pageFailed = true;
+      after = null;
+      update({ loading: false });
+    },
     close() {
       singles.clear();
       after = null;
       pageFailed = false;
+      replaceNext = false;
       held.close(initialList);
     },
   };
