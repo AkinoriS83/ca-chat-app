@@ -95,6 +95,18 @@ export interface Texts {
   body: string;
   send: string;
   historyLost: string;
+  // block と unblock は、ブロックと、解除の操作(BLK-01、BLK-06)。
+  block: string;
+  unblock: string;
+  // blockingPartner は、開いている会話の相手を、ブロックしていること(BLK-08)。
+  blockingPartner: string;
+  blockedHeading: string;
+  openBlocked: string;
+  closeBlocked: string;
+  noBlocked: string;
+  loadMoreBlocked: string;
+  noMoreBlocked: string;
+  blockedIncomplete: string;
 
   // notices は、完了しなかった操作について、示す文言。
   notices: Record<Notice, string>;

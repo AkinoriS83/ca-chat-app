@@ -5,6 +5,7 @@
   import type { Texts } from '../texts/texts';
   import { watch } from '../watch.svelte';
   import Account from './Account.svelte';
+  import BlockedList from './BlockedList.svelte';
   import Conversation from './Conversation.svelte';
   import ConversationList from './ConversationList.svelte';
   import FindForm from './FindForm.svelte';
@@ -21,10 +22,11 @@
   <p class="notice disconnected" role="status">{t.disconnected}</p>
 {/if}
 <Account {app} {screen} {t} />
-<div class="columns">
+<div class={['columns', view.blocked !== null && 'tall']}>
   <div class="side">
     <FindForm {chat} {view} {t} />
     <ConversationList {chat} list={view.list} conversation={view.conversation} {t} />
+    <BlockedList {chat} blocked={view.blocked} {t} />
   </div>
   {#if view.conversation !== null}
     <!-- 会話を開くたびに、作り直す。同じ会話を開き直した場合も、最新のメッセージを見せるためである。 -->
@@ -53,15 +55,20 @@
   }
 
   /* 広い画面では、2列にし、画面の残りの高さに収める。一覧と、メッセージの並びは、それぞれの枠の中でスクロールする。
-     24rem より低くせず、収まらなければ、ページをスクロールさせる。編集を開いた時に、並びがつぶれないためである。
+     決めた高さより低くせず、収まらなければ、ページをスクロールさせる。編集と、ブロックしている相手の一覧を開いた時に、並びが
+     つぶれないためである。後者は、開いている分だけ、高くする。
      幅の境は、ConversationList.svelte と Messages.svelte にもある。 */
   @media (min-width: 48rem) {
     .columns {
       display: grid;
-      flex: 1 0 24rem;
+      flex: 1 0 30rem;
       grid-template-rows: minmax(0, 1fr);
       grid-template-columns: 18rem minmax(0, 1fr);
       min-height: 0;
+    }
+
+    .columns.tall {
+      flex-basis: 40rem;
     }
 
     .side {

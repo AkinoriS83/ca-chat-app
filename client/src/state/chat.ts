@@ -241,6 +241,8 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
       ...rest,
       // ブロックしているため、送信できないことは、ブロックしている相手として示すのをやめれば、示さない(BLK-06)。
       sendNotice: rest.sendNotice === 'sendBlocking' && !isBlocking ? null : rest.sendNotice,
+      // ブロックしていなかったことも、その後に、ブロックしている相手として示せば、示さない(BLK-07、BLK-08)。
+      blockNotice: rest.blockNotice === 'notBlocking' && isBlocking ? null : rest.blockNotice,
       partner: profileOf(partnerId),
       presence,
       blocking: isBlocking,

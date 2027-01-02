@@ -88,6 +88,16 @@ export const ja: Texts = {
   body: '本文',
   send: '送信',
   historyLost: '履歴を取得できませんでした。会話を開き直してください。',
+  block: 'ブロックする',
+  unblock: 'ブロックを解除する',
+  blockingPartner: 'この相手を、ブロックしています。解除するまで、メッセージを送信できません。',
+  blockedHeading: 'ブロックしている相手',
+  openBlocked: '一覧を開く',
+  closeBlocked: '閉じる',
+  noBlocked: 'ブロックしている相手は、いません',
+  loadMoreBlocked: '続きを読み込む',
+  noMoreBlocked: 'これより前にブロックした相手は、いません',
+  blockedIncomplete: 'ブロックしている相手の一覧を、読み込めませんでした。',
 
   notices: {
     contactInvalid: 'メールアドレスの形式が、正しくありません',

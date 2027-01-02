@@ -361,6 +361,15 @@ describe('ブロックの関係にある相手への送信(MSG-22、MSG-23)', ()
     expect(last(transport.sends)).toMatchObject({ sendId: 'send-1', body: '本文' });
   });
 
+  it('解除で、ブロックしていなかったことを示した後に、ブロックしていることによって拒否されると、示すのをやめる', async () => {
+    await openBob();
+    await block();
+    await unblock(rejected('not_found'));
+    expect(conversation()).toMatchObject({ blocking: false, blockNotice: 'notBlocking' });
+    await send('本文', rejected('blocking'));
+    expect(conversation()).toMatchObject({ blocking: true, blockNotice: null, sendNotice: 'sendBlocking' });
+  });
+
   it('別の会話を開いた後に届いた拒否でも、その相手を、ブロックしている相手として覚える', async () => {
     await openBob();
     chat.setDraft('本文');

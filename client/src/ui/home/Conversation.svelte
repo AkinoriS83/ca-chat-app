@@ -1,6 +1,6 @@
 <script lang="ts">
-  // 開いている会話。相手の表示名と識別名(CNV-01。識別名は、示されなかった場合を除く。CNV-08)、プレゼンス(PRES-05)、メッセージの並び、入力欄と送信ボタン、
-  // 完了しなかったことの表示からなる。
+  // 開いている会話。相手の表示名と識別名(CNV-01。識別名は、示されなかった場合を除く。CNV-08)、プレゼンス(PRES-05)、ブロックと解除の操作(BLK-01、
+  // BLK-06、BLK-08)、メッセージの並び、入力欄と送信ボタン、完了しなかったことの表示からなる。
   import { untrack } from 'svelte';
 
   import type { Chat, ConversationState } from '../../state/chat';
@@ -37,6 +37,17 @@
       <Presence presence={conversation.presence} {t} />
     </p>
   </div>
+  <div class="blocking">
+    {#if conversation.blocking}
+      <p role="status">{t.blockingPartner}</p>
+      <button type="button" disabled={conversation.blockChanging} onclick={() => chat.unblock()}>{t.unblock}</button>
+    {:else}
+      <button type="button" disabled={conversation.blockChanging} onclick={() => chat.block()}>{t.block}</button>
+    {/if}
+    {#if conversation.blockNotice !== null}
+      <p class="notice" role="alert">{t.notices[conversation.blockNotice]}</p>
+    {/if}
+  </div>
   {#if conversation.notice !== null}
     <p class="notice" role="alert">{t.notices[conversation.notice]}</p>
   {/if}
@@ -55,7 +66,8 @@
         readonly={conversation.sending}
         oninput={(event) => chat.setDraft(event.currentTarget.value)}
       ></textarea>
-      <button type="submit" disabled={conversation.sending}>{t.send}</button>
+      <!-- ブロックしている相手には、送信の操作だけを止める。拒否された送信の本文を、解除の後に、そのまま送れるようにするためである。 -->
+      <button type="submit" disabled={conversation.sending || conversation.blocking}>{t.send}</button>
       {#if conversation.sendNotice !== null}
         <p class="notice" role="alert">{t.notices[conversation.sendNotice]}</p>
       {/if}
@@ -72,6 +84,13 @@
     min-width: 0;
     min-height: 0;
     scroll-margin-bottom: 0.75rem;
+  }
+
+  .blocking {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    align-items: center;
   }
 
   form {

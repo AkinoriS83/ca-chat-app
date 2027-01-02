@@ -92,6 +92,16 @@ export const en: Texts = {
   body: 'Message',
   send: 'Send',
   historyLost: 'Could not load the message history. Please open the conversation again.',
+  block: 'Block',
+  unblock: 'Unblock',
+  blockingPartner: "You have blocked this person. You can't send messages until you unblock them.",
+  blockedHeading: 'Blocked people',
+  openBlocked: 'Show list',
+  closeBlocked: 'Close',
+  noBlocked: "You haven't blocked anyone",
+  loadMoreBlocked: 'Load more',
+  noMoreBlocked: 'No earlier blocked people',
+  blockedIncomplete: "Couldn't load the list of blocked people.",
 
   notices: {
     contactInvalid: 'The email address is not valid',
