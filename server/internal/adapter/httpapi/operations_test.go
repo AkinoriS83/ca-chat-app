@@ -155,6 +155,8 @@ func TestUnknownAPIPath(t *testing.T) {
 		{"GET", "/api/conversation-list/"},
 		{"POST", "/api/conversation-list/" + convID},
 		{"GET", "/api/conversation-list/" + convID + "/x"},
+		{"PUT", "/api/blocks"},
+		{"DELETE", "/api/blocks/id-bob"},
 		{"POST", "/api/stream"},
 		{"GET", "/api/stream/x"},
 		{"GET", "/api/registrations"},

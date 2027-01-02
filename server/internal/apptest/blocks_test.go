@@ -1,0 +1,279 @@
+package apptest
+
+import (
+	"encoding/json/v2"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
+)
+
+// blockTo は、相手を、識別名と、識別する値で指定する形で、ブロックする。
+func (e *env) blockTo(actor, partner user) response {
+	e.t.Helper()
+	return e.do("POST", "/api/blocks", actor, jsonBody(e.t, map[string]string{"partner": partner.handle, "partnerId": partner.id}))
+}
+
+// blockIn は、会話を指定する形で、ブロックする。
+func (e *env) blockIn(actor user, conversationID string) response {
+	e.t.Helper()
+	return e.do("POST", "/api/blocks", actor, jsonBody(e.t, map[string]string{"conversationId": conversationID}))
+}
+
+// unblock は、相手を識別する値を指定して、ブロックを解除する。
+func (e *env) unblock(actor user, partnerID string) response {
+	e.t.Helper()
+	return e.do("DELETE", "/api/blocks?partnerId="+url.QueryEscape(partnerID), actor, "")
+}
+
+// saveBlock は、ブロックした時点を指定して、ブロックを、保管の操作で、直接保管する。要求には、頻度の上限がある(BLK-02)。
+func (e *env) saveBlock(blocker, blocked user, at time.Time) {
+	e.t.Helper()
+	if err := e.store.Block(e.t.Context(), domain.UserID(blocker.id), domain.UserID(blocked.id), at); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// blockedJSON は、ブロックしている相手の一覧の1件の、応答の形を返す。
+func blockedJSON(t *testing.T, partner user, showsHandle bool) string {
+	t.Helper()
+	if showsHandle {
+		return partner.profile(t)
+	}
+	data, err := json.Marshal(partner.name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return `{"id":"` + partner.id + `","handle":null,"displayName":` + string(data) + `}`
+}
+
+// wantBlocked は、ブロックしている相手の一覧が、want の並びだけであり、続きが残っていないことを確かめる。
+func (e *env) wantBlocked(actor user, want ...string) {
+	e.t.Helper()
+	wantOK(e.t, e.do("GET", "/api/blocks", actor, ""), `{"partners":[`+strings.Join(want, ",")+`],"next":null}`)
+}
+
+// BLK-01、BLK-06、BLK-10: 2つの形でブロックし、一覧に、新しい順に示し、解除すると、除かれる。識別名は、会話が成立しており、かつ、
+// 相手からブロックされていない場合に限り、示す。ブロックした時点と、連絡先は、示さない。ブロックと解除を、記録しない。
+func TestBlock(t *testing.T) {
+	e := newChatEnv(t)
+	conv := e.mustSendTo(e.alice, e.bob, "ブロックの前").ConversationID
+	e.wantBlocked(e.alice)
+	e.log.reset()
+
+	wantOK(t, e.blockIn(e.alice, conv), `{}`)
+	e.wantBlocked(e.alice, blockedJSON(t, e.bob, true))
+	wantOK(t, e.blockTo(e.alice, e.carol), `{}`)
+	both := []string{blockedJSON(t, e.carol, false), blockedJSON(t, e.bob, true)}
+	e.wantBlocked(e.alice, both...)
+	// 既にブロックしている相手へのブロックは、どちらの形でも、何も変えない。並びも、変わらない。
+	wantOK(t, e.blockIn(e.alice, conv), `{}`)
+	wantOK(t, e.blockTo(e.alice, e.bob), `{}`)
+	e.wantBlocked(e.alice, both...)
+	// 相手の一覧には、現れない。
+	e.wantBlocked(e.bob)
+	e.wantBlocked(e.carol)
+
+	// 自分をブロックしている相手を、会話の識別子で、ブロックできる。双方がブロックしている間は、互いに、識別名を示さない。
+	wantOK(t, e.blockIn(e.bob, conv), `{}`)
+	e.wantBlocked(e.bob, blockedJSON(t, e.alice, false))
+	e.wantBlocked(e.alice, blockedJSON(t, e.carol, false), blockedJSON(t, e.bob, false))
+	// 会話と、メッセージは、残る。双方が、一覧と、履歴を、取得できる。
+	for _, actor := range []user{e.alice, e.bob} {
+		msgs, _ := e.history(actor, conv, "")
+		wantPositions(t, msgs, 1, 1)
+		listed, _ := mustList(t, e.do("GET", "/api/conversation-list", actor, ""))
+		wantConversations(t, listed, conv)
+	}
+
+	// 解除は、自分のブロックだけを消す。相手もブロックしている場合も、応答は、同じであり、相手のブロックは、残る。
+	wantOK(t, e.unblock(e.alice, e.bob.id), `{}`)
+	e.wantBlocked(e.alice, blockedJSON(t, e.carol, false))
+	e.wantBlocked(e.bob, blockedJSON(t, e.alice, true))
+	wantOK(t, e.unblock(e.alice, e.carol.id), `{}`)
+	wantOK(t, e.unblock(e.bob, e.alice.id), `{}`)
+	e.wantBlocked(e.alice)
+	e.wantBlocked(e.bob)
+
+	if got := e.log.String(); got != "" {
+		t.Errorf("ブロックと、解除を、記録に書いた:\n%s", got)
+	}
+	// 解除の後は、再び、ブロックできる。
+	wantOK(t, e.blockTo(e.bob, e.alice), `{}`)
+}
+
+// BLK-03、BLK-04: 形の誤りと、自分自身を、拒否する。BLK-03 は、BLK-04、BLK-05 より先である。
+func TestBlockRejections(t *testing.T) {
+	e := newChatEnv(t)
+	conv := e.mustSendTo(e.alice, e.bob, "成立させる").ConversationID
+	for name, fields := range map[string]map[string]string{
+		"両方":           {"conversationId": conv, "partner": e.bob.handle, "partnerId": e.bob.id},
+		"どちらもない":       {},
+		"相手を識別する値がない":  {"partner": e.bob.handle},
+		"識別名がない":       {"partnerId": e.bob.id},
+		"自分自身の、形の誤り":   {"partner": e.alice.handle},
+		"居ない相手の、形の誤り":  {"partner": newHandle(t)},
+		"存在しない会話と、識別名": {"conversationId": newUUID(t), "partner": e.bob.handle},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantError(t, e.do("POST", "/api/blocks", e.alice, jsonBody(t, fields)), http.StatusBadRequest, "invalid_input")
+		})
+	}
+	wantError(t, e.blockTo(e.alice, e.alice), http.StatusUnprocessableEntity, "partner_is_self")
+	e.wantBlocked(e.alice)
+}
+
+// BLK-05、BLK-07、CMN-12: 見つからないことを示す応答は、どの場合も、状態コードと本体まで、同じである。相手が、要求を行った利用者を
+// ブロックしている場合だけを、ブロックの関係による拒否として記録し、記録に、相手を識別する値を、含めない。
+func TestBlockNotFoundResponsesAreIdentical(t *testing.T) {
+	e := newChatEnv(t)
+	own := e.mustSendTo(e.alice, e.bob, "alice の会話").ConversationID
+	others := e.mustSendTo(e.bob, e.carol, "alice の参加していない会話").ConversationID
+	// bob(会話が成立している)と、carol(成立していない)が、alice をブロックしている。
+	wantOK(t, e.blockIn(e.bob, own), `{}`)
+	wantOK(t, e.blockTo(e.carol, e.alice), `{}`)
+	e.log.reset()
+
+	want := response{status: http.StatusNotFound, body: `{"error":"not_found"}`}
+	check := func(responses map[string]response) {
+		t.Helper()
+		for name, resp := range responses {
+			if resp != want {
+				t.Errorf("%s の応答が違う: %d %s", name, resp.status, resp.body)
+			}
+		}
+	}
+	check(map[string]response{
+		"ブロック: 居ない相手":        e.blockTo(e.alice, user{handle: newHandle(t), id: newUUID(t)}),
+		"ブロック: 識別名と値が、別の利用者": e.blockTo(e.alice, user{handle: e.bob.handle, id: e.carol.id}),
+		"ブロック: 値の形式が正しくない":   e.blockTo(e.alice, user{handle: e.bob.handle, id: "x"}),
+		"ブロック: 識別名の形式が正しくない": e.blockTo(e.alice, user{handle: strings.ToUpper(e.bob.handle), id: e.bob.id}),
+		"解除: ブロックしていない相手":    e.unblock(e.alice, e.bob.id),
+		"解除: 自分自身":           e.unblock(e.alice, e.alice.id),
+		"解除: 居ない利用者":         e.unblock(e.alice, newUUID(t)),
+		"解除: 形式が正しくない":       e.unblock(e.alice, "not-a-uuid"),
+		"解除: 識別名":            e.unblock(e.alice, e.bob.handle),
+		"解除: U+0000":         e.unblock(e.alice, e.bob.id+"\x00"),
+		"解除: 制御文字":           e.unblock(e.alice, "\n"),
+		"解除: 空":              e.unblock(e.alice, ""),
+		"解除: 値がない":           e.do("DELETE", "/api/blocks", e.alice, ""),
+	})
+	if got := e.log.String(); got != "" {
+		t.Errorf("記録しない拒否を、記録に書いた:\n%s", got)
+	}
+
+	check(map[string]response{
+		"ブロック: 相手が、ブロックしている(成立している)":  e.blockTo(e.alice, e.bob),
+		"ブロック: 相手が、ブロックしている(成立していない)": e.blockTo(e.alice, e.carol),
+	})
+	// 会話の識別子の形で、alice も、bob をブロックする。その後も、相手を指定する形は、同じ応答である。
+	wantOK(t, e.blockIn(e.alice, own), `{}`)
+	check(map[string]response{"ブロック: 双方が、ブロックしている": e.blockTo(e.alice, e.bob)})
+	log := e.log.String()
+	const line = "msg=block_denied operation=block_partner source=127.0.0.1 actor="
+	if strings.Count(log, "\n") != 3 || strings.Count(log, line+e.alice.id+"\n") != 3 {
+		t.Errorf("記録が違う:\n%s", log)
+	}
+	if strings.Contains(log, e.bob.id) || strings.Contains(log, e.carol.id) {
+		t.Errorf("記録に、相手を含めた:\n%s", log)
+	}
+
+	// CNV-06 による拒否。
+	check(map[string]response{
+		"ブロック: 存在しない会話":   e.blockIn(e.alice, newUUID(t)),
+		"ブロック: 参加していない会話": e.blockIn(e.alice, others),
+		"ブロック: 会話の形式の誤り":  e.blockIn(e.alice, "x"),
+	})
+	// 拒否した要求で、保管は、変わらない。
+	e.wantBlocked(e.alice, blockedJSON(t, e.bob, false))
+}
+
+// BLK-02: ブロックの要求は、利用者ごとに、1時間に30回までである。解除と、一覧の取得には、上限がない。
+func TestBlockLimit(t *testing.T) {
+	e := newChatEnv(t)
+	for range 29 {
+		wantError(t, e.do("POST", "/api/blocks", e.alice, `{}`), http.StatusBadRequest, "invalid_input")
+	}
+	wantOK(t, e.blockTo(e.alice, e.bob), `{}`)
+	wantError(t, e.blockTo(e.alice, e.carol), http.StatusTooManyRequests, "rate_limited")
+	wantError(t, e.do("POST", "/api/blocks", e.alice, `{}`), http.StatusTooManyRequests, "rate_limited")
+	wantOK(t, e.blockTo(e.bob, e.carol), `{}`)
+	e.wantBlocked(e.alice, blockedJSON(t, e.bob, false))
+	wantOK(t, e.unblock(e.alice, e.bob.id), `{}`)
+}
+
+// BLK-10、BLK-11: 50件の利用者には、残っていないことを、51件の利用者には、新しい側の50件と、続きを示す。続きの位置に、ほかの利用者の値を
+// 指定しても、自分のブロックだけを示す。読み取れない値を、拒否する。
+func TestBlockedPartnersPages(t *testing.T) {
+	e := newEnv(t)
+	alice := e.join("alice")
+	base := time.Now().Add(-time.Hour)
+	// want は、新しい順の、相手を識別する値。
+	var want []string
+	add := func(i int) user {
+		partner := e.savePartner("相手 " + strconv.Itoa(i))
+		e.saveBlock(alice, partner, base.Add(-time.Duration(i)*time.Second))
+		want = append(want, partner.id)
+		return partner
+	}
+	list := func(target string) (ids []string, next *string) {
+		t.Helper()
+		resp := e.do("GET", target, alice, "")
+		if resp.status != http.StatusOK {
+			t.Fatalf("一覧を、取得できない: %d %s", resp.status, resp.body)
+		}
+		var out struct {
+			Partners []struct {
+				ID string `json:"id"`
+			} `json:"partners"`
+			Next *string `json:"next"`
+		}
+		if err := json.Unmarshal([]byte(resp.body), &out); err != nil {
+			t.Fatalf("応答を、読めない: %v: %s", err, resp.body)
+		}
+		for _, one := range out.Partners {
+			ids = append(ids, one.ID)
+		}
+		return ids, out.Next
+	}
+	after := func(position string) string { return "/api/blocks?after=" + url.QueryEscape(position) }
+
+	newest := add(0)
+	for i := 1; i < 50; i++ {
+		add(i)
+	}
+	// ほかの利用者のブロック。alice を、ブロックしているものと、alice の相手を、ブロックしているもの。
+	e.saveBlock(newest, alice, base)
+	e.saveBlock(newest, user{id: want[1]}, base)
+
+	if got, next := list("/api/blocks"); !slices.Equal(got, want) || next != nil {
+		t.Errorf("50件の利用者の一覧が違う: %d件 %v", len(got), next)
+	}
+	oldest := add(50)
+	got, next := list("/api/blocks")
+	if !slices.Equal(got, want[:50]) || next == nil {
+		t.Fatalf("51件の利用者の一覧が違う: %d件 %v", len(got), next)
+	}
+	wantOK(t, e.do("GET", after(*next), alice, ""), `{"partners":[`+blockedJSON(t, oldest, false)+`],"next":null}`)
+
+	// 作った値。ほかの利用者と、居ない利用者の値でも、同じである。
+	for _, id := range []string{newest.id, alice.id, newUUID(t), "x"} {
+		if got, _ := list(after("9999999999999999_" + id)); !slices.Equal(got, want[:50]) {
+			t.Errorf("続きの位置に、%s を指定した一覧が違う: %d件", id, len(got))
+		}
+		wantOK(t, e.do("GET", after("0_"+id), alice, ""), `{"partners":[],"next":null}`)
+	}
+	for name, position := range map[string]string{
+		"空": "", "区切りがない": "1", "数字でない": "1a_x", "17桁": strings.Repeat("1", 17) + "_x", "相手がない": "1_",
+		"U+0000": "1_" + newest.id + "\x00", "制御文字": "1_\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantError(t, e.do("GET", after(position), alice, ""), http.StatusBadRequest, "invalid_input")
+		})
+	}
+}

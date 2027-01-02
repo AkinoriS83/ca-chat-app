@@ -94,6 +94,43 @@ func (f *fakeReadListedConversation) Execute(_ context.Context, in inport.ReadLi
 	return f.out, f.err
 }
 
+type fakeBlockPartner struct {
+	calls int
+	in    inport.BlockPartnerInput
+	err   error
+}
+
+func (f *fakeBlockPartner) Execute(_ context.Context, in inport.BlockPartnerInput) error {
+	f.calls++
+	f.in = in
+	return f.err
+}
+
+type fakeUnblockPartner struct {
+	calls int
+	in    inport.UnblockPartnerInput
+	err   error
+}
+
+func (f *fakeUnblockPartner) Execute(_ context.Context, in inport.UnblockPartnerInput) error {
+	f.calls++
+	f.in = in
+	return f.err
+}
+
+type fakeListBlockedPartners struct {
+	calls int
+	in    inport.ListBlockedPartnersInput
+	out   inport.ListBlockedPartnersOutput
+	err   error
+}
+
+func (f *fakeListBlockedPartners) Execute(_ context.Context, in inport.ListBlockedPartnersInput) (inport.ListBlockedPartnersOutput, error) {
+	f.calls++
+	f.in = in
+	return f.out, f.err
+}
+
 type fakeApplyRegistration struct {
 	calls int
 	in    inport.ApplyRegistrationInput
@@ -348,6 +385,9 @@ type fixture struct {
 	history   *fakeReadHistory
 	list      *fakeListConversations
 	listed    *fakeReadListedConversation
+	block     *fakeBlockPartner
+	unblock   *fakeUnblockPartner
+	blocked   *fakeListBlockedPartners
 	subscribe *fakeSubscribe
 	log       *syncBuffer
 }
@@ -375,6 +415,9 @@ func newFixture(t *testing.T) *fixture {
 		history:  &fakeReadHistory{},
 		list:     &fakeListConversations{},
 		listed:   &fakeReadListedConversation{},
+		block:    &fakeBlockPartner{},
+		unblock:  &fakeUnblockPartner{},
+		blocked:  &fakeListBlockedPartners{},
 		subscribe: &fakeSubscribe{
 			sinks:        make(chan inport.DeliverySink, 16),
 			established:  make(chan notification, 16),
@@ -400,6 +443,9 @@ func newFixture(t *testing.T) *fixture {
 		ReadHistory:            f.history,
 		ListConversations:      f.list,
 		ReadListedConversation: f.listed,
+		BlockPartner:           f.block,
+		UnblockPartner:         f.unblock,
+		ListBlockedPartners:    f.blocked,
 		Subscribe:              f.subscribe,
 		StaticDir:              static,
 		AllowedHost:            testAllowed,
@@ -423,7 +469,7 @@ func writeFile(t *testing.T, name, content string) {
 func (f *fixture) portCalls() int {
 	return f.apply.calls + f.complete.calls + f.login.calls + f.logout.calls + f.reset.calls + f.finish.calls + f.change.calls +
 		f.current.calls + f.edit.calls + f.contact.calls + f.confirm.calls + f.find.calls + f.send.calls + f.history.calls +
-		f.list.calls + f.listed.calls + f.subscribe.callCount()
+		f.list.calls + f.listed.calls + f.block.calls + f.unblock.calls + f.blocked.calls + f.subscribe.callCount()
 }
 
 // request は、要求を作る。宛てた名前は、受け付ける名前であり、固定のヘッダーを添える。

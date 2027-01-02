@@ -67,6 +67,7 @@ func serve(ctx context.Context, opts options, log *slog.Logger, logw io.Writer) 
 		Accounts:    store,
 		Sessions:    store,
 		Messages:    store,
+		Blocks:      store,
 		Notifier:    smtpnotice.New(opts.smtpAddr, opts.mailFrom),
 		AppURL:      opts.appURL,
 		StaticDir:   opts.static,

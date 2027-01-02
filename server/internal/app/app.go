@@ -36,6 +36,8 @@ type Config struct {
 	Sessions outport.Sessions
 	// Messages は、会話と、メッセージを保管する部品。
 	Messages outport.MessageStore
+	// Blocks は、ブロックを保管する部品。
+	Blocks outport.Blocks
 	// Notifier は、連絡先へ、案内を送る部品。
 	Notifier outport.Notifier
 	// AppURL は、アプリを開くアドレス。案内の行き先の先頭になる。
@@ -82,6 +84,9 @@ func New(cfg Config) (handler http.Handler, closeStreams func(), runPurge func(c
 		ReadHistory:            usecase.NewReadHistory(cfg.Sessions, cfg.Messages, log, now),
 		ListConversations:      usecase.NewListConversations(cfg.Sessions, cfg.Accounts, cfg.Messages, delivery, log, now),
 		ReadListedConversation: usecase.NewReadListedConversation(cfg.Sessions, cfg.Accounts, cfg.Messages, delivery, log, now),
+		BlockPartner:           usecase.NewBlockPartner(cfg.Sessions, cfg.Accounts, cfg.Messages, cfg.Blocks, limiter, log, now),
+		UnblockPartner:         usecase.NewUnblockPartner(cfg.Sessions, cfg.Blocks, log, now),
+		ListBlockedPartners:    usecase.NewListBlockedPartners(cfg.Sessions, cfg.Accounts, cfg.Messages, cfg.Blocks, log, now),
 		Subscribe:              usecase.NewSubscribe(cfg.Sessions, cfg.Messages, delivery, log, now),
 		StaticDir:              cfg.StaticDir,
 		AllowedHost:            cfg.AllowedHost,

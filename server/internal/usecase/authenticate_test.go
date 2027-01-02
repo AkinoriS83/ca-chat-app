@@ -29,6 +29,16 @@ var authenticated = map[string]func(f *fixture, caller inport.Caller) error{
 		_, err := f.readListed(caller, "1")
 		return err
 	},
+	"block_partner": func(f *fixture, caller inport.Caller) error {
+		return f.block(caller, nil, nil, nil)
+	},
+	"unblock_partner": func(f *fixture, caller inport.Caller) error {
+		return f.unblock(caller, "")
+	},
+	"list_blocked_partners": func(f *fixture, caller inport.Caller) error {
+		_, err := f.listBlocked(caller, ptr("x"))
+		return err
+	},
 	"send_message": func(f *fixture, caller inport.Caller) error {
 		_, err := f.sendMessage().Execute(context.Background(), inport.SendMessageInput{Caller: caller, Body: ptr("")})
 		return err

@@ -450,6 +450,8 @@ const (
 	EventLoginRequired EventKind = "login_required"
 	// EventConversationDenied は、参加関係による拒否(CNV-06)。
 	EventConversationDenied EventKind = "conversation_denied"
+	// EventBlockDenied は、ブロックの関係による拒否(BLK-05)。どちらがブロックしているかを、分けない。
+	EventBlockDenied EventKind = "block_denied"
 	// EventRateLimited は、頻度の上限の超過(CMN-11)。
 	EventRateLimited EventKind = "rate_limited"
 	// EventSecretReset は、再設定の完了(AUTH-30)。

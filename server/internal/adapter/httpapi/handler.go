@@ -37,6 +37,9 @@ type Config struct {
 	ReadHistory            inport.ReadHistory
 	ListConversations      inport.ListConversations
 	ReadListedConversation inport.ReadListedConversation
+	BlockPartner           inport.BlockPartner
+	UnblockPartner         inport.UnblockPartner
+	ListBlockedPartners    inport.ListBlockedPartners
 	Subscribe              inport.Subscribe
 	// StaticDir は、端末の配布物の置き場所。
 	StaticDir string
@@ -93,6 +96,9 @@ func New(cfg Config) *Handler {
 	mux.Handle("GET /api/conversations/{conversationId}/messages", h.api(h.readHistory))
 	mux.Handle("GET /api/conversation-list", h.api(h.listConversations))
 	mux.Handle("GET /api/conversation-list/{conversationId}", h.api(h.readListedConversation))
+	mux.Handle("POST /api/blocks", h.api(h.blockPartner))
+	mux.Handle("DELETE /api/blocks", h.api(h.unblockPartner))
+	mux.Handle("GET /api/blocks", h.api(h.listBlockedPartners))
 	// 配信の接続だけは、固定のヘッダーを要さない。ブラウザの WebSocket は、ヘッダーを加えられないためである。
 	mux.Handle("GET /api/stream", h.sameOriginOnly(h.stream))
 	// 上のほかの /api/ は、方式が違う要求を含めて、見つからないことを示す。

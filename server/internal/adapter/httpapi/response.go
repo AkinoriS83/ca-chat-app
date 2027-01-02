@@ -127,8 +127,25 @@ type conversationListJSON struct {
 	Next          *string                  `json:"next"`
 }
 
+// partnerJSON は、相手のプロフィール。識別名を、示さない場合は、handle が null になる。
+type partnerJSON struct {
+	ID          string  `json:"id"`
+	Handle      *string `json:"handle"`
+	DisplayName string  `json:"displayName"`
+}
+
+// blockedPartnersJSON は、ブロックしている相手の一覧の応答(BLK-10)。続きが残っていない場合は、next が null になる。
+type blockedPartnersJSON struct {
+	Partners []partnerJSON `json:"partners"`
+	Next     *string       `json:"next"`
+}
+
 func toProfileJSON(out inport.ProfileOutput) profileJSON {
 	return profileJSON{ID: out.ID, Handle: out.Handle, DisplayName: out.DisplayName}
+}
+
+func toPartnerJSON(out inport.PartnerOutput) partnerJSON {
+	return partnerJSON{ID: out.ID, Handle: out.Handle, DisplayName: out.DisplayName}
 }
 
 func toPresenceJSON(out inport.PresenceOutput) presenceJSON {

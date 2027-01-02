@@ -71,7 +71,8 @@ type fakeStore struct {
 	lastSentAtErr error
 	lastSentAtID  domain.ConversationID
 
-	partnersErr error
+	partnersErr    error
+	establishedErr error
 }
 
 func (f *fakeStore) FindByPair(_ context.Context, pair domain.Pair) (domain.Conversation, bool, error) {
@@ -157,6 +158,9 @@ func (f *fakeStore) PartnersOf(ctx context.Context, user domain.UserID) ([]domai
 // EstablishedAmong は、others のうち、convs の会話を共有する利用者を返す。
 func (f *fakeStore) EstablishedAmong(_ context.Context, user domain.UserID, others []domain.UserID) ([]domain.UserID, error) {
 	noteEvent(f.events, "EstablishedAmong")
+	if f.establishedErr != nil {
+		return nil, f.establishedErr
+	}
 	var established []domain.UserID
 	for _, conv := range f.convs {
 		if conv.Pair.Includes(user) && slices.Contains(others, conv.Pair.Other(user)) {
@@ -164,6 +168,85 @@ func (f *fakeStore) EstablishedAmong(_ context.Context, user domain.UserID, othe
 		}
 	}
 	return established, nil
+}
+
+// fakeBlock は、fakeBlocks の、1つのブロック。
+type fakeBlock struct {
+	blocker, blocked domain.UserID
+	at               time.Time
+}
+
+// fakeBlocks は、出力ポート Blocks の、偽の実装。呼ばれた操作を覚える。errs は、操作の名前ごとの、注入する失敗である。
+type fakeBlocks struct {
+	events *[]string
+	errs   map[string]error
+
+	// blocks は、保管しているブロック。一覧は、後に加えたものから返す。
+	blocks []fakeBlock
+
+	listedMore  bool
+	listedAfter *domain.BlockListPosition
+	listedLimit int
+}
+
+func (f *fakeBlocks) called(name string) error {
+	noteEvent(f.events, name)
+	return f.errs[name]
+}
+
+// index は、ブロックの位置を返す。ない場合は、-1 である。
+func (f *fakeBlocks) index(blocker, blocked domain.UserID) int {
+	return slices.IndexFunc(f.blocks, func(b fakeBlock) bool { return b.blocker == blocker && b.blocked == blocked })
+}
+
+func (f *fakeBlocks) Block(_ context.Context, blocker, blocked domain.UserID, at time.Time) error {
+	if err := f.called("Block"); err != nil {
+		return err
+	}
+	if f.index(blocker, blocked) < 0 {
+		f.blocks = append(f.blocks, fakeBlock{blocker, blocked, at})
+	}
+	return nil
+}
+
+func (f *fakeBlocks) Unblock(_ context.Context, blocker, blocked domain.UserID) (bool, error) {
+	if err := f.called("Unblock"); err != nil {
+		return false, err
+	}
+	i := f.index(blocker, blocked)
+	if i < 0 {
+		return false, nil
+	}
+	f.blocks = slices.Delete(f.blocks, i, i+1)
+	return true, nil
+}
+
+func (f *fakeBlocks) ListBlocked(_ context.Context, blocker domain.UserID, after *domain.BlockListPosition, limit int) ([]domain.BlockedPartner, bool, error) {
+	f.listedAfter, f.listedLimit = after, limit
+	if err := f.called("ListBlocked"); err != nil {
+		return nil, false, err
+	}
+	var listed []domain.BlockedPartner
+	for _, b := range slices.Backward(f.blocks) {
+		if b.blocker == blocker {
+			listed = append(listed, domain.BlockedPartner{Partner: b.blocked, BlockedAt: b.at})
+		}
+	}
+	return listed, f.listedMore, nil
+}
+
+func (f *fakeBlocks) Directions(_ context.Context, viewer domain.UserID, others []domain.UserID) (map[domain.UserID]domain.BlockDirection, error) {
+	if err := f.called("Directions"); err != nil {
+		return nil, err
+	}
+	directions := map[domain.UserID]domain.BlockDirection{}
+	for _, other := range others {
+		direction := domain.BlockDirection{Blocking: f.index(viewer, other) >= 0, BlockedBy: f.index(other, viewer) >= 0}
+		if direction.Related() {
+			directions[other] = direction
+		}
+	}
+	return directions, nil
 }
 
 // fakeCount は、CountOf が返す、数える登録の数と、順を示す値。
@@ -315,6 +398,7 @@ func (f *fakeDelivery) Deliver(recipients []domain.UserID, item outport.Delivere
 type fixture struct {
 	events   []string
 	store    *fakeStore
+	blocks   *fakeBlocks
 	delivery *fakeDelivery
 	accounts *fakeAccounts
 	sessions *fakeSessions
@@ -343,6 +427,7 @@ func newFixture(t *testing.T) *fixture {
 		saveCreated:        true,
 		historyAnchorFound: true,
 	}
+	f.blocks = &fakeBlocks{events: &f.events, errs: map[string]error{}}
 	f.delivery = &fakeDelivery{events: &f.events, registrations: map[outport.RegistrationID]fakeRegistration{}}
 	f.accounts = &fakeAccounts{events: &f.events, errs: map[string]error{}, applications: map[domain.TokenHash]domain.Application{}}
 	f.sessions = &fakeSessions{events: &f.events, errs: map[string]error{}, sessions: map[domain.TokenHash]domain.Session{}}
@@ -413,6 +498,7 @@ func wantRejection(t *testing.T, err error, reason inport.Reason) {
 	// ドメインのエラーの値を、そのまま返さない。
 	for _, domainErr := range []error{
 		domain.ErrSelfPair, domain.ErrConversationIDInvalid, domain.ErrSendIDInvalid, domain.ErrPositionInvalid, domain.ErrListPositionInvalid,
+		domain.ErrBlockListPositionInvalid, domain.ErrUserIDInvalid,
 		domain.ErrBodyInvalidChar, domain.ErrBodyTooLong, domain.ErrBodyEmpty,
 		domain.ErrTokenInvalid, domain.ErrContactInvalid, domain.ErrHandleTooShort, domain.ErrHandleTooLong, domain.ErrHandleInvalidChar,
 		domain.ErrSecretTooShort, domain.ErrSecretTooLong,

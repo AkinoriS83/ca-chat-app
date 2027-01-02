@@ -25,20 +25,26 @@ func TestLoginRequired(t *testing.T) {
 		"ログアウトした":   loggedOut,
 	} {
 		for name, resp := range map[string]response{
-			"ログアウト":             e.do("DELETE", "/api/session", actor, ""),
-			"ログイン状態を確かめる":       e.do("GET", "/api/session", actor, ""),
-			"会話を求める":            e.do("GET", "/api/conversations?partner="+e.bob.handle, actor, ""),
-			"会話を求める(居ない相手)":     e.do("GET", "/api/conversations?partner=x", actor, ""),
-			"送信":                e.sendTo(actor, e.bob, newUUID(t), "本文"),
-			"送信(本文が空)":          e.sendTo(actor, e.bob, newUUID(t), ""),
-			"送信(形の誤り)":          e.do("POST", "/api/messages", actor, `{}`),
-			"送信(存在しない会話)":       e.sendIn(actor, newUUID(t), newUUID(t), "本文"),
-			"履歴":                e.do("GET", "/api/conversations/"+conv+"/messages", actor, ""),
-			"履歴(存在しない会話)":       e.do("GET", "/api/conversations/"+newUUID(t)+"/messages", actor, ""),
-			"会話の一覧":             e.do("GET", "/api/conversation-list", actor, ""),
-			"会話の一覧(正しくない位置)":    e.do("GET", "/api/conversation-list?after=x", actor, ""),
-			"一覧の1件分":            e.do("GET", "/api/conversation-list/"+conv, actor, ""),
-			"一覧の1件分(存在しない会話)":   e.do("GET", "/api/conversation-list/"+newUUID(t), actor, ""),
+			"ログアウト":           e.do("DELETE", "/api/session", actor, ""),
+			"ログイン状態を確かめる":     e.do("GET", "/api/session", actor, ""),
+			"会話を求める":          e.do("GET", "/api/conversations?partner="+e.bob.handle, actor, ""),
+			"会話を求める(居ない相手)":   e.do("GET", "/api/conversations?partner=x", actor, ""),
+			"送信":              e.sendTo(actor, e.bob, newUUID(t), "本文"),
+			"送信(本文が空)":        e.sendTo(actor, e.bob, newUUID(t), ""),
+			"送信(形の誤り)":        e.do("POST", "/api/messages", actor, `{}`),
+			"送信(存在しない会話)":     e.sendIn(actor, newUUID(t), newUUID(t), "本文"),
+			"履歴":              e.do("GET", "/api/conversations/"+conv+"/messages", actor, ""),
+			"履歴(存在しない会話)":     e.do("GET", "/api/conversations/"+newUUID(t)+"/messages", actor, ""),
+			"会話の一覧":           e.do("GET", "/api/conversation-list", actor, ""),
+			"会話の一覧(正しくない位置)":  e.do("GET", "/api/conversation-list?after=x", actor, ""),
+			"一覧の1件分":          e.do("GET", "/api/conversation-list/"+conv, actor, ""),
+			"一覧の1件分(存在しない会話)": e.do("GET", "/api/conversation-list/"+newUUID(t), actor, ""),
+			"ブロック":            e.blockIn(actor, conv),
+			"ブロック(形の誤り)":      e.do("POST", "/api/blocks", actor, `{}`),
+			"解除":              e.unblock(actor, e.bob.id),
+			"解除(値がない)":        e.do("DELETE", "/api/blocks", actor, ""),
+			"ブロックしている相手の一覧":   e.do("GET", "/api/blocks", actor, ""),
+			"ブロックしている相手の一覧(正しくない位置)": e.do("GET", "/api/blocks?after=x", actor, ""),
 			"配信の接続":             e.do("GET", "/api/stream", actor, ""),
 			"秘密の変更":             e.changeSecret(actor, testSecret, newSecret),
 			"秘密の変更(形の誤り)":       e.do("PUT", "/api/secret", actor, `{}`),
@@ -67,7 +73,7 @@ func TestLoginRequired(t *testing.T) {
 // CMN-03: 固定のヘッダーがない要求を、AUTH-03 と、読み取りより先に、拒否する。
 func TestRequiresClientHeader(t *testing.T) {
 	e := newEnv(t)
-	for _, target := range []string{"POST /api/registrations", "POST /api/users", "POST /api/session", "DELETE /api/session", "GET /api/session", "POST /api/secret-resets", "POST /api/secret-resets/completion", "PUT /api/secret", "PATCH /api/profile", "POST /api/contact-changes", "POST /api/contact-changes/completion", "GET /api/conversations", "GET /api/conversation-list", "GET /api/conversation-list/x", "POST /api/messages", "GET /api/unknown"} {
+	for _, target := range []string{"POST /api/registrations", "POST /api/users", "POST /api/session", "DELETE /api/session", "GET /api/session", "POST /api/secret-resets", "POST /api/secret-resets/completion", "PUT /api/secret", "PATCH /api/profile", "POST /api/contact-changes", "POST /api/contact-changes/completion", "GET /api/conversations", "GET /api/conversation-list", "GET /api/conversation-list/x", "POST /api/messages", "POST /api/blocks", "DELETE /api/blocks", "GET /api/blocks", "GET /api/unknown"} {
 		method, path, _ := strings.Cut(target, " ")
 		resp, _ := e.send(method, path, nobody, `{`, http.Header{})
 		wantError(t, resp, http.StatusForbidden, "forbidden")

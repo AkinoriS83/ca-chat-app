@@ -37,6 +37,15 @@ type sendMessageJSON struct {
 	Body      *string `json:"body"`
 }
 
+// blockPartnerJSON は、ブロックの本体。値が null の項目と、ない項目は、nil になる。項目は、sendMessageJSON の、同じ名前のものと同じである。
+type blockPartnerJSON struct {
+	ConversationID *string `json:"conversationId"`
+	// Partner は、相手の識別名。
+	Partner *string `json:"partner"`
+	// PartnerID は、相手を識別する値。
+	PartnerID *string `json:"partnerId"`
+}
+
 // loginJSON は、ログインの本体。値が null の項目と、ない項目は、nil になる。
 type loginJSON struct {
 	Contact *string `json:"contact"`

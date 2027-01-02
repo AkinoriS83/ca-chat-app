@@ -94,6 +94,21 @@ type ReadHistory interface {
 	Execute(ctx context.Context, in ReadHistoryInput) (ReadHistoryOutput, error)
 }
 
+// BlockPartner は、相手をブロックする(BLK-01)。既にブロックしていた場合も、エラーにしない。
+type BlockPartner interface {
+	Execute(ctx context.Context, in BlockPartnerInput) error
+}
+
+// UnblockPartner は、ブロックを解除する(BLK-06)。
+type UnblockPartner interface {
+	Execute(ctx context.Context, in UnblockPartnerInput) error
+}
+
+// ListBlockedPartners は、ブロックしている相手の一覧を取得する(BLK-10)。
+type ListBlockedPartners interface {
+	Execute(ctx context.Context, in ListBlockedPartnersInput) (ListBlockedPartnersOutput, error)
+}
+
 // Subscribe は、配信を受け始める(MSG-13、PRES-04)。Subscription は、その接続について、ハンドラーが、出来事を知らせる関数の組である。
 type Subscribe interface {
 	Execute(ctx context.Context, in SubscribeInput, sink DeliverySink) (SubscribeOutput, Subscription, error)
@@ -296,6 +311,44 @@ type SendMessageInput struct {
 	Body      *string
 }
 
+// BlockPartnerInput は、BlockPartner の入力。nil は、指定がないことを表す(BLK-03)。項目は、SendMessageInput の、
+// 同じ名前のものと同じである。
+type BlockPartnerInput struct {
+	Caller
+	ConversationID *string
+	Partner        *string
+	PartnerID      *string
+}
+
+// UnblockPartnerInput は、UnblockPartner の入力。
+type UnblockPartnerInput struct {
+	Caller
+	// PartnerID は、相手を識別する値。指定がない場合は、空である。形式は、確かめていない。
+	PartnerID string
+}
+
+// ListBlockedPartnersInput は、ListBlockedPartners の入力。After は、ListConversationsInput と同じである。
+type ListBlockedPartnersInput struct {
+	Caller
+	After *string
+}
+
+// ListBlockedPartnersOutput は、ListBlockedPartners の結果。ブロックした時点と、連絡先は、持たない(BLK-10)。
+type ListBlockedPartnersOutput struct {
+	// Partners は、BLK-10 の並びである。
+	Partners []PartnerOutput
+	// Next は、ListConversationsOutput と同じである。
+	Next *string
+}
+
+// PartnerOutput は、相手のプロフィール。
+type PartnerOutput struct {
+	ID string
+	// Handle は、識別名。nil は、示さないことを表す(BLK-10)。
+	Handle      *string
+	DisplayName string
+}
+
 // ReadHistoryInput は、ReadHistory の入力。
 type ReadHistoryInput struct {
 	Caller
@@ -357,7 +410,7 @@ type MessageOutput struct {
 // Reason は、拒否の理由。
 type Reason int
 
-// 拒否の理由。同じ応答にすると、仕様が定めた拒否(AUTH-03、AUTH-15、AUTH-22、AUTH-34、AUTH-57、CNV-06、CNV-14、MSG-12、MSG-16。MSG-17 の2つの場合)は、理由を、1つにする。
+// 拒否の理由。同じ応答にすると、仕様が定めた拒否(AUTH-03、AUTH-15、AUTH-22、AUTH-34、AUTH-57、CNV-06、CNV-14、MSG-12、MSG-16、BLK-05、BLK-07。MSG-17 の2つの場合)は、理由を、1つにする。
 const (
 	// ReasonCrossOrigin は、別の出所からの要求である(CMN-03)。ハンドラーが作る。
 	ReasonCrossOrigin Reason = iota + 1
@@ -371,13 +424,13 @@ const (
 	ReasonBodyTooLong
 	// ReasonBodyEmpty は、本文が、空である(MSG-09。MSG-04)。
 	ReasonBodyEmpty
-	// ReasonInvalidInput は、入力が正しくない(AUTH-12、AUTH-20、AUTH-31、AUTH-37、AUTH-46、AUTH-52、CNV-11、MSG-10、MSG-17)。
+	// ReasonInvalidInput は、入力が正しくない(AUTH-12、AUTH-20、AUTH-31、AUTH-37、AUTH-46、AUTH-52、CNV-11、MSG-10、MSG-17、BLK-03、BLK-11)。
 	ReasonInvalidInput
-	// ReasonPartnerIsSelf は、相手が、自分自身である(CNV-03、MSG-11)。
+	// ReasonPartnerIsSelf は、相手が、自分自身である(CNV-03、MSG-11、BLK-04)。
 	ReasonPartnerIsSelf
-	// ReasonNotFound は、見つからない(CNV-04、CNV-06、CNV-14、MSG-12、MSG-16)。
+	// ReasonNotFound は、見つからない(CNV-04、CNV-06、CNV-14、MSG-12、MSG-16、BLK-05、BLK-07)。
 	ReasonNotFound
-	// ReasonRateLimited は、頻度の上限を超えた(CMN-11。AUTH-13、AUTH-14、AUTH-32、AUTH-33、AUTH-45、AUTH-55、AUTH-56、CNV-07、MSG-20、MSG-21)。
+	// ReasonRateLimited は、頻度の上限を超えた(CMN-11。AUTH-13、AUTH-14、AUTH-32、AUTH-33、AUTH-45、AUTH-55、AUTH-56、CNV-07、MSG-20、MSG-21、BLK-02)。
 	ReasonRateLimited
 	// ReasonConfirmationInvalid は、確認のための資格が、無効である(AUTH-15)。
 	ReasonConfirmationInvalid

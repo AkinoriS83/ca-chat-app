@@ -45,7 +45,7 @@ func TestRecordOmitsAbsentItems(t *testing.T) {
 // 記録の重さ。成功した操作は INFO、処理の失敗は ERROR、拒否は WARN とする。
 func TestRecordLevel(t *testing.T) {
 	for kind, want := range map[outport.EventKind]string{
-		outport.EventFailure: "ERROR", outport.EventLoginSucceeded: "INFO", outport.EventLoginFailed: "WARN",
+		outport.EventFailure: "ERROR", outport.EventLoginSucceeded: "INFO", outport.EventLoginFailed: "WARN", outport.EventBlockDenied: "WARN",
 		outport.EventSecretReset: "INFO", outport.EventSecretChanged: "INFO",
 		outport.EventSecretChangeFailed: "WARN", outport.EventSecretChangeBlocked: "WARN",
 		outport.EventProfileChanged: "INFO", outport.EventContactChangeApplied: "INFO", outport.EventContactReplaced: "INFO",

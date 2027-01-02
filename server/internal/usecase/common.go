@@ -74,11 +74,11 @@ func findPartner(ctx context.Context, accounts outport.Accounts, op *operation, 
 	return partner, pair, err
 }
 
-// findSpecifiedPartner は、相手を指定する送信のために、識別名の利用者が、rawID の利用者であることを確かめて、
-// 要求を行った利用者との組を返す(MSG-06)。
+// findSpecifiedPartner は、相手を指定する送信と、ブロックのために、識別名の利用者が、rawID の利用者であることを確かめて、
+// 要求を行った利用者との組を返す(MSG-06、BLK-01)。
 //
-// 識別名の利用者が、居ない場合と、rawID の利用者でない場合は、見つからない(MSG-12)。どちらも、自分自身のものである場合だけ、
-// 相手にできないことを示す(MSG-11)。3つの場合は、重ならないため、引いた後に比べても、判定の順と、結果は、同じである。
+// 識別名の利用者が、居ない場合と、rawID の利用者でない場合は、見つからない(MSG-12、BLK-05)。どちらも、自分自身のものである場合だけ、
+// 相手にできないことを示す(MSG-11、BLK-04)。3つの場合は、重ならないため、引いた後に比べても、判定の順と、結果は、同じである。
 func findSpecifiedPartner(ctx context.Context, accounts outport.Accounts, op *operation, rawHandle, rawID string) (domain.Pair, error) {
 	partner, err := findUserByHandle(ctx, accounts, op, rawHandle)
 	if err != nil {
@@ -137,6 +137,34 @@ func findJoinedConversation(ctx context.Context, store outport.MessageStore, op 
 	return conv, nil
 }
 
+// directionTo は、要求を行った利用者から見た、partner との間の、ブロックの向きを引く。
+func directionTo(ctx context.Context, blocks outport.Blocks, op *operation, partner domain.UserID) (domain.BlockDirection, error) {
+	directions, err := blocks.Directions(ctx, op.actor, []domain.UserID{partner})
+	if err != nil {
+		return domain.BlockDirection{}, op.fail("ブロックの向きを引けなかった", err)
+	}
+	return directions[partner], nil
+}
+
+// rejectBlockedBy は、相手を指定する形の要求について、partner が、要求を行った利用者をブロックしていれば、記録して、
+// 見つからないこととして拒否する(BLK-05)。相手が居ない場合と、同じ理由である。要求を行った利用者も、ブロックしている場合を含む。
+func rejectBlockedBy(ctx context.Context, blocks outport.Blocks, op *operation, partner domain.UserID) error {
+	direction, err := directionTo(ctx, blocks, op, partner)
+	if err != nil {
+		return err
+	}
+	if direction.BlockedBy {
+		return op.denyByBlock(inport.ReasonNotFound)
+	}
+	return nil
+}
+
+// denyByBlock は、ブロックの関係による拒否を、記録して、返す(CMN-12)。記録に、相手を含めない。
+func (o *operation) denyByBlock(reason inport.Reason) error {
+	o.record(outport.EventBlockDenied)
+	return reject(reason)
+}
+
 // errPartnerMissing は、会話の相手が、居ない。利用者は、除かれないため、起きないはずである。
 var errPartnerMissing = errors.New("会話の相手が、居ない")
 
@@ -178,6 +206,16 @@ func toPresence(presence domain.Presence, revision outport.Revision) inport.Pres
 // toProfile は、利用者を、端末へ渡すデータ構造に詰め替える。
 func toProfile(user domain.User) inport.ProfileOutput {
 	return inport.ProfileOutput{ID: string(user.ID), Handle: user.Handle.String(), DisplayName: user.DisplayName.String()}
+}
+
+// toPartnerProfile は、相手のプロフィールを、端末へ渡すデータ構造に詰め替える。showsHandle が false の場合は、識別名を、示さない。
+func toPartnerProfile(user domain.User, showsHandle bool) inport.PartnerOutput {
+	out := inport.PartnerOutput{ID: string(user.ID), DisplayName: user.DisplayName.String()}
+	if showsHandle {
+		handle := user.Handle.String()
+		out.Handle = &handle
+	}
+	return out
 }
 
 // toOutput は、ドメインのメッセージを、端末へ渡すデータ構造に詰め替える。

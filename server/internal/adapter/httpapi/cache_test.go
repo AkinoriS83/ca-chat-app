@@ -29,6 +29,7 @@ func (f *fixture) failAllPorts(err error) {
 	f.failConversationPorts(err)
 	f.apply.err, f.complete.err, f.login.err, f.logout.err, f.reset.err, f.finish.err = err, err, err, err, err, err
 	f.change.err, f.current.err, f.edit.err, f.contact.err, f.confirm.err = err, err, err, err, err
+	f.failBlockPorts(err)
 }
 
 // CMN-16: 要求への応答を、保たせない。どの経路でも、成功、拒否、処理の失敗の、どの応答にも及ぶ。

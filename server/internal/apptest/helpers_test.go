@@ -191,6 +191,7 @@ func newEnv(t *testing.T) *env {
 		Accounts:    store,
 		Sessions:    store,
 		Messages:    store,
+		Blocks:      store,
 		Notifier:    e.notifier,
 		AppURL:      "http://localhost:8080/",
 		StaticDir:   t.TempDir(),
