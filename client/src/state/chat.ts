@@ -2,11 +2,13 @@
 //
 // 会話の一覧(list.ts)と、開いている会話(conversation.ts)をまとめ、相手の特定(CNV-01)、届いた内容の振り分け(MSG-14)と、
 // 復帰の取得(RCN-03)を担う。
-// 相手のプロフィールは、相手ごとに、最後に得た1つだけを、ここで持ち、どの箇所にも、それを示す(AUTH-44)。
+// 相手のプロフィールと、プレゼンス(presence.ts)は、相手ごとに、最後に得た1つだけを、ここで持ち、どの箇所にも、それを示す
+// (AUTH-44、PRES-05)。
 // 1回のログインに、1つ作り、ログイン状態が無効になれば、捨てる(app.ts)。
 
 import { createConversation, type HeldConversation } from './conversation';
 import { createList, type HeldList } from './list';
+import { createPresences, type ShownPresence } from './presence';
 import { createRequests, isCompleted, noticeFor, type Completed, type Notice } from './request';
 import { createStore } from './store';
 import type {
@@ -15,16 +17,20 @@ import type {
   History,
   ListedConversation,
   Message,
+  MessageDelivery,
   Profile,
   Result,
   Transport,
 } from './types';
 
 // ConversationState は、開いている会話について、画面が示すもの。
-export type ConversationState = Omit<HeldConversation, 'partnerId'> & { partner: Profile };
+export type ConversationState = Omit<HeldConversation, 'partnerId'> & { partner: Profile; presence: ShownPresence };
+
+// ListItem は、会話の一覧の1件について、画面が示すもの。presence は、相手のプレゼンスである。
+export type ListItem = Omit<ListedConversation, 'partnerPresence'> & { presence: ShownPresence };
 
 // ListState は、会話の一覧について、画面が示すもの。並びは、HeldList の entries と、同じである。
-export type ListState = Omit<HeldList, 'entries'> & { conversations: readonly ListedConversation[] };
+export type ListState = Omit<HeldList, 'entries'> & { conversations: readonly ListItem[] };
 
 // FindState は、相手の特定の状態。
 interface FindState {
@@ -60,7 +66,7 @@ export interface Chat {
   send(): void;
   // 過去へ遡る(MSG-15)。
   loadOlder(): void;
-  // 届いた内容を扱う(MSG-14、CNV-10)。
+  // 届いた内容を扱う(MSG-14、CNV-10、PRES-05)。
   receive(delivery: Delivery): void;
   // 復帰の取得を求め、結果を、示さずに持つ(RCN-03)。別の利用者のものでありうるためである(RCN-06)。すべての応答を得た時に、
   // onSettled を呼ぶ。complete が false は、完了しなかった取得があること(RCN-04)を表し、持った結果は、捨てている。
@@ -101,7 +107,17 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
   const requests = createRequests(onLoginRequired);
   // profiles は、相手を識別する値ごとの、最後に得たプロフィール(AUTH-44)。
   const profiles = new Map<string, Profile>();
-  const list = createList({ transport, ask: requests.ask, learn, onChange: publish });
+  // presences は、相手のプレゼンス(PRES-05)。一覧にない相手の変化も、持つ。
+  const presences = createPresences();
+  const list = createList({
+    transport,
+    ask: requests.ask,
+    learn: ({ partner, partnerPresence }) => {
+      learn(partner);
+      presences.learn(partner.id, partnerPresence);
+    },
+    onChange: publish,
+  });
   const conversation = createConversation({
     transport,
     ask: requests.ask,
@@ -141,7 +157,11 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
       ...search,
       list: {
         ...listRest,
-        conversations: entries.map(({ partnerId, ...rest }) => ({ ...rest, partner: profileOf(partnerId) })),
+        conversations: entries.map(({ partnerId, ...rest }) => ({
+          ...rest,
+          partner: profileOf(partnerId),
+          presence: presences.of(partnerId),
+        })),
       },
       conversation: exposeConversation(conversation.get()),
     };
@@ -150,7 +170,9 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
   function exposeConversation(held: HeldConversation | null): ConversationState | null {
     if (held === null) return null;
     const { partnerId, ...rest } = held;
-    return { ...rest, partner: profileOf(partnerId) };
+    // 成立していない会話の相手には、プレゼンスを示さない(PRES-05)。
+    const presence = rest.conversationId === null ? null : presences.of(partnerId);
+    return { ...rest, partner: profileOf(partnerId), presence };
   }
 
   function publish(): void {
@@ -162,8 +184,8 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
     publish();
   }
 
-  // partnerIn は、届いた内容の会話の、相手を識別する値を返す(MSG-14)。自分の会話でない場合は、null である。
-  function partnerIn({ participantIds: [a, b] }: Delivery): string | null {
+  // partnerIn は、届いたメッセージの会話の、相手を識別する値を返す(MSG-14)。自分の会話でない場合は、null である。
+  function partnerIn({ participantIds: [a, b] }: MessageDelivery): string | null {
     if (a === me.id) return b;
     return b === me.id ? a : null;
   }
@@ -200,6 +222,11 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
   }
 
   function receive(delivery: Delivery): void {
+    if (delivery.kind === 'presence') {
+      presences.learn(delivery.userId, delivery.presence);
+      publish();
+      return;
+    }
     const { message } = delivery;
     const partnerId = partnerIn(delivery);
     list.reflect(message);
@@ -254,6 +281,9 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
     if (recovery === null) return;
     const { generation, list: listOutcome, history } = recovery;
     recovery = null;
+    // 切れている間の変化は、届いていないため、それまでに得たプレゼンスを、すべて捨てる。取得した一覧が、拒否されていた場合も、
+    // 同じである(PRES-05)。順を示す値は、サーバーの再起動を越えて、比べられないためでもある(PRES-04)。
+    presences.clear();
     if (listOutcome !== null) list.replace(listOutcome);
     // 待つ間に、会話を開いていれば(同じ会話でも)、その会話を、そのまま示す。その履歴は、接続が成り立った後に、求めている。
     if (history !== null && opened() === generation) {
@@ -297,6 +327,7 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
       list.close();
       conversation.close();
       profiles.clear();
+      presences.clear();
       search = initialFind;
       established.clear();
       state.close(expose());
