@@ -258,6 +258,8 @@ type FindConversationOutput struct {
 	Established bool
 	// ConversationID は、Established が true の場合にだけ、入る。
 	ConversationID string
+	// Blocking は、要求を行った利用者が、相手をブロックしていることを示す(CNV-02)。
+	Blocking bool
 }
 
 // ListConversationsInput は、ListConversations の入力。
@@ -292,11 +294,13 @@ type PresenceOutput struct {
 // ListedConversationOutput は、一覧の1件。連絡先は、持たない(CNV-08)。
 type ListedConversationOutput struct {
 	ConversationID string
-	Partner        ProfileOutput
-	// PartnerPresence は、相手の、応答を作る時点のプレゼンス。
-	PartnerPresence PresenceOutput
+	Partner        PartnerOutput
+	// PartnerPresence は、相手の、応答を作る時点のプレゼンス。nil は、示さないことを表す(PRES-04)。
+	PartnerPresence *PresenceOutput
 	// LastSentAt は、最後の送信の日時。
 	LastSentAt time.Time
+	// Blocking は、要求を行った利用者が、相手をブロックしていることを示す。
+	Blocking bool
 }
 
 // SendMessageInput は、SendMessage の入力。nil は、指定がないことを表す(MSG-10)。
@@ -344,7 +348,7 @@ type ListBlockedPartnersOutput struct {
 // PartnerOutput は、相手のプロフィール。
 type PartnerOutput struct {
 	ID string
-	// Handle は、識別名。nil は、示さないことを表す(BLK-10)。
+	// Handle は、識別名。nil は、示さないことを表す(CNV-08、BLK-10)。
 	Handle      *string
 	DisplayName string
 }
@@ -458,6 +462,10 @@ const (
 	ReasonContactInvalid
 	// ReasonContactChangeInvalid は、変更のための資格が、無効である(AUTH-57)。
 	ReasonContactChangeInvalid
+	// ReasonBlocking は、要求を行った利用者が、相手をブロックしている(MSG-22)。
+	ReasonBlocking
+	// ReasonSendRefused は、送信を受け付けない(MSG-23)。相手にブロックされていることを、示さない。
+	ReasonSendRefused
 )
 
 // FieldReason は、項目ごとの、正しくない理由。ゼロ値は、その項目が、正しいことを表す。

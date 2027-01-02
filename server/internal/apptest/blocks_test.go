@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
 )
 
@@ -276,4 +278,164 @@ func TestBlockedPartnersPages(t *testing.T) {
 			wantError(t, e.do("GET", after(position), alice, ""), http.StatusBadRequest, "invalid_input")
 		})
 	}
+}
+
+// find は、相手の識別名を指定して、会話を求める。
+func (e *env) find(actor, partner user) response {
+	e.t.Helper()
+	return e.do("GET", "/api/conversations?partner="+url.QueryEscape(partner.handle), actor, "")
+}
+
+// relatedJSON は、ブロックの関係にある会話の、一覧の1件の、応答の形を返す。プレゼンスと、順を示す値は、示さない。
+func relatedJSON(t *testing.T, partner user, last message, showsHandle, blocking bool) string {
+	t.Helper()
+	return `{"conversationId":"` + last.ConversationID + `","partner":` + blockedJSON(t, partner, showsHandle) +
+		`,"partnerPresence":null,"lastSentAt":"` + last.SentAt + `","blocking":` + strconv.FormatBool(blocking) + `}`
+}
+
+// CNV-02、CNV-04、CMN-12: ブロックしている相手は、プロフィールと、ブロックしていることを示す。相手からブロックされている場合の応答は、
+// 会話が成立していても、双方がブロックしていても、居ない相手と、状態コードと本体まで、同じである。こちらだけを、相手を含めずに記録する。
+func TestFindConversationBlocked(t *testing.T) {
+	e := newChatEnv(t)
+	conv := e.mustSendTo(e.alice, e.bob, "成立させる").ConversationID
+	wantOK(t, e.blockIn(e.alice, conv), `{}`)
+	wantOK(t, e.blockTo(e.alice, e.carol), `{}`)
+	e.log.reset()
+
+	wantOK(t, e.find(e.alice, e.bob), `{"partner":`+e.bob.profile(t)+`,"conversationId":"`+conv+`","blocking":true}`)
+	wantOK(t, e.find(e.alice, e.carol), `{"partner":`+e.carol.profile(t)+`,"conversationId":null,"blocking":true}`)
+	absent := e.find(e.bob, user{handle: newHandle(t)})
+	wantError(t, absent, http.StatusNotFound, "not_found")
+	if got := e.log.String(); got != "" {
+		t.Errorf("記録しないことを、記録に書いた:\n%s", got)
+	}
+
+	for name, actor := range map[string]user{"会話が成立している": e.bob, "会話が成立していない": e.carol} {
+		if resp := e.find(actor, e.alice); resp != absent {
+			t.Errorf("%s場合の応答が、居ない相手と違う: %d %s", name, resp.status, resp.body)
+		}
+	}
+	wantOK(t, e.blockIn(e.bob, conv), `{}`)
+	for name, resp := range map[string]response{"後にブロックした側": e.find(e.bob, e.alice), "先にブロックした側": e.find(e.alice, e.bob)} {
+		if resp != absent {
+			t.Errorf("双方の場合の、%sの応答が、居ない相手と違う: %d %s", name, resp.status, resp.body)
+		}
+	}
+	e.wantDenied("find_conversation", e.bob, e.carol, e.bob, e.alice)
+
+	// 双方が解除すると、元に戻る。
+	wantOK(t, e.unblock(e.alice, e.bob.id), `{}`)
+	wantOK(t, e.unblock(e.bob, e.alice.id), `{}`)
+	wantOK(t, e.find(e.bob, e.alice), `{"partner":`+e.alice.profile(t)+`,"conversationId":"`+conv+`","blocking":false}`)
+}
+
+// wantDenied は、記録が、ブロックの関係による拒否だけであり、要求を行った利用者が、actors であることを、順に依らずに確かめる。
+// 行の全体を比べるため、相手を含めた行は、当たらない。
+func (e *env) wantDenied(operation string, actors ...user) {
+	e.t.Helper()
+	var got, want []string
+	for line := range strings.Lines(e.log.String()) {
+		_, rest, _ := strings.Cut(strings.TrimSpace(line), "msg=")
+		got = append(got, rest)
+	}
+	for _, actor := range actors {
+		want = append(want, "block_denied operation="+operation+" source=127.0.0.1 actor="+actor.id)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		e.t.Errorf("記録が違う:\n got  %q\n want %q", got, want)
+	}
+}
+
+// CNV-08、CNV-13、PRES-04: ブロックの関係にある会話も、双方の一覧に残る。プレゼンスは、どちらの側にも、示さない。識別名は、相手から
+// ブロックされている側に、示さない。1件分の応答は、一覧の1件と、同じ内容である。解除すると、元に戻る。
+func TestConversationListBlocked(t *testing.T) {
+	e := newChatEnv(t)
+	last := e.mustSendTo(e.alice, e.bob, "ブロックの前")
+	want := func(actor user, one string) {
+		t.Helper()
+		wantOK(t, e.do("GET", "/api/conversation-list", actor, ""), `{"conversations":[`+one+`],"next":null}`)
+		wantOK(t, e.do("GET", "/api/conversation-list/"+last.ConversationID, actor, ""), one)
+	}
+
+	wantOK(t, e.blockIn(e.alice, last.ConversationID), `{}`)
+	want(e.alice, relatedJSON(t, e.bob, last, true, true))
+	want(e.bob, relatedJSON(t, e.alice, last, false, false))
+
+	wantOK(t, e.blockIn(e.bob, last.ConversationID), `{}`)
+	want(e.alice, relatedJSON(t, e.bob, last, false, true))
+	want(e.bob, relatedJSON(t, e.alice, last, false, true))
+
+	wantOK(t, e.unblock(e.alice, e.bob.id), `{}`)
+	want(e.alice, relatedJSON(t, e.bob, last, false, false))
+	want(e.bob, relatedJSON(t, e.alice, last, true, true))
+
+	wantOK(t, e.unblock(e.bob, e.alice.id), `{}`)
+	want(e.alice, listedJSON(t, e.bob, last))
+	want(e.bob, listedJSON(t, e.alice, last))
+}
+
+// MSG-12、MSG-22、MSG-23、MSG-08、CMN-12: ブロックの関係にある間の送信を、2つの形で拒否する。ブロックの前に保管されたメッセージの、
+// 送り直しも、拒否する。どれも、保管も、配信もしない。解除の後は、送信でき、拒否した送信は、自動では行われていない。
+func TestSendMessageBlocked(t *testing.T) {
+	e := newChatEnv(t)
+	sendID := newUUID(t)
+	first := e.sendTo(e.alice, e.bob, sendID, "ブロックの前")
+	conv := mustMessage(t, first).ConversationID
+	alice, bob := e.stream(e.alice), e.stream(e.bob)
+	wantOK(t, e.blockIn(e.bob, conv), `{}`)
+	e.log.reset()
+
+	absent := e.sendTo(e.alice, user{handle: newHandle(t), id: newUUID(t)}, newUUID(t), "居ない相手")
+	wantError(t, absent, http.StatusNotFound, "not_found")
+	// alice は、bob からブロックされている。
+	wantError(t, e.sendIn(e.alice, conv, newUUID(t), "会話の形"), http.StatusForbidden, "send_refused")
+	wantError(t, e.sendIn(e.alice, conv, sendID, "ブロックの前"), http.StatusForbidden, "send_refused")
+	for name, id := range map[string]string{"新しい送信": newUUID(t), "送り直し": sendID} {
+		if resp := e.sendTo(e.alice, e.bob, id, "相手の形"); resp != absent {
+			t.Errorf("%sの応答が、居ない相手と違う: %d %s", name, resp.status, resp.body)
+		}
+	}
+	// bob は、alice をブロックしている。
+	wantError(t, e.sendIn(e.bob, conv, newUUID(t), "会話の形"), http.StatusConflict, "blocking")
+	wantError(t, e.sendTo(e.bob, e.alice, newUUID(t), "相手の形"), http.StatusConflict, "blocking")
+	e.wantDenied("send_message", e.alice, e.alice, e.alice, e.alice, e.bob, e.bob)
+
+	// 双方がブロックしている間は、相手の形は、見つからないことを、会話の形は、自分がブロックしていることを示す。
+	wantOK(t, e.blockIn(e.alice, conv), `{}`)
+	if resp := e.sendTo(e.alice, e.bob, newUUID(t), "双方"); resp != absent {
+		t.Errorf("双方の場合の応答が、居ない相手と違う: %d %s", resp.status, resp.body)
+	}
+	wantError(t, e.sendIn(e.alice, conv, newUUID(t), "双方"), http.StatusConflict, "blocking")
+	// alice だけが解除しても、bob のブロックは、残る。
+	wantOK(t, e.unblock(e.alice, e.bob.id), `{}`)
+	wantError(t, e.sendIn(e.alice, conv, newUUID(t), "alice の解除の後"), http.StatusForbidden, "send_refused")
+
+	// 双方が解除すると、送信でき、次に届くのは、その送信である。送り直しは、最初の完了を示す。
+	wantOK(t, e.unblock(e.bob, e.alice.id), `{}`)
+	if resp := e.sendIn(e.alice, conv, sendID, "ブロックの前"); resp != first {
+		t.Errorf("解除の後の、送り直しの応答が違う: %d %s", resp.status, resp.body)
+	}
+	after := e.mustSendIn(e.alice, conv, "解除の後")
+	for name, conn := range map[string]*websocket.Conn{"alice": alice, "bob": bob} {
+		if got := receive(t, conn); got != after {
+			t.Errorf("%s に、拒否した送信を、配信した: %+v", name, got)
+		}
+	}
+	msgs, _ := e.history(e.bob, conv, "")
+	wantPositions(t, msgs, 1, 2)
+}
+
+// MSG-12、MSG-22: 成立していない会話の相手への、最初の送信も、拒否し、会話を成立させない。
+func TestFirstMessageBlocked(t *testing.T) {
+	e := newChatEnv(t)
+	wantOK(t, e.blockTo(e.alice, e.bob), `{}`)
+	wantError(t, e.sendTo(e.alice, e.bob, newUUID(t), "ブロックしている相手へ"), http.StatusConflict, "blocking")
+	wantError(t, e.sendTo(e.bob, e.alice, newUUID(t), "ブロックされている相手へ"), http.StatusNotFound, "not_found")
+	if conv := e.findConversation(e.alice, e.bob.handle); conv != "" {
+		t.Errorf("拒否した送信で、会話が成立した: %s", conv)
+	}
+	wantOK(t, e.unblock(e.alice, e.bob.id), `{}`)
+	e.mustSendTo(e.bob, e.alice, "解除の後")
 }

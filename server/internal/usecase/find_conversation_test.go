@@ -5,12 +5,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/inport"
 	"github.com/AkinoriS83/ca-chat-app/server/internal/outport"
 )
 
 func (f *fixture) find(caller inport.Caller, partner string) (inport.FindConversationOutput, error) {
-	return NewFindConversation(f.sessions, f.accounts, f.store, f.limiter, f.log, f.clock).
+	return NewFindConversation(f.sessions, f.accounts, f.store, f.blocks, f.limiter, f.log, f.clock).
 		Execute(context.Background(), inport.FindConversationInput{Caller: caller, Partner: partner})
 }
 
@@ -28,7 +29,7 @@ func TestFindConversation(t *testing.T) {
 	if out != want {
 		t.Errorf("got %+v, want %+v", out, want)
 	}
-	wantEvents(t, f.events, "FindSession", "FindByHandle", "FindByPair")
+	wantEvents(t, f.events, "FindSession", "FindByHandle", "Directions", "FindByPair")
 
 	out, err = f.find(as(alice), "carol")
 	if err != nil {
@@ -67,6 +68,39 @@ func TestFindConversationRejections(t *testing.T) {
 	}
 }
 
+// CNV-02、CNV-04、CMN-12: 要求を行った利用者がブロックしている相手は、プロフィールとともに、ブロックしていることを示す。相手が、
+// 要求を行った利用者をブロックしている場合は、会話が成立していても、双方がブロックしていても、居ない相手と同じ拒否とし、記録する。
+func TestFindConversationBlocked(t *testing.T) {
+	for name, partner := range map[string]domain.UserID{"会話が成立している": bob, "会話が成立していない": carol} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.blocked(alice, partner)
+			out, err := f.find(as(alice), handleOf(partner))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !out.Blocking || out.Partner.ID != string(partner) || out.Partner.Handle != handleOf(partner) || out.Established != (partner == bob) {
+				t.Errorf("ブロックしている相手の結果が違う: %+v", out)
+			}
+			wantRecorded(t, f.log)
+
+			for _, mutual := range []bool{false, true} {
+				f := newFixture(t)
+				f.blocked(partner, alice)
+				if mutual {
+					f.blocked(alice, partner)
+				}
+				out, err := f.find(as(alice), handleOf(partner))
+				if err != error(inport.Rejection{Reason: inport.ReasonNotFound}) || out != (inport.FindConversationOutput{}) {
+					t.Fatalf("拒否が違う(双方 %v): %+v %#v", mutual, out, err)
+				}
+				wantEvents(t, f.events, "FindSession", "FindByHandle", "Directions")
+				wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventBlockDenied, Operation: "find_conversation", Source: testSource, Actor: alice})
+			}
+		})
+	}
+}
+
 // CNV-07: 利用者ごとに、1時間に30回まで。後の判定で拒否した要求も、数える。CNV-03、CNV-04 より先に判定する。
 func TestFindConversationLimit(t *testing.T) {
 	f := newFixture(t)
@@ -98,6 +132,7 @@ func TestFindConversationLimit(t *testing.T) {
 func TestFindConversationFailure(t *testing.T) {
 	for name, inject := range map[string]func(f *fixture){
 		"相手を引けない": func(f *fixture) { f.accounts.errs["FindByHandle"] = errInjected },
+		"向きを引けない": func(f *fixture) { f.blocks.errs["Directions"] = errInjected },
 		"会話を引けない": func(f *fixture) { f.store.findErr = errInjected },
 	} {
 		t.Run(name, func(t *testing.T) {

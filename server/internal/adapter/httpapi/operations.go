@@ -21,7 +21,7 @@ func (h *Handler) findConversation(w http.ResponseWriter, r *http.Request) {
 		h.writePortError(w, r, operation, err)
 		return
 	}
-	resp := conversationJSON{Partner: toProfileJSON(out.Partner)}
+	resp := conversationJSON{Partner: toProfileJSON(out.Partner), Blocking: out.Blocking}
 	if out.Established {
 		resp.ConversationID = &out.ConversationID
 	}

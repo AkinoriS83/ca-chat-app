@@ -18,6 +18,7 @@ type ReadListedConversation struct {
 	sessions outport.Sessions
 	accounts outport.Accounts
 	store    outport.MessageStore
+	blocks   outport.Blocks
 	delivery outport.Delivery
 	log      outport.EventLog
 	now      func() time.Time
@@ -26,8 +27,8 @@ type ReadListedConversation struct {
 var _ inport.ReadListedConversation = (*ReadListedConversation)(nil)
 
 // NewReadListedConversation は、ReadListedConversation を作る。now は、現在の時刻を返す関数である。
-func NewReadListedConversation(sessions outport.Sessions, accounts outport.Accounts, store outport.MessageStore, delivery outport.Delivery, log outport.EventLog, now func() time.Time) *ReadListedConversation {
-	return &ReadListedConversation{sessions: sessions, accounts: accounts, store: store, delivery: delivery, log: log, now: now}
+func NewReadListedConversation(sessions outport.Sessions, accounts outport.Accounts, store outport.MessageStore, blocks outport.Blocks, delivery outport.Delivery, log outport.EventLog, now func() time.Time) *ReadListedConversation {
+	return &ReadListedConversation{sessions: sessions, accounts: accounts, store: store, blocks: blocks, delivery: delivery, log: log, now: now}
 }
 
 // Execute は、会話について、一覧の1件と同じ内容を、その時点の値で返す。
@@ -50,7 +51,7 @@ func (u *ReadListedConversation) Execute(ctx context.Context, in inport.ReadList
 	if err != nil {
 		return inport.ListedConversationOutput{}, op.fail("最後の送信の日時を引けなかった", err)
 	}
-	described, err := describeListed(ctx, u.accounts, u.delivery, op, []domain.ListedConversation{{Conversation: conv, LastSentAt: at}})
+	described, err := describeListed(ctx, u.accounts, u.blocks, u.delivery, op, []domain.ListedConversation{{Conversation: conv, LastSentAt: at}})
 	if err != nil {
 		return inport.ListedConversationOutput{}, err
 	}

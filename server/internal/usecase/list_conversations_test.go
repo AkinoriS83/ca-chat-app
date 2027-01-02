@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -12,7 +13,7 @@ import (
 )
 
 func (f *fixture) listConversations(caller inport.Caller, after *string) (inport.ListConversationsOutput, error) {
-	return NewListConversations(f.sessions, f.accounts, f.store, f.delivery, f.log, f.clock).
+	return NewListConversations(f.sessions, f.accounts, f.store, f.blocks, f.delivery, f.log, f.clock).
 		Execute(context.Background(), inport.ListConversationsInput{Caller: caller, After: after})
 }
 
@@ -31,7 +32,7 @@ func (f *fixture) listBob() {
 }
 
 // CNV-08: 先頭から、50件までを求め、保管先が返した並びの通りに、相手の、その時点のプロフィールと、
-// プレゼンス(PRES-04)を添えて返す。相手は、会話の数に依らず、1回で引く。プレゼンスは、相手の、数える接続の数から決め、引いた時の、順を示す値を添える。
+// プレゼンス(PRES-04)を添えて返す。相手と、ブロックの向きは、会話の数に依らず、1回で引く。プレゼンスは、相手の、数える接続の数から決め、引いた時の、順を示す値を添える。
 func TestListConversations(t *testing.T) {
 	f := newFixture(t)
 	f.listBob()
@@ -44,21 +45,62 @@ func TestListConversations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantEvents(t, f.events, "FindSession", "ListByParticipant", "FindByIDs", "CountOf", "CountOf")
+	wantEvents(t, f.events, "FindSession", "ListByParticipant", "FindByIDs", "Directions", "CountOf", "CountOf")
 	if f.store.listedUser != bob || f.store.listedAfter != nil || f.store.listedLimit != 50 {
 		t.Fatalf("一覧の求め方が違う: user=%s after=%v limit=%d", f.store.listedUser, f.store.listedAfter, f.store.listedLimit)
 	}
 	want := []inport.ListedConversationOutput{
-		{ConversationID: convBobCarol, Partner: inport.ProfileOutput{ID: string(carol), Handle: "carol", DisplayName: "表示名 carol"}, PartnerPresence: inport.PresenceOutput{Online: true, Revision: 7}, LastSentAt: listedNewer},
-		{ConversationID: convAliceBob, Partner: inport.ProfileOutput{ID: string(alice), Handle: "alice", DisplayName: name.String()}, PartnerPresence: inport.PresenceOutput{Online: false, Revision: 8}, LastSentAt: listedOlder},
+		{ConversationID: convBobCarol, Partner: inport.PartnerOutput{ID: string(carol), Handle: ptr("carol"), DisplayName: "表示名 carol"}, PartnerPresence: &inport.PresenceOutput{Online: true, Revision: 7}, LastSentAt: listedNewer},
+		{ConversationID: convAliceBob, Partner: inport.PartnerOutput{ID: string(alice), Handle: ptr("alice"), DisplayName: name.String()}, PartnerPresence: &inport.PresenceOutput{Online: false, Revision: 8}, LastSentAt: listedOlder},
 	}
-	if !slices.Equal(out.Conversations, want) {
+	if !reflect.DeepEqual(out.Conversations, want) {
 		t.Errorf("got %+v, want %+v", out.Conversations, want)
 	}
 	if out.Next != nil {
 		t.Errorf("続きがないのに、位置を返した: %q", *out.Next)
 	}
 	wantRecorded(t, f.log)
+}
+
+// CNV-08、PRES-04、BLK-08: ブロックの向きごとの、一覧の1件。識別名は、相手が、要求を行った利用者をブロックしている場合に、
+// プレゼンスは、ブロックの関係にある場合に、示さない。示さない相手の、登録の数は、引かない。ほかの会話には、及ばない。
+func TestListConversationsBlocked(t *testing.T) {
+	for name, tt := range map[string]struct {
+		blocking, blockedBy bool
+		handle              *string
+	}{
+		"相手を、ブロックしている": {true, false, ptr("carol")},
+		"相手が、ブロックしている": {false, true, nil},
+		"双方が、ブロックしている": {true, true, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.listBob()
+			f.delivery.counts = map[domain.UserID]fakeCount{carol: {2, 7}, alice: {1, 8}}
+			if tt.blocking {
+				f.blocked(bob, carol)
+			}
+			if tt.blockedBy {
+				f.blocked(carol, bob)
+			}
+			// 相手どうしのブロックは、要求を行った利用者に、関わらない。
+			f.blocked(alice, carol)
+
+			out, err := f.listConversations(as(bob), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantEvents(t, f.events, "FindSession", "ListByParticipant", "FindByIDs", "Directions", "CountOf")
+			want := []inport.ListedConversationOutput{
+				{ConversationID: convBobCarol, Partner: inport.PartnerOutput{ID: string(carol), Handle: tt.handle, DisplayName: "表示名 carol"}, LastSentAt: listedNewer, Blocking: tt.blocking},
+				{ConversationID: convAliceBob, Partner: inport.PartnerOutput{ID: string(alice), Handle: ptr("alice"), DisplayName: "表示名 alice"}, PartnerPresence: &inport.PresenceOutput{Online: true, Revision: 8}, LastSentAt: listedOlder},
+			}
+			if !reflect.DeepEqual(out.Conversations, want) {
+				t.Errorf("got %+v, want %+v", out.Conversations, want)
+			}
+			wantRecorded(t, f.log)
+		})
+	}
 }
 
 // CNV-08: 続きが残っている場合は、返した最後の会話の位置を返す。その値を指定すると、その位置より後ろを求める。
@@ -116,6 +158,7 @@ func TestListConversationsFailure(t *testing.T) {
 	}{
 		"一覧を引けない": {func(f *fixture) { f.store.listedErr = errInjected }, errInjected},
 		"相手を引けない": {func(f *fixture) { f.accounts.errs["FindByIDs"] = errInjected }, errInjected},
+		"向きを引けない": {func(f *fixture) { f.blocks.errs["Directions"] = errInjected }, errInjected},
 		"相手が居ない":  {func(f *fixture) { f.accounts.users = nil }, errPartnerMissing},
 		"一部の相手が居ない": {func(f *fixture) {
 			f.accounts.users = slices.DeleteFunc(f.accounts.users, func(a account) bool { return a.user.ID == alice })

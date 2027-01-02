@@ -58,7 +58,7 @@ func TestEditProfile(t *testing.T) {
 	wantOK(t, e.edit(e.alice, edited.handle, edited.name), edited.profile(t))
 	wantOK(t, e.do("GET", "/api/session", e.alice, ""), edited.profile(t))
 	resp := e.do("GET", "/api/conversations?partner="+edited.handle, e.bob, "")
-	wantOK(t, resp, `{"partner":`+edited.profile(t)+`,"conversationId":null}`)
+	wantOK(t, resp, `{"partner":`+edited.profile(t)+`,"conversationId":null,"blocking":false}`)
 
 	// 以前の識別名では、特定できず、ほかの利用者が使える。別の利用者は、編集できない。
 	wantError(t, e.do("GET", "/api/conversations?partner="+old, e.bob, ""), http.StatusNotFound, "not_found")

@@ -19,15 +19,16 @@ import (
 type listed struct {
 	ConversationID string `json:"conversationId"`
 	Partner        struct {
-		ID          string `json:"id"`
-		Handle      string `json:"handle"`
-		DisplayName string `json:"displayName"`
+		ID          string  `json:"id"`
+		Handle      *string `json:"handle"`
+		DisplayName string  `json:"displayName"`
 	} `json:"partner"`
-	PartnerPresence struct {
+	PartnerPresence *struct {
 		Online   bool   `json:"online"`
 		Revision uint64 `json:"revision"`
 	} `json:"partnerPresence"`
 	LastSentAt string `json:"lastSentAt"`
+	Blocking   bool   `json:"blocking"`
 }
 
 // savePartner は、利用者を、保管の操作で、直接作る。登録の要求には、送信元ごとの上限があり(AUTH-13、AUTH-14)、
@@ -118,7 +119,7 @@ func mustList(t *testing.T, resp response) (conversations []listed, next string)
 // 相手は、オフラインである。どの利用者も、配信の接続を、まだ1度も求めていない場合に使う(順を示す値が、始めの 0 である)。
 func listedJSON(t *testing.T, partner user, last message) string {
 	t.Helper()
-	return `{"conversationId":"` + last.ConversationID + `","partner":` + partner.profile(t) + `,"partnerPresence":{"online":false,"revision":0},"lastSentAt":"` + last.SentAt + `"}`
+	return `{"conversationId":"` + last.ConversationID + `","partner":` + partner.profile(t) + `,"partnerPresence":{"online":false,"revision":0},"lastSentAt":"` + last.SentAt + `","blocking":false}`
 }
 
 // wantConversations は、会話の識別子の並びを確かめる。
@@ -201,7 +202,7 @@ func TestConversationListPages(t *testing.T) {
 		t.Errorf("50件の利用者で、残っていることになっている: %s", next)
 	}
 	for _, one := range first {
-		if p := partners[one.ConversationID]; one.Partner.ID != p.id || one.Partner.Handle != p.handle || one.Partner.DisplayName != p.name {
+		if p := partners[one.ConversationID]; one.Partner.ID != p.id || one.Partner.Handle == nil || *one.Partner.Handle != p.handle || one.Partner.DisplayName != p.name {
 			t.Errorf("相手が違う: got %+v, want %s %s", one.Partner, p.id, p.handle)
 		}
 	}

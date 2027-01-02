@@ -25,6 +25,7 @@ type SendMessage struct {
 	sessions outport.Sessions
 	accounts outport.Accounts
 	store    outport.MessageStore
+	blocks   outport.Blocks
 	limiter  outport.Limiter
 	delivery outport.Delivery
 	log      outport.EventLog
@@ -34,15 +35,16 @@ type SendMessage struct {
 var _ inport.SendMessage = (*SendMessage)(nil)
 
 // NewSendMessage は、SendMessage を作る。now は、現在の時刻を返す関数である。
-func NewSendMessage(sessions outport.Sessions, accounts outport.Accounts, store outport.MessageStore, limiter outport.Limiter, delivery outport.Delivery, log outport.EventLog, now func() time.Time) *SendMessage {
-	return &SendMessage{sessions: sessions, accounts: accounts, store: store, limiter: limiter, delivery: delivery, log: log, now: now}
+func NewSendMessage(sessions outport.Sessions, accounts outport.Accounts, store outport.MessageStore, blocks outport.Blocks, limiter outport.Limiter, delivery outport.Delivery, log outport.EventLog, now func() time.Time) *SendMessage {
+	return &SendMessage{sessions: sessions, accounts: accounts, store: store, blocks: blocks, limiter: limiter, delivery: delivery, log: log, now: now}
 }
 
 // Execute は、メッセージを保管し、会話の参加者へ届けて、保管したメッセージを返す。
 //
 //   - 送信の日時は、手順の最初に、1度だけ取り、ミリ秒までに切り捨てる(MSG-07)。保管した値と、端末へ渡す値を、同じにするためである。
 //   - 判定の順は、ログイン状態(AUTH-03)、頻度の上限(MSG-20、MSG-21)、本文(MSG-09)、送信の形(MSG-10)、
-//     相手(MSG-11、MSG-12)または会話(MSG-12)である。頻度の上限は、後の判定で拒否する送信も、数える(CMN-11)。
+//     相手(MSG-11、MSG-12)または会話(MSG-12)、ブロックの関係(MSG-22、MSG-23)である。頻度の上限は、後の判定で拒否する
+//     送信も、数える(CMN-11)。同じ送信(MSG-08)の送り直しも、ブロックの関係にある間は、拒否する。
 //   - 保管に失敗した場合は、届けずに、処理の失敗を返す(CMN-07、MSG-13)。
 //   - 届けるのは、新たに保管した場合だけである。同じ送信として扱った場合(MSG-08)は、届けずに、
 //     最初に保管したメッセージを返す。
@@ -87,19 +89,34 @@ func (u *SendMessage) Execute(ctx context.Context, in inport.SendMessageInput) (
 	}
 
 	var pair domain.Pair
+	var direction domain.BlockDirection
 	if hasPartner {
 		// 相手を指定する形(MSG-06)。保管するのは、利用者を識別する値であり、引いた後に、識別名が替わっても、
 		// 届く相手は、変わらない(ADR-0014)。
 		if pair, err = findSpecifiedPartner(ctx, u.accounts, op, *in.Partner, *in.PartnerID); err != nil {
 			return inport.MessageOutput{}, err
 		}
+		if direction, err = rejectBlockedBy(ctx, u.blocks, op, pair.Other(op.actor)); err != nil {
+			return inport.MessageOutput{}, err
+		}
 	} else {
-		// 会話を指定する形。会話は、消えないため、引いてから保管するまでの間に、判定は、変わらない。
+		// 会話を指定する形。会話は、消えないため、引いてから保管するまでの間に、参加者の判定は、変わらない。
 		conv, err := findJoinedConversation(ctx, u.store, op, *in.ConversationID)
 		if err != nil {
 			return inport.MessageOutput{}, err
 		}
 		pair = conv.Pair
+		if direction, err = directionTo(ctx, u.blocks, op, pair.Other(op.actor)); err != nil {
+			return inport.MessageOutput{}, err
+		}
+	}
+	// 双方がブロックしている場合は、MSG-22 を、先に判定する。MSG-23 に当たるのは、会話を指定する形だけである。
+	// 判定の後に確定したブロックは、保管の時に、確かめ直さない(ADR-0021)。
+	if direction.Blocking {
+		return inport.MessageOutput{}, op.denyByBlock(inport.ReasonBlocking)
+	}
+	if direction.BlockedBy {
+		return inport.MessageOutput{}, op.denyByBlock(inport.ReasonSendRefused)
 	}
 
 	msg, created, err := u.store.Save(ctx, pair, domain.Draft{Sender: op.actor, SendID: sendID, Body: body, SentAt: sentAt})

@@ -147,16 +147,17 @@ func directionTo(ctx context.Context, blocks outport.Blocks, op *operation, part
 }
 
 // rejectBlockedBy は、相手を指定する形の要求について、partner が、要求を行った利用者をブロックしていれば、記録して、
-// 見つからないこととして拒否する(BLK-05)。相手が居ない場合と、同じ理由である。要求を行った利用者も、ブロックしている場合を含む。
-func rejectBlockedBy(ctx context.Context, blocks outport.Blocks, op *operation, partner domain.UserID) error {
+// 見つからないこととして拒否する(CNV-04、MSG-12、BLK-05)。相手が居ない場合と、同じ理由である。要求を行った利用者も、
+// ブロックしている場合を含む。拒否しない場合は、引いた向きを返す。
+func rejectBlockedBy(ctx context.Context, blocks outport.Blocks, op *operation, partner domain.UserID) (domain.BlockDirection, error) {
 	direction, err := directionTo(ctx, blocks, op, partner)
 	if err != nil {
-		return err
+		return domain.BlockDirection{}, err
 	}
 	if direction.BlockedBy {
-		return op.denyByBlock(inport.ReasonNotFound)
+		return domain.BlockDirection{}, op.denyByBlock(inport.ReasonNotFound)
 	}
-	return nil
+	return direction, nil
 }
 
 // denyByBlock は、ブロックの関係による拒否を、記録して、返す(CMN-12)。記録に、相手を含めない。
@@ -170,9 +171,10 @@ var errPartnerMissing = errors.New("会話の相手が、居ない")
 
 // describeListed は、一覧の会話を、並びの通りに、端末へ渡すデータ構造に詰める(CNV-08、CNV-13)。
 //
-// 相手は、2人のうち、要求を行った利用者でない方である。プロフィールと、プレゼンス(PRES-04)は、その時点の値を引く。
-// プロフィールは、会話ごとに引かず、まとめて引く。
-func describeListed(ctx context.Context, accounts outport.Accounts, delivery outport.Delivery, op *operation, listed []domain.ListedConversation) ([]inport.ListedConversationOutput, error) {
+// 相手は、2人のうち、要求を行った利用者でない方である。プロフィール、ブロックの向き、プレゼンス(PRES-04)は、その時点の値を引く。
+// プロフィールと、向きは、会話ごとに引かず、まとめて引く。識別名と、プレゼンスを示すかは、向きから決める。プレゼンスを示さない
+// 相手の、登録の数は、引かない。
+func describeListed(ctx context.Context, accounts outport.Accounts, blocks outport.Blocks, delivery outport.Delivery, op *operation, listed []domain.ListedConversation) ([]inport.ListedConversationOutput, error) {
 	ids := make([]domain.UserID, 0, len(listed))
 	for _, one := range listed {
 		ids = append(ids, one.Conversation.Pair.Other(op.actor))
@@ -181,19 +183,29 @@ func describeListed(ctx context.Context, accounts outport.Accounts, delivery out
 	if err != nil {
 		return nil, op.fail("会話の相手を引けなかった", err)
 	}
+	directions, err := blocks.Directions(ctx, op.actor, ids)
+	if err != nil {
+		return nil, op.fail("ブロックの向きを引けなかった", err)
+	}
 	described := make([]inport.ListedConversationOutput, 0, len(listed))
 	for i, one := range listed {
 		partner, found := partners[ids[i]]
 		if !found {
 			return nil, op.fail("会話の相手を引けなかった", errPartnerMissing)
 		}
-		counted, revision := delivery.CountOf(partner.ID)
-		described = append(described, inport.ListedConversationOutput{
-			ConversationID:  one.Conversation.ID.String(),
-			Partner:         toProfile(partner),
-			PartnerPresence: toPresence(domain.PresenceOf(counted), revision),
-			LastSentAt:      one.LastSentAt,
-		})
+		direction := directions[partner.ID]
+		out := inport.ListedConversationOutput{
+			ConversationID: one.Conversation.ID.String(),
+			Partner:        toPartnerProfile(partner, direction.ShowsHandle()),
+			LastSentAt:     one.LastSentAt,
+			Blocking:       direction.Blocking,
+		}
+		if direction.ShowsPresence() {
+			counted, revision := delivery.CountOf(partner.ID)
+			presence := toPresence(domain.PresenceOf(counted), revision)
+			out.PartnerPresence = &presence
+		}
+		described = append(described, out)
 	}
 	return described, nil
 }

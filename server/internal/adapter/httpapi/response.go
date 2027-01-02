@@ -35,6 +35,8 @@ const (
 	codeContactChangeInvalid = "contact_change_invalid"
 	codePartnerIsSelf        = "partner_is_self"
 	codeNotFound             = "not_found"
+	codeBlocking             = "blocking"
+	codeSendRefused          = "send_refused"
 	codeInternal             = "internal"
 )
 
@@ -71,6 +73,8 @@ type messageJSON struct {
 type conversationJSON struct {
 	Partner        profileJSON `json:"partner"`
 	ConversationID *string     `json:"conversationId"`
+	// Blocking は、要求を行った利用者が、相手をブロックしていることを示す(CNV-02)。
+	Blocking bool `json:"blocking"`
 }
 
 // profileJSON は、利用者のプロフィール。
@@ -114,11 +118,14 @@ type presenceJSON struct {
 }
 
 // listedConversationJSON は、会話の一覧の1件。一覧と、1件分の応答で、同じ形を使う(CNV-08、CNV-13)。
+// プレゼンスを、示さない場合は、partnerPresence が null になる(PRES-04)。
 type listedConversationJSON struct {
-	ConversationID  string       `json:"conversationId"`
-	Partner         profileJSON  `json:"partner"`
-	PartnerPresence presenceJSON `json:"partnerPresence"`
-	LastSentAt      string       `json:"lastSentAt"`
+	ConversationID  string        `json:"conversationId"`
+	Partner         partnerJSON   `json:"partner"`
+	PartnerPresence *presenceJSON `json:"partnerPresence"`
+	LastSentAt      string        `json:"lastSentAt"`
+	// Blocking は、要求を行った利用者が、相手をブロックしていることを示す(CNV-08)。
+	Blocking bool `json:"blocking"`
 }
 
 // conversationListJSON は、会話の一覧の応答。続きが残っていない場合は、next が null になる。
@@ -148,8 +155,12 @@ func toPartnerJSON(out inport.PartnerOutput) partnerJSON {
 	return partnerJSON{ID: out.ID, Handle: out.Handle, DisplayName: out.DisplayName}
 }
 
-func toPresenceJSON(out inport.PresenceOutput) presenceJSON {
-	return presenceJSON{Online: out.Online, Revision: out.Revision}
+// toPresenceJSON は、プレゼンスを、応答の形にする。示さないことを表す nil は、nil のままにする。
+func toPresenceJSON(out *inport.PresenceOutput) *presenceJSON {
+	if out == nil {
+		return nil
+	}
+	return &presenceJSON{Online: out.Online, Revision: out.Revision}
 }
 
 func toMessageJSON(out inport.MessageOutput) messageJSON {
@@ -165,9 +176,10 @@ func toMessageJSON(out inport.MessageOutput) messageJSON {
 func toListedConversationJSON(out inport.ListedConversationOutput) listedConversationJSON {
 	return listedConversationJSON{
 		ConversationID:  out.ConversationID,
-		Partner:         toProfileJSON(out.Partner),
+		Partner:         toPartnerJSON(out.Partner),
 		PartnerPresence: toPresenceJSON(out.PartnerPresence),
 		LastSentAt:      formatSentAt(out.LastSentAt),
+		Blocking:        out.Blocking,
 	}
 }
 
@@ -222,6 +234,10 @@ func rejectionResponse(reason inport.Reason) (status int, code string, ok bool) 
 		return http.StatusUnprocessableEntity, codePartnerIsSelf, true
 	case inport.ReasonNotFound:
 		return http.StatusNotFound, codeNotFound, true
+	case inport.ReasonBlocking:
+		return http.StatusConflict, codeBlocking, true
+	case inport.ReasonSendRefused:
+		return http.StatusForbidden, codeSendRefused, true
 	default:
 		return 0, "", false
 	}

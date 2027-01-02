@@ -17,15 +17,15 @@ func TestFindConversation(t *testing.T) {
 	const partnerJSON = `{"id":"id-bob","handle":"bob","displayName":"<b>ボブ"}`
 	f.find.out = inport.FindConversationOutput{Partner: partner, Established: true, ConversationID: convID}
 	rec := f.do(as(request("GET", "/api/conversations?partner=bob", ""), "alice"))
-	wantJSON(t, rec, http.StatusOK, `{"partner":`+partnerJSON+`,"conversationId":"`+convID+`"}`)
+	wantJSON(t, rec, http.StatusOK, `{"partner":`+partnerJSON+`,"conversationId":"`+convID+`","blocking":false}`)
 	if f.find.in != (inport.FindConversationInput{Caller: callerOf("alice"), Partner: "bob"}) {
 		t.Errorf("入力が違う: %+v", f.find.in)
 	}
 
-	// 成立していない場合は、null を返す(拒否ではない)。
-	f.find.out = inport.FindConversationOutput{Partner: partner}
+	// 成立していない場合は、null を返す(拒否ではない)。相手をブロックしていることも、示す。
+	f.find.out = inport.FindConversationOutput{Partner: partner, Blocking: true}
 	rec = f.do(as(request("GET", "/api/conversations?partner=%E3%83%9C%E3%83%96", ""), "alice"))
-	wantJSON(t, rec, http.StatusOK, `{"partner":`+partnerJSON+`,"conversationId":null}`)
+	wantJSON(t, rec, http.StatusOK, `{"partner":`+partnerJSON+`,"conversationId":null,"blocking":true}`)
 	if f.find.in.Partner != "ボブ" {
 		t.Errorf("相手が違う: %q", f.find.in.Partner)
 	}
@@ -196,6 +196,8 @@ func TestRejectionResponses(t *testing.T) {
 		{inport.ReasonInvalidInput, 400, "invalid_input"},
 		{inport.ReasonPartnerIsSelf, 422, "partner_is_self"},
 		{inport.ReasonNotFound, 404, "not_found"},
+		{inport.ReasonBlocking, 409, "blocking"},
+		{inport.ReasonSendRefused, 403, "send_refused"},
 	}
 	for _, c := range cases {
 		t.Run(c.code, func(t *testing.T) {

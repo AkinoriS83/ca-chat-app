@@ -84,7 +84,7 @@ func TestRequiresClientHeader(t *testing.T) {
 func TestFindConversationPartner(t *testing.T) {
 	e := newChatEnv(t)
 	resp := e.do("GET", "/api/conversations?partner="+e.bob.handle, e.alice, "")
-	wantOK(t, resp, `{"partner":`+e.bob.profile(t)+`,"conversationId":null}`)
+	wantOK(t, resp, `{"partner":`+e.bob.profile(t)+`,"conversationId":null,"blocking":false}`)
 
 	wantError(t, e.do("GET", "/api/conversations?partner="+e.alice.handle, e.alice, ""), http.StatusUnprocessableEntity, "partner_is_self")
 	for name, partner := range map[string]string{

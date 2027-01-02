@@ -14,6 +14,9 @@ func (e *env) partnerPresence(actor, partner user) (online bool, revision uint64
 	conversations, _ := mustList(e.t, e.do("GET", "/api/conversation-list", actor, ""))
 	for _, one := range conversations {
 		if one.Partner.ID == partner.id {
+			if one.PartnerPresence == nil {
+				e.t.Fatalf("プレゼンスを、示していない")
+			}
 			return one.PartnerPresence.Online, one.PartnerPresence.Revision
 		}
 	}

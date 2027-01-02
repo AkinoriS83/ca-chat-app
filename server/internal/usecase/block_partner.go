@@ -67,7 +67,7 @@ func (u *BlockPartner) Execute(ctx context.Context, in inport.BlockPartnerInput)
 			return err
 		}
 		partner = pair.Other(op.actor)
-		if err := rejectBlockedBy(ctx, u.blocks, op, partner); err != nil {
+		if _, err := rejectBlockedBy(ctx, u.blocks, op, partner); err != nil {
 			return err
 		}
 	} else {

@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +14,7 @@ import (
 )
 
 func (f *fixture) sendMessage() *SendMessage {
-	return NewSendMessage(f.sessions, f.accounts, f.store, f.limiter, f.delivery, f.log, f.clock)
+	return NewSendMessage(f.sessions, f.accounts, f.store, f.blocks, f.limiter, f.delivery, f.log, f.clock)
 }
 
 // MSG-05、MSG-06: 相手を指定する形。保管の後に、会話の2人へ届ける(MSG-13)。
@@ -25,7 +26,7 @@ func TestSendMessageToPartner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantEvents(t, f.events, "FindSession", "FindByHandle", "Save", "Deliver")
+	wantEvents(t, f.events, "FindSession", "FindByHandle", "Directions", "Save", "Deliver")
 	if f.store.savedPair != mustPair(t, alice, bob) {
 		t.Fatalf("保管の、2人の組が違う")
 	}
@@ -82,7 +83,7 @@ func TestSendMessageToConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantEvents(t, f.events, "FindSession", "Find", "Save", "Deliver")
+	wantEvents(t, f.events, "FindSession", "Find", "Directions", "Save", "Deliver")
 	if f.store.savedPair != mustPair(t, bob, carol) {
 		t.Fatalf("保管の、2人の組が違う")
 	}
@@ -143,7 +144,7 @@ func TestSendMessageDuplicate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantEvents(t, f.events, "FindSession", "FindByHandle", "Save")
+	wantEvents(t, f.events, "FindSession", "FindByHandle", "Directions", "Save")
 	if out != toOutput(first) {
 		t.Fatalf("最初に保管したメッセージを、返していない: %+v", out)
 	}
@@ -158,7 +159,7 @@ func TestSendMessageSaveFailure(t *testing.T) {
 	})
 	wantFailure(t, err)
 	wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventFailure, Operation: "send_message", Source: testSource, Actor: alice})
-	wantEvents(t, f.events, "FindSession", "FindByHandle", "Save")
+	wantEvents(t, f.events, "FindSession", "FindByHandle", "Directions", "Save")
 }
 
 // CMN-07: 会話を引けなかった場合も、処理の失敗を返す。
@@ -228,6 +229,75 @@ func TestSendMessageRejections(t *testing.T) {
 			} else {
 				wantRecorded(t, f.log)
 			}
+		})
+	}
+}
+
+// MSG-12、MSG-22、MSG-23、CMN-12: 2つの形と、ブロックの向きの、組み合わせごとの拒否。どれも、記録し、保管も、配信もしない。
+// 双方がブロックしている場合は、相手を指定する形では、MSG-12 を、会話の識別子を指定する形では、MSG-22 を、先に判定する。
+func TestSendMessageBlocked(t *testing.T) {
+	blocking, blockedBy := [2]domain.UserID{alice, bob}, [2]domain.UserID{bob, alice}
+	byPartner, byConversation := toPartner(alice, bob), toConversation(alice, convAliceBob)
+	for name, tt := range map[string]struct {
+		in     inport.SendMessageInput
+		blocks [][2]domain.UserID
+		reason inport.Reason
+	}{
+		"相手の形、相手を、ブロックしている": {byPartner, [][2]domain.UserID{blocking}, inport.ReasonBlocking},
+		"相手の形、相手が、ブロックしている": {byPartner, [][2]domain.UserID{blockedBy}, inport.ReasonNotFound},
+		"相手の形、双方":           {byPartner, [][2]domain.UserID{blocking, blockedBy}, inport.ReasonNotFound},
+		"会話の形、相手を、ブロックしている": {byConversation, [][2]domain.UserID{blocking}, inport.ReasonBlocking},
+		"会話の形、相手が、ブロックしている": {byConversation, [][2]domain.UserID{blockedBy}, inport.ReasonSendRefused},
+		"会話の形、双方":           {byConversation, [][2]domain.UserID{blocking, blockedBy}, inport.ReasonBlocking},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			for _, pair := range tt.blocks {
+				f.blocked(pair[0], pair[1])
+			}
+			if err := f.send(tt.in); err != error(inport.Rejection{Reason: tt.reason}) {
+				t.Fatalf("拒否が違う: %#v", err)
+			}
+			found := "FindByHandle"
+			if tt.in.ConversationID != nil {
+				found = "Find"
+			}
+			wantEvents(t, f.events, "FindSession", found, "Directions")
+			wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventBlockDenied, Operation: "send_message", Source: testSource, Actor: alice})
+
+			// 頻度の上限、本文、送信の形の判定は、ブロックの関係より、先である。
+			empty, shapeless := tt.in, tt.in
+			empty.Body, shapeless.SendID = ptr(""), nil
+			wantRejection(t, f.send(empty), inport.ReasonBodyEmpty)
+			wantRejection(t, f.send(shapeless), inport.ReasonInvalidInput)
+		})
+	}
+}
+
+// MSG-22、MSG-23: 送信者と、相手でない利用者との間のブロックは、送信に、関わらない。
+func TestSendMessageUnrelatedBlocks(t *testing.T) {
+	f := newFixture(t)
+	f.blocked(alice, carol)
+	f.blocked(carol, bob)
+	for _, in := range []inport.SendMessageInput{toPartner(alice, bob), toConversation(alice, convAliceBob)} {
+		if err := f.send(in); err != nil {
+			t.Errorf("ブロックの関係にない相手への送信を、拒否した: %v", err)
+		}
+	}
+	wantRecorded(t, f.log)
+}
+
+// CMN-07: ブロックの向きを引けなかった場合は、保管も、配信もせずに、処理の失敗を返す。
+func TestSendMessageDirectionFailure(t *testing.T) {
+	for name, in := range map[string]inport.SendMessageInput{"相手の形": toPartner(alice, bob), "会話の形": toConversation(alice, convAliceBob)} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.blocks.errs["Directions"] = errInjected
+			wantFailure(t, f.send(in))
+			if slices.Contains(f.events, "Save") || slices.Contains(f.events, "Deliver") {
+				t.Errorf("保管か、配信をした: %v", f.events)
+			}
+			wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventFailure, Operation: "send_message", Source: testSource, Actor: alice})
 		})
 	}
 }
@@ -396,6 +466,8 @@ func TestSendMessageLimitCountsEverySend(t *testing.T) {
 		"MSG-09 本文が空":              {invalidBody, nil, byUser},
 		"MSG-10 送信の識別子がない":         {noSendID, nil, byUser},
 		"MSG-12 参加していない会話":         {toConversation(alice, convBobCarol), nil, byUser},
+		"MSG-22 相手をブロックしている":       {toConversation(alice, convAliceBob), func(f *fixture) { f.blocked(alice, bob) }, byUser},
+		"MSG-12 相手がブロックしている":       {toPartner(alice, bob), func(f *fixture) { f.blocked(bob, alice) }, byPartner},
 		"MSG-08 重複":                {toConversation(alice, convAliceBob), func(f *fixture) { f.store.saveCreated = false }, byUser},
 		"CMN-07 保管の失敗":             {toConversation(alice, convAliceBob), func(f *fixture) { f.store.saveErr = errInjected }, byUser},
 		"MSG-10 相手の識別名だけ":          {onlyHandle, nil, byPartner},
