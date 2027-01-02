@@ -9,6 +9,8 @@ import (
 )
 
 // disconnectedCountWindow は、切れたことを知った接続を、オンラインに数え続ける時間(PRES-02)。
+//
+// 端末の、4回目までの再接続の試み(切れたことを知ってから、およそ15秒後。RCN-02)で成り立った接続を、拾える値である。
 const disconnectedCountWindow = 30 * time.Second
 
 // terminateSession は、user の、無効にした後のログイン状態の登録を終わらせ(AUTH-26、ADR-0011)、プレゼンスが変わった場合に、変化を
