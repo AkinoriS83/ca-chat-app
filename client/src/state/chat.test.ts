@@ -1444,6 +1444,33 @@ describe('復帰の取得(RCN-03、RCN-04)', () => {
     expect(positions()).toEqual([1, 2]);
   });
 
+  it('求めた後に、相手の特定の応答が届いて開いた、成立していない会話は、替える時に、一覧から相手を探し、履歴を求めて示す(MSG-19)', async () => {
+    await find(carol, OTHER);
+    await replyHistory([message(1, { conversationId: OTHER, senderId: carol.id })]);
+    chat.setHandle(bob.handle);
+    chat.find();
+    prepare();
+    // 応答(成立していない)より後、新しい接続の登録より前に、相手が、最初のメッセージを送っていた。
+    last(transport.finds).response.reply(ok({ partner: bob, conversationId: null }));
+    await settle();
+    chat.setDraft('入力中');
+    const { generation } = conversation();
+    await replyHistory([message(2, { conversationId: OTHER, senderId: carol.id })]);
+    await replyList([listed(bob, 2), listed(carol, 1)]);
+    expect(settled).toEqual([true]);
+    expect(conversation()).toMatchObject({ partner: bob, conversationId: null, messages: [] });
+    const asked = transport.histories.length;
+
+    chat.commit();
+    expect(conversation()).toMatchObject({ partner: bob, conversationId: CONV, generation, draft: '入力中' });
+    expect(transport.histories.slice(asked)).toMatchObject([{ conversationId: CONV, before: null }]);
+    // 持っていた配信と合わせて、1回だけ示し、重ねて求めない。
+    deliver(message(2));
+    await replyHistory([message(1), message(2)]);
+    expect(positions()).toEqual([1, 2]);
+    expect(transport.histories).toHaveLength(asked + 1);
+  });
+
   it('取得より後に、送信を完了したメッセージを残し、持っていた配信と合わせて、1回だけ、順序の通りに示す(MSG-19)', async () => {
     await loadList([listed(carol, 2), listed(bob, 1)]);
     await openEstablished([message(1, { sentAt: at(1) })]);

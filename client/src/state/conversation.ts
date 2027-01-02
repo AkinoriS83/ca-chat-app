@@ -50,6 +50,9 @@ export interface Conversation {
   // 開いている会話の履歴を、取得し直したものに替える(RCN-03)。id は、その会話の識別子である。世代は、進めない。
   // 送信の状態と、入力中の本文は、保つ。応答を待っている履歴の応答は、捨てる。加えると、替えた後の履歴との間が、欠けるためである。
   replace(id: string, outcome: Completed<History>): void;
+  // 開いている、成立していない会話が、id の会話として成立していたと分かった時に、識別子を採り、履歴を求める(RCN-03)。
+  // 世代は、進めない。成立している会話を開いている場合は、何もしない。
+  establish(id: string): void;
   // 持っている情報を、捨てる(AUTH-26)。
   close(): void;
 }
@@ -246,6 +249,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
     loadOlder,
     receive,
     replace,
+    establish(id) {
+      if (held.get()?.conversationId === null) adopt(id);
+    },
     close() {
       retry = null;
       held.close(null);

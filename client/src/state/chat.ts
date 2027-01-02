@@ -85,8 +85,8 @@ export interface ChatDeps {
   onLoginRequired: () => void;
 }
 
-// Recovery は、復帰の取得の、求めた時の状態と、持っている結果。
-interface Recovery {
+// HeldRecovery は、復帰の取得の、求めた時の状態と、持っている結果。
+interface HeldRecovery {
   // generation は、求めた時に開いていた会話の世代。
   generation: number;
   list: Completed<ConversationList> | null;
@@ -118,7 +118,7 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
   // established は、会話を求める要求の、応答を待つ間に、成立していると分かった、1on1会話の識別子。鍵は、相手を識別する値である。
   let established = new Map<string, string>();
   // recovery は、応答を待っている、または、替えるのを待っている、復帰の取得。
-  let recovery: Recovery | null = null;
+  let recovery: HeldRecovery | null = null;
   // state は、画面に示す形。
   const state = createStore(expose());
 
@@ -207,9 +207,15 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
     conversation.receive(partnerId, message);
   }
 
+  // establishedIn は、取得した一覧(最初の50件)から、相手との会話を探し、その識別子を返す(RCN-03)。続きは、求めない。
+  function establishedIn(outcome: Completed<ConversationList>, partnerId: string): string | undefined {
+    if (outcome.kind !== 'ok') return undefined;
+    return outcome.value.conversations.find(({ partner }) => partner.id === partnerId)?.conversationId;
+  }
+
   function prepare(onSettled: (complete: boolean) => void): void {
     const target = conversation.get();
-    const current: Recovery = { generation: opened(), list: null, history: null };
+    const current: HeldRecovery = { generation: opened(), list: null, history: null };
     recovery = current;
     let waiting = 0;
     let complete = true;
@@ -236,10 +242,10 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
 
     request(transport.listConversations(null), (outcome) => {
       current.list = outcome;
-      if (outcome.kind !== 'ok' || target === null || target.conversationId !== null) return;
-      // 成立していない会話を開いていた場合は、相手との会話が、成立していないかを、取得した一覧から探す。続きは、求めない。
-      const found = outcome.value.conversations.find(({ partner }) => partner.id === target.partnerId);
-      if (found !== undefined) requestHistory(found.conversationId);
+      if (target === null || target.conversationId !== null) return;
+      // 成立していない会話を開いていた場合は、相手との会話が、成立していないかを、取得した一覧から探す。
+      const found = establishedIn(outcome, target.partnerId);
+      if (found !== undefined) requestHistory(found);
     });
     if (target !== null && target.conversationId !== null) requestHistory(target.conversationId);
   }
@@ -250,7 +256,16 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
     recovery = null;
     if (listOutcome !== null) list.replace(listOutcome);
     // 待つ間に、会話を開いていれば(同じ会話でも)、その会話を、そのまま示す。その履歴は、接続が成り立った後に、求めている。
-    if (history !== null && opened() === generation) conversation.replace(history.id, history.outcome);
+    if (history !== null && opened() === generation) {
+      conversation.replace(history.id, history.outcome);
+      return;
+    }
+    // 求めた後に開いた会話が、成立していない会話であれば(相手の特定の応答が、後から届いた場合)、ここで、取得した一覧から
+    // 相手を探す。応答より後、新しい接続の登録より前に保管されたメッセージは、配信では、届かないためである(MSG-19)。
+    const target = conversation.get();
+    if (listOutcome === null || target === null || target.conversationId !== null) return;
+    const found = establishedIn(listOutcome, target.partnerId);
+    if (found !== undefined) conversation.establish(found);
   }
 
   function cancel(): void {

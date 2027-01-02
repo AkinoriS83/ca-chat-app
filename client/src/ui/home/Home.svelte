@@ -16,9 +16,9 @@
   let view = $derived(watched.current);
 </script>
 
-<!-- 接続が切れている間も、操作を妨げない(RCN-07)。ほかの部分に重ねず、入力の対象を、移さない。 -->
+<!-- 接続が切れている間も、操作を妨げない(RCN-07)。入力の対象を、移さない。 -->
 {#if screen.disconnected}
-  <p class="notice" role="status">{t.disconnected}</p>
+  <p class="notice disconnected" role="status">{t.disconnected}</p>
 {/if}
 <Account {app} {screen} {t} />
 <div class="columns">
@@ -35,6 +35,14 @@
 </div>
 
 <style>
+  /* ページを動かしても、画面の上端に残す。1列の画面で、会話を見ている間も、切れていることが見えるためである(RCN-01)。
+     動かしたページの、上端の1行分は、この表示に隠れる。 */
+  .disconnected {
+    position: sticky;
+    top: 0;
+    background: var(--ground);
+  }
+
   /* 狭い画面では、1列にし、ページをスクロールさせる。一覧と、メッセージの並びの高さの上限は、それぞれの部品に置く。 */
   .columns,
   .side {
