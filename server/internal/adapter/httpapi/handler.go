@@ -53,6 +53,8 @@ type Handler struct {
 	root http.Handler
 	// heartbeatInterval は、合図を書く間隔。テストだけが、短くする。
 	heartbeatInterval time.Duration
+	// pingInterval は、Ping を送る間隔。pingTimeout は、その応答を待つ時間。テストだけが、短くする。
+	pingInterval, pingTimeout time.Duration
 
 	// running は、サーバーの停止(Close)で終わる文脈。配信の接続が、終わる合図である。
 	// 接続についての知らせに渡す。要求の文脈は、接続を受け付けた後には、使えないためである。
@@ -68,6 +70,8 @@ func New(cfg Config) *Handler {
 		cfg:               cfg,
 		log:               slog.New(slog.NewTextHandler(cfg.Log, nil)),
 		heartbeatInterval: heartbeatInterval,
+		pingInterval:      pingInterval,
+		pingTimeout:       pingTimeout,
 		running:           running,
 		stop:              stop,
 	}

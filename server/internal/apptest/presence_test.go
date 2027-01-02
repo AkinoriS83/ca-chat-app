@@ -1,6 +1,7 @@
 package apptest
 
 import (
+	"encoding/json/v2"
 	"testing"
 	"time"
 
@@ -18,6 +19,25 @@ func (e *env) partnerPresence(actor, partner user) (online bool, revision uint64
 	}
 	e.t.Fatalf("相手との会話が、一覧にない")
 	return false, 0
+}
+
+// wantSessionEndedIgnoring は、wantSessionEnded と同じく、符号 4001 で閉じたことを確かめる。その前に届いた、partner が
+// オンラインになった変化だけは、1件まで、読み飛ばす。partner の接続が、先に開いていても、サーバーが数えるのは、少し後であり、
+// その変化が、後から開いた接続にも、届くことがあるためである。ほかの変化(本人の変化を含む)と、メッセージは、失敗とする。
+func wantSessionEndedIgnoring(t *testing.T, conn *websocket.Conn, partner user) {
+	t.Helper()
+	_, data, err := readStream(conn)
+	if err == nil {
+		var out delivery
+		if json.Unmarshal(data, &out) != nil || out.Presence == nil || out.Presence.UserID != partner.id || !out.Presence.Online {
+			t.Errorf("閉じる前に、届いた内容が違う: %s", data)
+			return
+		}
+		_, data, err = readStream(conn)
+	}
+	if err == nil || websocket.CloseStatus(err) != 4001 {
+		t.Errorf("符号 4001 で、閉じていない: %v %s", err, data)
+	}
 }
 
 // PRES-01、PRES-04、CNV-08: 配信の接続が成り立つと、相手の、接続のそれぞれに、変化が届き、一覧も、オンラインと示す。
@@ -86,7 +106,7 @@ func TestPresenceOnLogout(t *testing.T) {
 	bobStream := e.stream(e.bob)
 
 	wantOK(t, e.do("DELETE", "/api/session", e.bob, ""), `{}`)
-	wantSessionEnded(t, bobStream)
+	wantSessionEndedIgnoring(t, bobStream, e.alice)
 	sent := e.mustSendIn(e.alice, conv, "別の端末へ")
 	if got, before := receiveWithPresences(t, alice); got.Message != sent || len(before) != 0 {
 		t.Errorf("別の端末の接続が残るのに、変化が届いた: %+v", before)
@@ -100,7 +120,7 @@ func TestPresenceOnLogout(t *testing.T) {
 	if offline.UserID != e.bob.id || offline.Online || offline.Revision <= online.Revision {
 		t.Errorf("ログアウトの変化が違う: %+v(前は %+v)", offline, online)
 	}
-	wantSessionEnded(t, otherStream)
+	wantSessionEndedIgnoring(t, otherStream, e.alice)
 
 	again := e.login(e.bob)
 	if shown, revision := e.partnerPresence(e.alice, e.bob); shown || revision < offline.Revision {
@@ -124,7 +144,7 @@ func TestPresenceOnExpiry(t *testing.T) {
 	if online.UserID != e.bob.id || !online.Online {
 		t.Fatalf("接続が成り立った時の変化が違う: %+v", online)
 	}
-	wantSessionEnded(t, conn)
+	wantSessionEndedIgnoring(t, conn, e.alice)
 	offline := receivePresence(t, alice)
 	if offline.UserID != e.bob.id || offline.Online || offline.Revision <= online.Revision {
 		t.Errorf("期限の時点の変化が違う: %+v(前は %+v)", offline, online)

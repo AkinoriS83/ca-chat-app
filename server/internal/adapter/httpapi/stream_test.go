@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,9 +29,23 @@ func (f *fixture) serve(t *testing.T) *httptest.Server {
 // dial は、配信の接続を開く。宛てた名前は、受け付ける名前にする。
 func dial(t *testing.T, srv *httptest.Server, target string, header http.Header) (*websocket.Conn, *http.Response, error) {
 	t.Helper()
+	return dialCountingPings(t, srv, target, header, nil)
+}
+
+// dialCountingPings は、dial と同じく、接続を開き、届いた Ping を、pings に数える。Ping には、読んでいる間だけ、応じる。
+func dialCountingPings(t *testing.T, srv *httptest.Server, target string, header http.Header, pings *atomic.Int64) (*websocket.Conn, *http.Response, error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	conn, resp, err := websocket.Dial(ctx, srv.URL+target, &websocket.DialOptions{Host: testHost, HTTPHeader: header})
+	conn, resp, err := websocket.Dial(ctx, srv.URL+target, &websocket.DialOptions{
+		Host: testHost, HTTPHeader: header,
+		OnPingReceived: func(context.Context, []byte) bool {
+			if pings != nil {
+				pings.Add(1)
+			}
+			return true
+		},
+	})
 	if err == nil {
 		t.Cleanup(func() { _ = conn.CloseNow() })
 	}
@@ -40,7 +55,13 @@ func dial(t *testing.T, srv *httptest.Server, target string, header http.Header)
 // mustDial は、配信の接続を開き、登録された口を返す。
 func (f *fixture) mustDial(t *testing.T, srv *httptest.Server, token string) (*websocket.Conn, inport.DeliverySink) {
 	t.Helper()
-	conn, _, err := dial(t, srv, "/api/stream", http.Header{"Cookie": {"__Host-chat-session=" + token}})
+	return f.mustDialCountingPings(t, srv, token, nil)
+}
+
+// mustDialCountingPings は、mustDial と同じく、接続を開き、届いた Ping を、pings に数える。
+func (f *fixture) mustDialCountingPings(t *testing.T, srv *httptest.Server, token string, pings *atomic.Int64) (*websocket.Conn, inport.DeliverySink) {
+	t.Helper()
+	conn, _, err := dialCountingPings(t, srv, "/api/stream", http.Header{"Cookie": {"__Host-chat-session=" + token}}, pings)
 	if err != nil {
 		t.Fatalf("配信の接続を、開けない: %v", err)
 	}
@@ -529,28 +550,32 @@ func TestStreamClosesAtExpiry(t *testing.T) {
 }
 
 // ADR-0011: 閉じる処理と、待ち行列の書き込みが重なっても、符号が、端末に届く。終わりを伝えられた場合と、期限の時点の、両方で確かめる。
-// ADR-0018: 合図の書き込みが、重なった場合も、同じである。
+// ADR-0018: 合図の書き込みと、Ping が、重なった場合も、同じである。
 func TestStreamCloseCodeWhileWriting(t *testing.T) {
 	body := strings.Repeat("😀", 2000)
 	for _, tt := range []struct {
 		name      string
 		byExpiry  bool
 		heartbeat time.Duration
+		ping      time.Duration
 	}{
-		{name: "終わりを伝えられた", heartbeat: heartbeatInterval},
-		{name: "期限の時点", byExpiry: true, heartbeat: heartbeatInterval},
-		{name: "終わりを伝えられた、合図が重なる", heartbeat: 20 * time.Microsecond},
-		{name: "期限の時点、合図が重なる", byExpiry: true, heartbeat: 20 * time.Microsecond},
+		{name: "終わりを伝えられた", heartbeat: heartbeatInterval, ping: pingInterval},
+		{name: "期限の時点", byExpiry: true, heartbeat: heartbeatInterval, ping: pingInterval},
+		{name: "終わりを伝えられた、合図が重なる", heartbeat: 20 * time.Microsecond, ping: pingInterval},
+		{name: "期限の時点、合図が重なる", byExpiry: true, heartbeat: 20 * time.Microsecond, ping: pingInterval},
+		{name: "終わりを伝えられた、合図と Ping が重なる", heartbeat: 20 * time.Microsecond, ping: 20 * time.Microsecond},
+		{name: "期限の時点、合図と Ping が重なる", byExpiry: true, heartbeat: 20 * time.Microsecond, ping: 20 * time.Microsecond},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			total := 0
+			var pings atomic.Int64
 			for i := range 20 {
 				f := newFixture(t)
-				f.handler.heartbeatInterval = tt.heartbeat
+				f.handler.heartbeatInterval, f.handler.pingInterval = tt.heartbeat, tt.ping
 				if tt.byExpiry {
 					f.subscribe.expiresAt = time.Now().Add(time.Duration(20+i) * time.Millisecond)
 				}
-				conn, sink := f.mustDial(t, f.serve(t), "alice")
+				conn, sink := f.mustDialCountingPings(t, f.serve(t), "alice", &pings)
 				conn.SetReadLimit(-1)
 				stop, stopped := make(chan struct{}), make(chan struct{})
 				go func() {
@@ -583,6 +608,9 @@ func TestStreamCloseCodeWhileWriting(t *testing.T) {
 			}
 			if overlapped := tt.heartbeat < heartbeatInterval; overlapped != (total > 0) {
 				t.Errorf("届いた合図の数が、想定と違う: %d", total)
+			}
+			if overlapped := tt.ping < pingInterval; overlapped != (pings.Load() > 0) {
+				t.Errorf("届いた Ping の数が、想定と違う: %d", pings.Load())
 			}
 		})
 	}
@@ -659,5 +687,60 @@ func TestStreamHeartbeatsDoNotFillQueue(t *testing.T) {
 	}
 	if got := f.log.String(); got != "" {
 		t.Errorf("記録に書いた: %s", got)
+	}
+}
+
+// PRES-02、ADR-0018: Ping に応じない端末の接続を、待つ時間の後に、符号を付けずに閉じ、切れたことを知らせる。
+// 合図の書き込みは、その間も、成功し続ける。
+func TestStreamClosesUnresponsiveClient(t *testing.T) {
+	const interval, timeout = 50 * time.Millisecond, 300 * time.Millisecond
+	f := newFixture(t)
+	if f.handler.pingInterval != 15*time.Second || f.handler.pingTimeout != 10*time.Second {
+		t.Errorf("既定の値が違う: %v %v", f.handler.pingInterval, f.handler.pingTimeout)
+	}
+	f.handler.heartbeatInterval = 20 * time.Millisecond
+	f.handler.pingInterval, f.handler.pingTimeout = interval, timeout
+	srv := f.serve(t)
+	start := time.Now()
+	// 読まない端末は、Ping に応じない。接続は、開いたままである。
+	conn, _ := f.mustDial(t, srv, "alice")
+	disconnected := waitFor(t, f.subscribe.disconnected, "切れたことの知らせ")
+	if elapsed := disconnected.at.Sub(start); elapsed < interval+timeout {
+		t.Errorf("待つ時間より早く、閉じた: %v", elapsed)
+	}
+	waitFor(t, f.subscribe.released, "待ち終えたことの知らせ")
+	deliveries, heartbeats, code := countUntilClosed(t, conn)
+	if code != -1 {
+		t.Errorf("符号が付いている: %d", code)
+	}
+	// 応答を待つ間も、合図は、書かれ続けている。
+	if deliveries != 0 || heartbeats <= int(interval/f.handler.heartbeatInterval)+1 {
+		t.Errorf("届いた数が違う: 配信 %d件、合図 %d件", deliveries, heartbeats)
+	}
+	if got := f.log.String(); got != "" {
+		t.Errorf("記録に書いた: %s", got)
+	}
+}
+
+// PRES-01、ADR-0018: Ping に応じる端末の接続は、待つ時間を超えて続いても、閉じない。配信が、届く。
+func TestStreamKeepsResponsiveClient(t *testing.T) {
+	const interval, timeout = 50 * time.Millisecond, time.Second
+	f := newFixture(t)
+	f.handler.pingInterval, f.handler.pingTimeout = interval, timeout
+	srv := f.serve(t)
+	var pings atomic.Int64
+	start := time.Now()
+	conn, sink := f.mustDialCountingPings(t, srv, "alice", &pings)
+	time.AfterFunc(2*timeout, func() { sink.Deliver(output(1, "待つ時間の後")) })
+	// 読んでいる間、Ping に応じる。
+	if got := readText(t, conn); !strings.Contains(got, "待つ時間の後") {
+		t.Errorf("配信が違う: %s", got)
+	}
+	// 前の Ping に応じたため、続けて送られている。間隔より多くは、送られない。
+	if got, most := pings.Load(), int64(time.Since(start)/interval); got < 2 || got > most {
+		t.Errorf("届いた Ping の数が違う: %d(多くとも %d)", got, most)
+	}
+	if len(f.subscribe.disconnected) != 0 {
+		t.Errorf("応じる端末の接続で、切れたことを知らせた")
 	}
 }
