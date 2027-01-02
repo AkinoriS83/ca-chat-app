@@ -80,6 +80,7 @@ export const ja: Texts = {
   partnerHandle: '相手の識別名',
   openConversation: '会話を開く',
   conversationWith: (partner) => `${partner.displayName} との会話`,
+  presence: { online: 'オンライン', offline: 'オフライン' },
   noMessages: 'メッセージは、まだありません',
   loadOlder: '以前のメッセージを読み込む',
   noOlder: 'これより前のメッセージは、ありません',

@@ -84,6 +84,7 @@ export const en: Texts = {
   partnerHandle: "Other person's handle",
   openConversation: 'Open conversation',
   conversationWith: (partner) => `Conversation with ${partner.displayName}`,
+  presence: { online: 'Online', offline: 'Offline' },
   noMessages: 'No messages yet',
   loadOlder: 'Load earlier messages',
   noOlder: 'No earlier messages',

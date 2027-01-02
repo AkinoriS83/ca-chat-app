@@ -6,6 +6,7 @@
   import type { Chat, ConversationState, ListState } from '../../state/chat';
   import Identity from '../Identity.svelte';
   import type { Texts } from '../texts/texts';
+  import Presence from './Presence.svelte';
 
   interface Props {
     chat: Chat;
@@ -44,7 +45,7 @@
   <div class="frame" bind:this={frame}>
     {#if list.conversations.length > 0}
       <ul>
-        {#each list.conversations as { conversationId, partner } (conversationId)}
+        {#each list.conversations as { conversationId, partner, presence } (conversationId)}
           <li>
             <button
               type="button"
@@ -52,6 +53,7 @@
               onclick={() => chat.openListed(conversationId)}
             >
               <Identity profile={partner} />
+              <Presence {presence} {t} />
             </button>
           </li>
         {/each}

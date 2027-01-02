@@ -5,6 +5,7 @@
 
 import type { EditKind } from '../../state/account';
 import type { Language } from '../../state/language';
+import type { ShownPresence } from '../../state/presence';
 import type { Notice } from '../../state/request';
 import type { Purpose, SignInScreen } from '../../state/screens';
 import type { FieldReason, Profile } from '../../state/types';
@@ -85,6 +86,8 @@ export interface Texts {
   openConversation: string;
   // conversationWith は、開いている会話の見出し。
   conversationWith: (partner: Profile) => string;
+  // presence は、相手のプレゼンス(PRES-05)。
+  presence: Record<NonNullable<ShownPresence>, string>;
   noMessages: string;
   loadOlder: string;
   noOlder: string;
