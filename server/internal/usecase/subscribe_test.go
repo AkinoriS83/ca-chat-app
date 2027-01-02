@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -42,10 +43,17 @@ func TestSubscribe(t *testing.T) {
 	// 包んだ口は、参加者の2人と、メッセージを、端末へ渡すデータ構造に詰め替えて、ハンドラーの口へ渡す。
 	msg := historyMessages()[0]
 	conv := domain.Conversation{ID: msg.Conversation, Pair: mustPair(t, bob, alice)}
-	f.delivery.registeredSink.Deliver(conv, msg)
+	item := outport.Delivered{Message: &outport.DeliveredMessage{Conversation: conv, Message: msg}}
+	f.delivery.registeredSink.Deliver(item)
 	want := inport.DeliveryOutput{Participants: [2]string{string(alice), string(bob)}, Message: toOutput(msg)}
 	if len(sink.delivered) != 1 || sink.delivered[0] != want {
 		t.Fatalf("ハンドラーの口に、渡した内容が違う: %+v", sink.delivered)
+	}
+
+	// どちらも入っていないものを、受け取った場合は、何もしない。
+	f.delivery.registeredSink.Deliver(outport.Delivered{})
+	if len(sink.delivered) != 1 {
+		t.Errorf("届けるものがないのに、渡した: %+v", sink.delivered)
 	}
 
 	// 終わりは、そのまま伝える。
@@ -55,8 +63,8 @@ func TestSubscribe(t *testing.T) {
 	}
 
 	unsubscribe()
-	if f.delivery.unregisterCalls != 1 {
-		t.Fatalf("解除の回数: got %d, want 1", f.delivery.unregisterCalls)
+	if !slices.Equal(f.delivery.removed, []outport.RegistrationID{f.delivery.registeredID}) {
+		t.Fatalf("除いた登録が違う: got %v, want %v だけ", f.delivery.removed, f.delivery.registeredID)
 	}
 	wantRecorded(t, f.log)
 }
@@ -71,14 +79,15 @@ func TestSubscribeDoesNotDeliverAfterExpiry(t *testing.T) {
 	}
 	msg := historyMessages()[0]
 	conv := domain.Conversation{ID: msg.Conversation, Pair: mustPair(t, alice, bob)}
+	item := outport.Delivered{Message: &outport.DeliveredMessage{Conversation: conv, Message: msg}}
 	f.now = out.ExpiresAt.Add(-time.Nanosecond)
-	f.delivery.registeredSink.Deliver(conv, msg)
+	f.delivery.registeredSink.Deliver(item)
 	if len(sink.delivered) != 1 {
 		t.Errorf("期限の直前に、届けない")
 	}
 	for _, at := range []time.Time{out.ExpiresAt, out.ExpiresAt.Add(time.Hour)} {
 		f.now = at
-		f.delivery.registeredSink.Deliver(conv, msg)
+		f.delivery.registeredSink.Deliver(item)
 	}
 	if len(sink.delivered) != 1 {
 		t.Errorf("期限を過ぎた後に、届けた")
@@ -91,8 +100,8 @@ func TestSubscribeRechecksAfterRegister(t *testing.T) {
 	f.delivery.onRegister = func() { f.sessions.remove(sessionOf(alice)) }
 	_, unsubscribe, err := f.subscribe(as(alice), &fakeSink{})
 	wantRejection(t, err, inport.ReasonLoginRequired)
-	if unsubscribe != nil || f.delivery.unregisterCalls != 1 {
-		t.Errorf("登録が、残っている: 解除 %d回", f.delivery.unregisterCalls)
+	if unsubscribe != nil || len(f.delivery.removed) != 1 {
+		t.Errorf("登録が、残っている: 除いた登録 %v", f.delivery.removed)
 	}
 	wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventLoginRequired, Operation: "subscribe", Source: testSource, Actor: alice})
 
@@ -100,7 +109,7 @@ func TestSubscribeRechecksAfterRegister(t *testing.T) {
 	f.delivery.onRegister = func() { f.sessions.errs["FindSession"] = errInjected }
 	_, _, err = f.subscribe(as(alice), &fakeSink{})
 	wantFailure(t, err)
-	if f.delivery.unregisterCalls != 1 {
+	if len(f.delivery.removed) != 1 {
 		t.Errorf("失敗の後に、登録が、残っている")
 	}
 	wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventFailure, Operation: "subscribe", Source: testSource, Actor: alice})

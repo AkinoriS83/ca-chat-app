@@ -133,7 +133,19 @@ func (f *fakeStore) LastSentAt(_ context.Context, id domain.ConversationID) (tim
 	return f.lastSentAt, !f.lastSentAt.IsZero(), f.lastSentAtErr
 }
 
-// fakeDelivery は、出力ポート Delivery の、偽の実装。
+// PartnersOf は、convs から、相手を返す。
+func (f *fakeStore) PartnersOf(_ context.Context, user domain.UserID) ([]domain.UserID, error) {
+	noteEvent(f.events, "PartnersOf")
+	var partners []domain.UserID
+	for _, conv := range f.convs {
+		if conv.Pair.Includes(user) {
+			partners = append(partners, conv.Pair.Other(user))
+		}
+	}
+	return partners, nil
+}
+
+// fakeDelivery は、出力ポート Delivery の、偽の実装。登録の段階と、数を、持たない。
 type fakeDelivery struct {
 	events *[]string
 
@@ -143,31 +155,56 @@ type fakeDelivery struct {
 
 	registeredUser    domain.UserID
 	registeredSession domain.SessionID
-	registeredSink    outport.MessageSink
-	unregisterCalls   int
+	registeredSink    outport.DeliverySink
+	registeredID      outport.RegistrationID
+	removed           []outport.RegistrationID
 	// onRegister は、登録の時に呼ぶ。nil でもよい。
 	onRegister func()
 
 	terminated []domain.SessionID
 }
 
-func (f *fakeDelivery) Register(user domain.UserID, session domain.SessionID, sink outport.MessageSink) func() {
+func (f *fakeDelivery) Register(user domain.UserID, session domain.SessionID, sink outport.DeliverySink) outport.RegistrationID {
 	noteEvent(f.events, "Register")
 	f.registeredUser, f.registeredSession, f.registeredSink = user, session, sink
+	f.registeredID++
 	if f.onRegister != nil {
 		f.onRegister()
 	}
-	return func() { f.unregisterCalls++ }
+	return f.registeredID
 }
 
-func (f *fakeDelivery) Deliver(recipients []domain.UserID, conv domain.Conversation, msg domain.Message) {
-	noteEvent(f.events, "Deliver")
-	f.deliveredTo, f.deliveredConv, f.deliveredMsg = recipients, conv, msg
+func (f *fakeDelivery) Establish(outport.RegistrationID) (outport.PresenceShift, bool) {
+	noteEvent(f.events, "Establish")
+	return outport.PresenceShift{}, false
 }
 
-func (f *fakeDelivery) Terminate(session domain.SessionID) {
+func (f *fakeDelivery) Disconnect(outport.RegistrationID) (outport.PresenceShift, bool) {
+	noteEvent(f.events, "Disconnect")
+	return outport.PresenceShift{}, false
+}
+
+func (f *fakeDelivery) Remove(id outport.RegistrationID) (outport.PresenceShift, bool) {
+	noteEvent(f.events, "Remove")
+	f.removed = append(f.removed, id)
+	return outport.PresenceShift{}, true
+}
+
+func (f *fakeDelivery) Terminate(session domain.SessionID) outport.PresenceShift {
 	noteEvent(f.events, "Terminate")
 	f.terminated = append(f.terminated, session)
+	return outport.PresenceShift{}
+}
+
+func (f *fakeDelivery) CountOf(domain.UserID) (int, outport.Revision) {
+	noteEvent(f.events, "CountOf")
+	return 0, 0
+}
+
+// Deliver は、届けるものが、メッセージであることを前提とする。
+func (f *fakeDelivery) Deliver(recipients []domain.UserID, item outport.Delivered) {
+	noteEvent(f.events, "Deliver")
+	f.deliveredTo, f.deliveredConv, f.deliveredMsg = recipients, item.Message.Conversation, item.Message.Message
 }
 
 // fixture は、偽の実装の組。alice、bob、carol が、登録し、ログインしている(as)。

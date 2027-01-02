@@ -115,6 +115,13 @@ WHERE (last_sent_at, id) < ($2, $3)
 ORDER BY last_sent_at DESC, id DESC LIMIT $4`
 
 	selectLastSentAt = `SELECT sent_at FROM messages WHERE conversation_id = $1 ORDER BY sent_at DESC LIMIT 1`
+
+	// 利用者が、先の側である会話の相手と、後の側である会話の相手。2人は、並べ直した順に、異なる列に入るため、
+	// 同じ相手が、両方に現れることは、ない。
+	selectPartners = `
+SELECT user_high FROM conversations WHERE user_low = $1
+UNION ALL
+SELECT user_low FROM conversations WHERE user_high = $1`
 )
 
 // errDuplicateSend は、同じ送信のメッセージを、既に保管していたことを、トランザクションの外へ伝える。
@@ -391,6 +398,23 @@ func (s *Store) LastSentAt(ctx context.Context, id domain.ConversationID) (time.
 		return time.Time{}, false, nil
 	}
 	return at.UTC(), true, nil
+}
+
+// PartnersOf は、利用者と、成立している会話を共有する利用者を、すべて返す。約束は、outport.MessageStore にある。
+func (s *Store) PartnersOf(ctx context.Context, user domain.UserID) ([]domain.UserID, error) {
+	var partners []domain.UserID
+	each := func(scan func(dest ...any) error) error {
+		var partner string
+		if err := scan(&partner); err != nil {
+			return err
+		}
+		partners = append(partners, domain.UserID(partner))
+		return nil
+	}
+	if err := s.db.Query(ctx, each, selectPartners, string(user)); err != nil {
+		return nil, fmt.Errorf("pgstore: 会話の相手を、引けなかった: %w", err)
+	}
+	return partners, nil
 }
 
 // restoreMessage は、保管した値から、メッセージを再現する。検証を、やり直さない。

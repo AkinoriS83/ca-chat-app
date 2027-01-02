@@ -87,7 +87,9 @@ func (u *SendMessage) Execute(ctx context.Context, in inport.SendMessageInput) (
 	if created {
 		// 宛先は、届ける時点の、会話の参加者である(MSG-13)。送信者を含む。
 		conv := domain.Conversation{ID: msg.Conversation, Pair: pair}
-		u.delivery.Deliver([]domain.UserID{pair.Low(), pair.High()}, conv, msg)
+		u.delivery.Deliver([]domain.UserID{pair.Low(), pair.High()}, outport.Delivered{
+			Message: &outport.DeliveredMessage{Conversation: conv, Message: msg},
+		})
 	}
 	return toOutput(msg), nil
 }

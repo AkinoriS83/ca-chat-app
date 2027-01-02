@@ -52,30 +52,99 @@ type MessageStore interface {
 
 	// LastSentAt は、会話の、最後の送信の日時を返す。その会話のメッセージがなければ、found が false になる。
 	LastSentAt(ctx context.Context, id domain.ConversationID) (at time.Time, found bool, err error)
+
+	// PartnersOf は、user と、成立している会話(CNV-05)を共有する利用者を、すべて返す。重複は、ない。順は、定めない。
+	PartnersOf(ctx context.Context, user domain.UserID) ([]domain.UserID, error)
 }
 
-// MessageSink は、出力ポートが定義する、端末へ届ける口。ユースケースが実装する。どの操作も、呼び出した側を、待たせない。
-type MessageSink interface {
-	// Deliver は、会話(参加者を含む)と、メッセージを、端末へ渡す(MSG-13)。
-	Deliver(conv domain.Conversation, msg domain.Message)
+// DeliverySink は、出力ポートが定義する、端末へ届ける口。ユースケースが実装する。どの操作も、呼び出した側を、待たせない。
+type DeliverySink interface {
+	// Deliver は、届けるものを、端末へ渡す。
+	Deliver(item Delivered)
 
 	// Terminate は、口が結び付いたログイン状態の、終わりを伝える(AUTH-26)。1つの口に、1度だけ呼ばれる。
 	Terminate()
 }
 
-// Delivery は、配信の宛先を保持し、届ける。
+// Delivered は、届けるもの。Message と Presence の、どちらか1つだけが、入る。
+type Delivered struct {
+	// Message は、メッセージ(MSG-13)。
+	Message *DeliveredMessage
+	// Presence は、プレゼンスの変化(PRES-04)。
+	Presence *DeliveredPresence
+}
+
+// DeliveredMessage は、届けるメッセージと、その会話(参加者を含む)。
+type DeliveredMessage struct {
+	Conversation domain.Conversation
+	Message      domain.Message
+}
+
+// DeliveredPresence は、届けるプレゼンスの変化。
+type DeliveredPresence struct {
+	// User は、プレゼンスが変わった利用者。
+	User domain.UserID
+	// Presence は、変わった後のプレゼンス。
+	Presence domain.Presence
+	Revision Revision
+}
+
+// Revision は、順を示す値(PRES-04)。大きいほど、新しい。比べるのは、端末だけである。
+type Revision uint64
+
+// RegistrationID は、登録を識別する値。アダプターが決める。
+type RegistrationID uint64
+
+// PresenceShift は、登録を変える操作の結果。
+type PresenceShift struct {
+	// Before と After は、その登録の利用者の、数える登録(成り立った段階と、切れた段階)の数。操作の前と、後である。
+	Before, After int
+	// Revision は、操作の後の、順を示す値。
+	Revision Revision
+}
+
+// Delivery は、配信の宛先を保持し、届ける。宛先の登録は、プレゼンスの状態を兼ねる(ADR-0020)。
+//
+// 登録は、次の段階を持つ。1つの操作は、1つの段階の移り変わりだけを行う。
+//
+//   - 登録した: 届ける先にするが、数えない。
+//   - 成り立った: 届ける先にし、数える。
+//   - 切れた: 届ける先にせず、数える。
+//
+// 操作に共通する約束は、次の通りである。
+//
+//   - 登録を変える操作は、登録の変更、前と後の数、順を示す値を進めることを、割り込まれずに行う。同時の操作の間でも、
+//     ある利用者の数が、0 と、1以上の間を移ることは、ちょうど1つの操作の結果に現れる。
+//   - 順を示す値は、登録を変えた操作のたびに、1つ進む。ある操作が返した値より、後に引いた CountOf の値は、小さくない。
+//   - 当たる登録がない場合(その段階の登録がない場合と、Terminate が、先に除いた場合を含む)は、何も変えず、
+//     順を示す値も、進めない。found がある操作は、found を false にする。
+//   - 数と、順を示す値を、比べない。時刻を、持たない。どの操作も、呼び出した側を、待たせない。
 type Delivery interface {
-	// Register は、口を、利用者と、ログイン状態に結び付ける。同じ利用者と、同じログイン状態に、複数の口を、登録できる。
-	// unregister は、その口だけを除く。何度呼んでもよい。
-	Register(user domain.UserID, session domain.SessionID, sink MessageSink) (unregister func())
+	// Register は、口を、利用者と、ログイン状態に結び付け、登録した段階で加える。
+	// 同じ利用者と、同じログイン状態に、複数の口を、登録できる。
+	Register(user domain.UserID, session domain.SessionID, sink DeliverySink) RegistrationID
 
-	// Deliver は、宛先の利用者に結び付いた、すべての口へ渡す。宛先が、会話の参加者であるかを、確かめない。
-	// 呼び出した側を、待たせない(口が、待たせない)。
-	Deliver(recipients []domain.UserID, conv domain.Conversation, msg domain.Message)
+	// Establish は、登録した段階の登録を、成り立った段階に進める。以後、数える。
+	Establish(id RegistrationID) (shift PresenceShift, found bool)
 
-	// Terminate は、session に結び付いた口を、すべて除き、それぞれに、終わりを伝える(AUTH-26)。
-	// 以後、その口には、届けない。当たる口がない場合は、何もしない。呼び出した側を、待たせない。
-	Terminate(session domain.SessionID)
+	// Disconnect は、成り立った段階の登録を、切れた段階に進める。以後、その口には、届けない。数は、変わらない。
+	Disconnect(id RegistrationID) (shift PresenceShift, found bool)
+
+	// Remove は、登録を、段階に依らず、除く。口には、何も伝えない。
+	Remove(id RegistrationID) (shift PresenceShift, found bool)
+
+	// Terminate は、session の登録を、段階に依らず、すべて除き、届ける先であった口(登録した、成り立った)に、
+	// 終わりを伝える(AUTH-26)。以後、その口には、届けない。当たる登録がなければ、Before と After が等しい結果を返す。
+	//
+	// ログイン状態は、1人の利用者に属するため、除く登録は、どれも、同じ利用者のものである。
+	Terminate(session domain.SessionID) PresenceShift
+
+	// CountOf は、user の、数える登録の数と、その時点の、順を示す値を返す。順を示す値を、進めない。
+	CountOf(user domain.UserID) (counted int, revision Revision)
+
+	// Deliver は、宛先の利用者の、届ける先である口へ、item を、中身を見ずに渡す。
+	// 宛先が、届けるものを受け取ってよい利用者であるかを、確かめない。
+	Deliver(recipients []domain.UserID, item Delivered)
 }
 
 // Accounts は、利用者と、登録の申し込み、再設定の申し込み、連絡先の変更の申し込みを保管する。秘密を置き換える操作は、ログイン状態も除く。

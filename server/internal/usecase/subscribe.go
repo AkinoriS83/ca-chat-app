@@ -36,7 +36,8 @@ func (u *Subscribe) Execute(ctx context.Context, in inport.SubscribeInput, sink 
 	if err != nil {
 		return inport.SubscribeOutput{}, nil, err
 	}
-	unsubscribe := u.delivery.Register(session.User, session.ID, &deliverySinkAdapter{sink: sink, session: session, now: u.now})
+	id := u.delivery.Register(session.User, session.ID, &deliverySinkAdapter{sink: sink, session: session, now: u.now})
+	unsubscribe := func() { u.delivery.Remove(id) }
 
 	_, found, err := findSession(ctx, u.sessions, in.Token)
 	if err != nil {
@@ -58,16 +59,20 @@ type deliverySinkAdapter struct {
 	now     func() time.Time
 }
 
-// Deliver は、outport.MessageSink を実装する。届ける時点で、ログイン状態の期限を過ぎていれば、届けない(AUTH-26)。
-func (a *deliverySinkAdapter) Deliver(conv domain.Conversation, msg domain.Message) {
+// Deliver は、outport.DeliverySink を実装する。届ける時点で、ログイン状態の期限を過ぎていれば、届けない(AUTH-26)。
+func (a *deliverySinkAdapter) Deliver(item outport.Delivered) {
 	if a.session.ExpiredAt(a.now()) {
 		return
 	}
+	if item.Message == nil {
+		return
+	}
+	pair := item.Message.Conversation.Pair
 	a.sink.Deliver(inport.DeliveryOutput{
-		Participants: [2]string{string(conv.Pair.Low()), string(conv.Pair.High())},
-		Message:      toOutput(msg),
+		Participants: [2]string{string(pair.Low()), string(pair.High())},
+		Message:      toOutput(item.Message.Message),
 	})
 }
 
-// Terminate は、outport.MessageSink を実装する。
+// Terminate は、outport.DeliverySink を実装する。
 func (a *deliverySinkAdapter) Terminate() { a.sink.Terminate() }
