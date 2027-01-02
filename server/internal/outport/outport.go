@@ -159,6 +159,10 @@ type Accounts interface {
 	// FindByID は、識別子の利用者を返す。居なければ、found が false になる。
 	FindByID(ctx context.Context, id domain.UserID) (user domain.User, found bool, err error)
 
+	// FindByIDs は、ids の利用者を、識別子ごとに返す。数に依らず、1回の読み取りで引く。居ない利用者は、結果に含めず、
+	// エラーにしない。ids は、重なっていてもよく、空でもよい。
+	FindByIDs(ctx context.Context, ids []domain.UserID) (users map[domain.UserID]domain.User, err error)
+
 	// SaveApplication は、連絡先の申し込みを保管する。同じ連絡先の申し込みが、既にあれば、置き換える
 	// (以前の資格は、使えなくなる。AUTH-08)。同時の保管でも、連絡先ごとに、1つである。
 	// 連絡先が、登録済みでないことは、確かめない。

@@ -99,6 +99,19 @@ func (f *fakeAccounts) FindByID(_ context.Context, id domain.UserID) (domain.Use
 	return domain.User{}, false, nil
 }
 
+func (f *fakeAccounts) FindByIDs(_ context.Context, ids []domain.UserID) (map[domain.UserID]domain.User, error) {
+	if err := f.called("FindByIDs"); err != nil {
+		return nil, err
+	}
+	users := map[domain.UserID]domain.User{}
+	for _, a := range f.users {
+		if slices.Contains(ids, a.user.ID) {
+			users[a.user.ID] = a.user
+		}
+	}
+	return users, nil
+}
+
 func (f *fakeAccounts) SaveApplication(_ context.Context, contact domain.Contact, token domain.TokenHash, expiresAt time.Time) error {
 	if err := f.called("SaveApplication"); err != nil {
 		return err
