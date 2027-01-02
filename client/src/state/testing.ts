@@ -16,6 +16,7 @@ import type {
   Result,
   SendTarget,
   Stream,
+  StreamHandlers,
   Transport,
 } from './types';
 
@@ -30,6 +31,46 @@ function pending<T>(): Pending<T> {
     reply = resolve;
   });
   return { promise, reply };
+}
+
+// FakeStream は、偽の通信が開いた、配信の接続。知らせは、実際の通信と、同じ順で起こす。closed は、状態と手順が、閉じたことを示す。
+// 閉じた後も、知らせを起こせる。捨てた接続から、後から届く場合を、確かめるためである。
+export interface FakeStream {
+  // opened の reply は、接続が成り立ったか、成り立たなかったことを起こす。
+  opened: Pending<null>;
+  // 配信として読み取れない内容(合図など)を受け取る。
+  beat(): void;
+  deliver(delivery: Delivery): void;
+  // 接続が、閉じる。endSession は、ログイン状態の終わりを示す符号で、disconnect は、そのほかで、閉じる場合である。
+  disconnect(): void;
+  endSession(): void;
+  closed: boolean;
+}
+
+function fakeStream(handlers: StreamHandlers): FakeStream {
+  const opened = pending<null>();
+  // end は、閉じたことを知らせ、続いて、成り立つ前であれば、成り立たなかったことを知らせる。
+  function end(notify: () => void, result: Result<null> = { kind: 'unreachable' }): void {
+    notify();
+    opened.reply(result);
+  }
+  return {
+    opened: {
+      promise: opened.promise,
+      reply(result) {
+        if (result.kind === 'ok') opened.reply(result);
+        else end(() => handlers.onClosed(), result);
+      },
+    },
+    beat: () => handlers.onReceived(),
+    deliver(delivery) {
+      handlers.onReceived();
+      handlers.onDelivery(delivery);
+    },
+    disconnect: () => end(() => handlers.onClosed()),
+    endSession: () => end(() => handlers.onSessionEnded()),
+    closed: false,
+  };
 }
 
 export function ok<T>(value: T): Result<T> {
@@ -53,8 +94,7 @@ export class FakeTransport implements Transport {
   edits: { patch: ProfilePatch; response: Pending<Profile> }[] = [];
   contactChanges: { current: string; contact: string; language: Language; response: Pending<null> }[] = [];
   confirmations: { change: string; response: Pending<null> }[] = [];
-  streams: { deliver: (delivery: Delivery) => void; endSession: () => void; opened: Pending<null>; closed: boolean }[] =
-    [];
+  streams: FakeStream[] = [];
   finds: { handle: string; response: Pending<FoundConversation> }[] = [];
   lists: { after: string | null; response: Pending<ConversationList> }[] = [];
   listed: { conversationId: string; response: Pending<ListedConversation> }[] = [];
@@ -127,8 +167,8 @@ export class FakeTransport implements Transport {
     return response.promise;
   }
 
-  openStream(onDelivery: (delivery: Delivery) => void, onSessionEnded: () => void): Stream {
-    const entry = { deliver: onDelivery, endSession: onSessionEnded, opened: pending<null>(), closed: false };
+  openStream(handlers: StreamHandlers): Stream {
+    const entry = fakeStream(handlers);
     this.streams.push(entry);
     return {
       opened: entry.opened.promise,
