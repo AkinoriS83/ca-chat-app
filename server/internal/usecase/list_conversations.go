@@ -50,14 +50,11 @@ func (u *ListConversations) Execute(ctx context.Context, in inport.ListConversat
 	if err != nil {
 		return inport.ListConversationsOutput{}, op.fail("会話の一覧を引けなかった", err)
 	}
-	out := inport.ListConversationsOutput{Conversations: make([]inport.ListedConversationOutput, 0, len(listed))}
-	for _, one := range listed {
-		described, err := describeListed(ctx, u.accounts, u.delivery, op, one)
-		if err != nil {
-			return inport.ListConversationsOutput{}, err
-		}
-		out.Conversations = append(out.Conversations, described)
+	described, err := describeListed(ctx, u.accounts, u.delivery, op, listed)
+	if err != nil {
+		return inport.ListConversationsOutput{}, err
 	}
+	out := inport.ListConversationsOutput{Conversations: described}
 	if more {
 		next := listed[len(listed)-1].Position().String()
 		out.Next = &next

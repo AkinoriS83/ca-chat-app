@@ -2,6 +2,7 @@ package pgstore
 
 import (
 	"bytes"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -170,6 +171,28 @@ func TestFindAbsentAccounts(t *testing.T) {
 	}
 	if applicationExists(t, s, newTokenHash(t)) {
 		t.Error("ない申し込みが、見つかった")
+	}
+}
+
+// 複数の識別子の利用者を、まとめて引く。居ない利用者は、含まれず、エラーにならない。識別子は、重なっていても、空でもよい。
+func TestFindByIDs(t *testing.T) {
+	s := openTestStore(t)
+	_, first := mustRegister(t, s)
+	_, second := mustRegister(t, s)
+	_, other := mustRegister(t, s)
+	absent := domain.UserID(newUUID(t))
+
+	got, err := s.FindByIDs(ctx, []domain.UserID{second.ID, absent, first.ID, second.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[domain.UserID]domain.User{first.ID: first, second.ID: second}; !maps.Equal(got, want) {
+		t.Errorf("引いた利用者が違う: got %+v, want %+v(指定していない利用者: %s)", got, want, other.ID)
+	}
+	for name, ids := range map[string][]domain.UserID{"空": {}, "nil": nil, "居ない": {absent}} {
+		if got, err := s.FindByIDs(ctx, ids); err != nil || len(got) != 0 {
+			t.Errorf("%s: 結果が違う: %+v %v", name, got, err)
+		}
 	}
 }
 
@@ -393,17 +416,19 @@ func TestDeleteExpiredApplications(t *testing.T) {
 func TestAccountErrorsDoNotContainInput(t *testing.T) {
 	s := openTestStore(t)
 	contact, handle, token := newContact(t), newHandle(t), newTokenHash(t)
+	id := newUUID(t)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
+	_, byIDs := s.FindByIDs(ctx, []domain.UserID{domain.UserID(id)})
 	_, _, _, byContact := s.FindByContact(ctx, contact)
 	_, _, byHandle := s.FindByHandle(ctx, handle)
 	_, completed := s.CompleteRegistration(ctx, token, handle, domain.RestoreDisplayName("himitsu-name"), testSecret)
-	for i, err := range []error{byContact, byHandle, completed, s.SaveApplication(ctx, contact, token, farFuture)} {
+	for i, err := range []error{byIDs, byContact, byHandle, completed, s.SaveApplication(ctx, contact, token, farFuture)} {
 		if err == nil {
 			t.Fatalf("%d 番目が、失敗しなかった", i)
 		}
-		for _, value := range []string{contact.String(), handle.String(), "himitsu-name", testSecret.String()} {
+		for _, value := range []string{id, contact.String(), handle.String(), "himitsu-name", testSecret.String()} {
 			if strings.Contains(err.Error(), value) {
 				t.Errorf("エラーの文面が、入力の値を含む: %q", err.Error())
 			}

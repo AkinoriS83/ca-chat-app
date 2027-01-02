@@ -39,7 +39,7 @@ func TestReadListedConversation(t *testing.T) {
 			if out != want {
 				t.Errorf("got %+v, want %+v", out, want)
 			}
-			wantEvents(t, f.events, "FindSession", "Find", "LastSentAt", "FindByID", "CountOf")
+			wantEvents(t, f.events, "FindSession", "Find", "LastSentAt", "FindByIDs", "CountOf")
 			if f.store.lastSentAtID.String() != convAliceBob {
 				t.Errorf("引いた会話が違う: %s", f.store.lastSentAtID)
 			}
@@ -79,7 +79,7 @@ func TestReadListedConversationFailure(t *testing.T) {
 		"会話を引けない":       {func(f *fixture) { f.store.findErr = errInjected }, errInjected},
 		"最後の送信の日時を引けない": {func(f *fixture) { f.store.lastSentAtErr = errInjected }, errInjected},
 		"最後の送信の日時がない":   {func(f *fixture) { f.store.lastSentAt = time.Time{} }, errConversationEmpty},
-		"相手を引けない":       {func(f *fixture) { f.accounts.errs["FindByID"] = errInjected }, errInjected},
+		"相手を引けない":       {func(f *fixture) { f.accounts.errs["FindByIDs"] = errInjected }, errInjected},
 		"相手が居ない":        {func(f *fixture) { f.accounts.users = nil }, errPartnerMissing},
 	} {
 		t.Run(name, func(t *testing.T) {

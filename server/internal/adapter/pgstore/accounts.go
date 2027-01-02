@@ -41,6 +41,8 @@ const (
 
 	selectUserByID = `SELECT id, handle, display_name FROM users WHERE id = $1`
 
+	selectUsersByIDs = `SELECT id, handle, display_name FROM users WHERE id = ANY($1)`
+
 	// 同じ連絡先の申し込みが、既にあれば、置き換える。
 	upsertApplication = `
 INSERT INTO applications (contact, token_hash, expires_at) VALUES ($1, $2, $3)
@@ -95,6 +97,28 @@ func (s *Store) FindByHandle(ctx context.Context, handle domain.Handle) (domain.
 // FindByID は、識別子の利用者を返す。
 func (s *Store) FindByID(ctx context.Context, id domain.UserID) (domain.User, bool, error) {
 	return scanUser(s.db.QueryRow(ctx, selectUserByID, string(id)))
+}
+
+// FindByIDs は、複数の識別子の利用者を、まとめて返す。約束は、outport.Accounts にある。
+func (s *Store) FindByIDs(ctx context.Context, ids []domain.UserID) (map[domain.UserID]domain.User, error) {
+	raw := make([]string, 0, len(ids))
+	for _, id := range ids {
+		raw = append(raw, string(id))
+	}
+	users := make(map[domain.UserID]domain.User, len(ids))
+	each := func(scan func(dest ...any) error) error {
+		var id, handle, name string
+		if err := scan(&id, &handle, &name); err != nil {
+			return err
+		}
+		user := restoreUser(id, handle, name)
+		users[user.ID] = user
+		return nil
+	}
+	if err := s.db.Query(ctx, each, selectUsersByIDs, raw); err != nil {
+		return nil, fmt.Errorf("pgstore: 利用者を、まとめて引けなかった: %w", err)
+	}
+	return users, nil
 }
 
 // SaveApplication は、連絡先の申し込みを保管する。約束は、outport.Accounts にある。

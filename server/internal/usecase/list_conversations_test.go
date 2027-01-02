@@ -31,7 +31,7 @@ func (f *fixture) listBob() {
 }
 
 // CNV-08: 先頭から、50件までを求め、保管先が返した並びの通りに、相手の、その時点のプロフィールと、
-// プレゼンス(PRES-04)を添えて返す。プレゼンスは、相手の、数える接続の数から決め、引いた時の、順を示す値を添える。
+// プレゼンス(PRES-04)を添えて返す。相手は、会話の数に依らず、1回で引く。プレゼンスは、相手の、数える接続の数から決め、引いた時の、順を示す値を添える。
 func TestListConversations(t *testing.T) {
 	f := newFixture(t)
 	f.listBob()
@@ -44,7 +44,7 @@ func TestListConversations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantEvents(t, f.events, "FindSession", "ListByParticipant", "FindByID", "CountOf", "FindByID", "CountOf")
+	wantEvents(t, f.events, "FindSession", "ListByParticipant", "FindByIDs", "CountOf", "CountOf")
 	if f.store.listedUser != bob || f.store.listedAfter != nil || f.store.listedLimit != 50 {
 		t.Fatalf("一覧の求め方が違う: user=%s after=%v limit=%d", f.store.listedUser, f.store.listedAfter, f.store.listedLimit)
 	}
@@ -115,8 +115,11 @@ func TestListConversationsFailure(t *testing.T) {
 		cause  error
 	}{
 		"一覧を引けない": {func(f *fixture) { f.store.listedErr = errInjected }, errInjected},
-		"相手を引けない": {func(f *fixture) { f.accounts.errs["FindByID"] = errInjected }, errInjected},
+		"相手を引けない": {func(f *fixture) { f.accounts.errs["FindByIDs"] = errInjected }, errInjected},
 		"相手が居ない":  {func(f *fixture) { f.accounts.users = nil }, errPartnerMissing},
+		"一部の相手が居ない": {func(f *fixture) {
+			f.accounts.users = slices.DeleteFunc(f.accounts.users, func(a account) bool { return a.user.ID == alice })
+		}, errPartnerMissing},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
