@@ -12,12 +12,12 @@ import (
 )
 
 func (f *fixture) login(token string, contact, secret *string) (inport.LoginOutput, error) {
-	return NewLogin(f.accounts, f.sessions, f.store, f.hasher, f.limiter, f.delivery, f.log, f.clock, f.random).
+	return NewLogin(f.accounts, f.sessions, f.store, f.blocks, f.hasher, f.limiter, f.delivery, f.log, f.clock, f.random).
 		Execute(context.Background(), inport.LoginInput{Caller: inport.Caller{Token: token, Source: testSource}, Contact: contact, Secret: secret})
 }
 
 func (f *fixture) logout(caller inport.Caller) error {
-	return NewLogout(f.sessions, f.store, f.delivery, f.log, f.clock).Execute(context.Background(), inport.LogoutInput{Caller: caller})
+	return NewLogout(f.sessions, f.store, f.blocks, f.delivery, f.log, f.clock).Execute(context.Background(), inport.LogoutInput{Caller: caller})
 }
 
 func (f *fixture) currentUser(caller inport.Caller) (inport.ProfileOutput, error) {
@@ -208,7 +208,7 @@ func TestConcurrentLoginAttempts(t *testing.T) {
 	errs := make([]error, n)
 	var wg sync.WaitGroup
 	// 偽の実装のうち、呼び出しの記録を守らないものを通らない、形式が正しくない連絡先を使う。
-	login := NewLogin(f.accounts, f.sessions, f.store, f.hasher, f.limiter, f.delivery, f.log, func() time.Time { return f.now }, f.random)
+	login := NewLogin(f.accounts, f.sessions, f.store, f.blocks, f.hasher, f.limiter, f.delivery, f.log, func() time.Time { return f.now }, f.random)
 	for i := range n {
 		wg.Go(func() {
 			_, errs[i] = login.Execute(context.Background(), inport.LoginInput{Contact: ptr("x"), Secret: ptr("x")})

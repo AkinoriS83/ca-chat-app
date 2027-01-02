@@ -13,6 +13,7 @@ import (
 type Subscribe struct {
 	sessions outport.Sessions
 	store    outport.MessageStore
+	blocks   outport.Blocks
 	delivery outport.Delivery
 	log      outport.EventLog
 	now      func() time.Time
@@ -21,8 +22,8 @@ type Subscribe struct {
 var _ inport.Subscribe = (*Subscribe)(nil)
 
 // NewSubscribe は、Subscribe を作る。now は、現在の時刻を返す関数である。
-func NewSubscribe(sessions outport.Sessions, store outport.MessageStore, delivery outport.Delivery, log outport.EventLog, now func() time.Time) *Subscribe {
-	return &Subscribe{sessions: sessions, store: store, delivery: delivery, log: log, now: now}
+func NewSubscribe(sessions outport.Sessions, store outport.MessageStore, blocks outport.Blocks, delivery outport.Delivery, log outport.EventLog, now func() time.Time) *Subscribe {
+	return &Subscribe{sessions: sessions, store: store, blocks: blocks, delivery: delivery, log: log, now: now}
 }
 
 // Execute は、ログイン状態を確かめ(AUTH-03)、ハンドラーの口を、利用者と、ログイン状態に結び付ける。
@@ -116,10 +117,10 @@ func (c *connection) released(ctx context.Context) {
 // deliver は、変わった場合に、変化を届ける。at は、知らせを受けた時点である。記録に使う時刻は、出来事が発生した時刻であり
 // (CMN-12)、接続を求めた時からは、最長で、ログイン状態の有効期限まで、離れる。
 //
-// 操作の名前は、入れない。この操作が、記録を出すのは、相手を引けなかった場合だけであり、名前は、deliverPresence が入れる。
+// 操作の名前は、入れない。この操作が、記録を出すのは、宛先を求められなかった場合だけであり、名前は、deliverPresence が入れる。
 func (c *connection) deliver(ctx context.Context, at time.Time, shift outport.PresenceShift) {
 	op := &operation{log: c.u.log, at: at, source: c.source, actor: c.session.User}
-	deliverPresence(ctx, c.u.store, c.u.delivery, op, c.session.User, shift)
+	deliverPresence(ctx, c.u.store, c.u.blocks, c.u.delivery, op, c.session.User, shift)
 }
 
 // deliverySinkAdapter は、ハンドラーの口を、出力ポートが定義する口に包む。

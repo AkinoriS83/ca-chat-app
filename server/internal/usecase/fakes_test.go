@@ -235,8 +235,12 @@ func (f *fakeBlocks) ListBlocked(_ context.Context, blocker domain.UserID, after
 	return listed, f.listedMore, nil
 }
 
-func (f *fakeBlocks) Directions(_ context.Context, viewer domain.UserID, others []domain.UserID) (map[domain.UserID]domain.BlockDirection, error) {
+// Directions は、中断された文脈では、失敗する。
+func (f *fakeBlocks) Directions(ctx context.Context, viewer domain.UserID, others []domain.UserID) (map[domain.UserID]domain.BlockDirection, error) {
 	if err := f.called("Directions"); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	directions := map[domain.UserID]domain.BlockDirection{}

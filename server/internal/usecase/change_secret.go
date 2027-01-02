@@ -14,6 +14,7 @@ type ChangeSecret struct {
 	accounts outport.Accounts
 	sessions outport.Sessions
 	store    outport.MessageStore
+	blocks   outport.Blocks
 	hasher   outport.SecretHasher
 	limiter  outport.Limiter
 	delivery outport.Delivery
@@ -24,8 +25,8 @@ type ChangeSecret struct {
 var _ inport.ChangeSecret = (*ChangeSecret)(nil)
 
 // NewChangeSecret は、ChangeSecret を作る。now は、現在の時刻を返す関数である。
-func NewChangeSecret(accounts outport.Accounts, sessions outport.Sessions, store outport.MessageStore, hasher outport.SecretHasher, limiter outport.Limiter, delivery outport.Delivery, log outport.EventLog, now func() time.Time) *ChangeSecret {
-	return &ChangeSecret{accounts: accounts, sessions: sessions, store: store, hasher: hasher, limiter: limiter, delivery: delivery, log: log, now: now}
+func NewChangeSecret(accounts outport.Accounts, sessions outport.Sessions, store outport.MessageStore, blocks outport.Blocks, hasher outport.SecretHasher, limiter outport.Limiter, delivery outport.Delivery, log outport.EventLog, now func() time.Time) *ChangeSecret {
+	return &ChangeSecret{accounts: accounts, sessions: sessions, store: store, blocks: blocks, hasher: hasher, limiter: limiter, delivery: delivery, log: log, now: now}
 }
 
 // Execute は、要求を行った利用者の秘密を置き換え、操作した端末のものを除く、すべてのログイン状態を、無効にする。
@@ -95,7 +96,7 @@ func (u *ChangeSecret) Execute(ctx context.Context, in inport.ChangeSecretInput)
 			// 置き換えとは、ともに確定しない(ADR-0014「帰結」)。
 			u.limiter.Clear(attempts.Key)
 			for _, removed := range result.Removed {
-				terminateSession(ctx, u.store, u.delivery, op, session.User, removed)
+				terminateSession(ctx, u.store, u.blocks, u.delivery, op, session.User, removed)
 			}
 			op.record(outport.EventSecretChanged)
 			return nil

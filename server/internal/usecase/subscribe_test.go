@@ -21,7 +21,7 @@ func (f *fakeSink) Deliver(out inport.DeliveryOutput) { f.delivered = append(f.d
 func (f *fakeSink) Terminate()                        { f.terminated++ }
 
 func (f *fixture) subscribe(caller inport.Caller, sink inport.DeliverySink) (inport.SubscribeOutput, inport.Subscription, error) {
-	return NewSubscribe(f.sessions, f.store, f.delivery, f.log, f.clock).Execute(context.Background(), inport.SubscribeInput{Caller: caller}, sink)
+	return NewSubscribe(f.sessions, f.store, f.blocks, f.delivery, f.log, f.clock).Execute(context.Background(), inport.SubscribeInput{Caller: caller}, sink)
 }
 
 // MSG-13、AUTH-26: ハンドラーの口を包んで、利用者と、ログイン状態に結び付ける。登録の後に、ログイン状態を引き直す。

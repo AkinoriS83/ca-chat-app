@@ -439,3 +439,97 @@ func TestFirstMessageBlocked(t *testing.T) {
 	wantOK(t, e.unblock(e.alice, e.bob.id), `{}`)
 	e.mustSendTo(e.bob, e.alice, "解除の後")
 }
+
+// waitPresence は、配信の接続から、partner のプレゼンスの変化を、1件読み、online であることを確かめる。
+// ほかの利用者の変化と、メッセージ(本人が送ったものを含む)は、読み飛ばす。
+func waitPresence(t *testing.T, conn *websocket.Conn, partner user, online bool) {
+	t.Helper()
+	for {
+		got := receiveAny(t, conn).Presence
+		if got == nil || got.UserID != partner.id {
+			continue
+		}
+		if got.Online != online {
+			t.Fatalf("変化が違う: %+v", *got)
+		}
+		return
+	}
+}
+
+// wantNoPresenceBefore は、次に届くメッセージが、want であり、その前に、users の変化が、届いていないことを確かめる。
+func wantNoPresenceBefore(t *testing.T, conn *websocket.Conn, want message, users ...user) {
+	t.Helper()
+	got, before := receiveWithPresences(t, conn)
+	if got.Message != want {
+		t.Errorf("届いたメッセージが違う: %+v", got.Message)
+	}
+	for _, one := range before {
+		if slices.ContainsFunc(users, func(u user) bool { return u.id == one.UserID }) {
+			t.Errorf("変化が届いた: %+v", one)
+		}
+	}
+}
+
+// PRES-04、UC-26 事後条件: ブロックの関係にある間は、どちらの変化も、互いに届かず、ほかの相手には、届く。解除すると、取得が示し、次の変化から、
+// 届く。carol は、3人の会話の相手であり、変化が定まったことを、carol に届いたことで確かめる。
+func TestPresenceBlocked(t *testing.T) {
+	e := newChatEnv(t)
+	conv := e.mustSendTo(e.alice, e.bob, "成立させる").ConversationID
+	toAlice := e.mustSendTo(e.carol, e.alice, "成立させる").ConversationID
+	toBob := e.mustSendTo(e.carol, e.bob, "成立させる").ConversationID
+	carol, alice := e.stream(e.carol), e.stream(e.alice)
+	waitPresence(t, carol, e.alice, true)
+	wantOK(t, e.blockIn(e.bob, conv), `{}`)
+
+	// bob の変化は、ブロックされている alice に、届かない。
+	e.stream(e.bob)
+	waitPresence(t, carol, e.bob, true)
+	wantOK(t, e.do("DELETE", "/api/session", e.bob, ""), `{}`)
+	waitPresence(t, carol, e.bob, false)
+	wantNoPresenceBefore(t, alice, e.mustSendIn(e.carol, toAlice, "alice へ"), e.bob)
+
+	// alice の変化は、ブロックしている bob に、届かない。
+	again := e.login(e.bob)
+	bob := e.stream(again)
+	waitPresence(t, carol, e.bob, true)
+	wantOK(t, e.do("DELETE", "/api/session", e.alice, ""), `{}`)
+	waitPresence(t, carol, e.alice, false)
+	back := e.login(e.alice)
+	alice = e.stream(back)
+	waitPresence(t, carol, e.alice, true)
+	wantNoPresenceBefore(t, bob, e.mustSendIn(e.carol, toBob, "bob へ"), e.alice)
+
+	wantOK(t, e.unblock(again, e.alice.id), `{}`)
+	if online, _ := e.partnerPresence(back, e.bob); !online {
+		t.Errorf("解除の後の一覧が、オンラインの相手を、オフラインと示した")
+	}
+	wantOK(t, e.do("DELETE", "/api/session", again, ""), `{}`)
+	waitPresence(t, alice, e.bob, false)
+}
+
+// BLK-09、PRES-04: ブロックと解除では、相手の接続にも、本人の、どの接続にも、何も届かない。次に届くのは、解除の後のメッセージである。
+func TestBlockDeliversNothing(t *testing.T) {
+	e := newChatEnv(t)
+	conv := e.mustSendTo(e.alice, e.bob, "成立させる").ConversationID
+	e.mustSendTo(e.carol, e.alice, "成立させる")
+	e.mustSendTo(e.carol, e.bob, "成立させる")
+	// 接続が成り立った時の変化を、先に、読み終える。bob の変化の宛先は、carol に届いた時点で、定まっており、後から開く alice の接続を、
+	// 含まない。
+	carol, bob := e.stream(e.carol), e.stream(e.bob)
+	waitPresence(t, carol, e.bob, true)
+	alice1 := e.stream(e.alice)
+	waitPresence(t, bob, e.alice, true)
+	alice2 := e.stream(e.alice)
+
+	wantOK(t, e.blockIn(e.alice, conv), `{}`)
+	wantOK(t, e.blockIn(e.bob, conv), `{}`)
+	wantOK(t, e.unblock(e.alice, e.bob.id), `{}`)
+	wantOK(t, e.unblock(e.bob, e.alice.id), `{}`)
+	wantOK(t, e.blockTo(e.alice, e.bob), `{}`)
+	wantOK(t, e.unblock(e.alice, e.bob.id), `{}`)
+
+	sent := e.mustSendIn(e.bob, conv, "解除の後")
+	for _, conn := range []*websocket.Conn{alice1, alice2, bob} {
+		wantNoPresenceBefore(t, conn, sent, e.alice, e.bob)
+	}
+}

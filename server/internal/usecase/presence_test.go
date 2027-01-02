@@ -67,7 +67,7 @@ func TestPresenceEstablished(t *testing.T) {
 
 	f.events = nil
 	sub.Established(context.Background())
-	wantEvents(t, f.events, "Establish", "PartnersOf", "Deliver")
+	wantEvents(t, f.events, "Establish", "PartnersOf", "Directions", "Deliver")
 	wantPresences(t, f, domain.Online)
 	counted, revision := f.delivery.CountOf(bob)
 	if counted != 1 || f.delivery.presences[0].item.Revision != revision {
@@ -79,15 +79,70 @@ func TestPresenceEstablished(t *testing.T) {
 	wantRecorded(t, f.log)
 }
 
-// PRES-04: 会話を共有する利用者が居なければ、届けない。
+// PRES-04: 会話を共有する利用者が居なければ、届けない。ブロックの向きも、引かない。
 func TestPresenceWithoutPartners(t *testing.T) {
 	f := newFixture(t)
 	f.store.convs = nil
 	f.events = nil
 	f.connect(t, as(bob))
-	if slices.Contains(f.events, "Deliver") {
-		t.Errorf("相手が居ないのに、届けた: %v", f.events)
+	if slices.Contains(f.events, "Deliver") || slices.Contains(f.events, "Directions") {
+		t.Errorf("相手が居ないのに、向きを引いたか、届けた: %v", f.events)
 	}
+}
+
+// presenceBlocks は、bob と alice の間の、ブロックの向きのそれぞれ。
+func presenceBlocks() map[string][]fakeBlock {
+	byBob, byAlice := fakeBlock{blocker: bob, blocked: alice}, fakeBlock{blocker: alice, blocked: bob}
+	return map[string][]fakeBlock{
+		"相手をブロックしている":   {byBob},
+		"相手からブロックされている": {byAlice},
+		"双方がブロックしている":   {byBob, byAlice},
+	}
+}
+
+// PRES-04: ブロックの関係にある相手には、どちらの向きでも、届けず、ほかの相手には、届ける。関係は、届ける時点のもので決める。
+func TestPresenceBlocked(t *testing.T) {
+	ctx := context.Background()
+	for name, blocks := range presenceBlocks() {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			// 接続が成り立った時点では、ブロックの関係にない。
+			sub := f.connect(t, as(bob))
+			wantPresences(t, f, domain.Online)
+
+			f.blocks.blocks = blocks
+			f.now = sub.Disconnected(ctx)
+			sub.Released(ctx)
+			f.connect(t, as(bob))
+			changed := f.delivery.presences[1:]
+			if len(changed) != 2 || changed[0].item.Presence != domain.Offline || changed[1].item.Presence != domain.Online {
+				t.Fatalf("届けた変化が違う: %+v", changed)
+			}
+			for _, one := range changed {
+				wantRecipients(t, one.to, carol)
+			}
+
+			// 解除の後は、次の変化から、届ける。
+			f.blocks.blocks = nil
+			if err := f.logout(as(bob)); err != nil {
+				t.Fatal(err)
+			}
+			wantRecipients(t, f.delivery.presences[3].to, alice, carol)
+			wantRecorded(t, f.log)
+		})
+	}
+}
+
+// PRES-04: どの相手とも、ブロックの関係にあれば、届けない。
+func TestPresenceAllPartnersBlocked(t *testing.T) {
+	f := newFixture(t)
+	f.blocks.blocks = []fakeBlock{{blocker: bob, blocked: alice}, {blocker: carol, blocked: bob}}
+	f.events = nil
+	f.connect(t, as(bob))
+	if slices.Contains(f.events, "Deliver") {
+		t.Errorf("ブロックの関係にある相手だけであるのに、届けた: %v", f.events)
+	}
+	wantRecorded(t, f.log)
 }
 
 // PRES-02: 切れたことを知った時点から、29秒では、数えており、30秒で、数えなくなり、相手に届ける。
@@ -226,7 +281,7 @@ func TestPresenceLogout(t *testing.T) {
 		if err := f.logout(as(bob)); err != nil {
 			t.Fatal(err)
 		}
-		wantEvents(t, f.events, "FindSession", "DeleteSession", "Terminate", "PartnersOf", "Deliver")
+		wantEvents(t, f.events, "FindSession", "DeleteSession", "Terminate", "PartnersOf", "Directions", "Deliver")
 		wantPresences(t, f, domain.Online, domain.Offline)
 		if at := sub.Disconnected(ctx); !at.Equal(f.now) {
 			t.Errorf("終わらされた接続で、待たせる: %v", at.Sub(f.now))
@@ -282,7 +337,7 @@ func TestPresenceLogout(t *testing.T) {
 		f.connect(t, as(bob))
 		canceled, cancel := context.WithCancel(ctx)
 		cancel()
-		if err := NewLogout(f.sessions, f.store, f.delivery, f.log, f.clock).Execute(canceled, inport.LogoutInput{Caller: as(bob)}); err != nil {
+		if err := NewLogout(f.sessions, f.store, f.blocks, f.delivery, f.log, f.clock).Execute(canceled, inport.LogoutInput{Caller: as(bob)}); err != nil {
 			t.Fatal(err)
 		}
 		wantPresences(t, f, domain.Online, domain.Offline)
@@ -377,66 +432,99 @@ func TestPresenceInvalidated(t *testing.T) {
 	}
 }
 
-// PRES-04、CMN-12: ログイン状態を無効にする操作は、相手を求められなくても、成功で戻り、届けられなかったことを、1件、記録する。
-// 記録から、きっかけになった操作と、変わった後のプレゼンスを、見分けられる値(操作の名前、ログインした利用者など)を、含めない。
-func TestPresenceInvalidatedDeliveryFailure(t *testing.T) {
+// PRES-04、AUTH-26: ログイン状態を無効にする、どの操作でも、ブロックの関係にある相手を、宛先から除く。
+func TestPresenceInvalidatedBlocked(t *testing.T) {
 	for name, op := range invalidations() {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			f.connect(t, as(bob))
-			f.store.partnersErr = errInjected
-			f.log.recorded = nil
+			f.blocks.blocks = []fakeBlock{{blocker: alice, blocked: bob}}
 			if err := op.run(t, f); err != nil {
-				t.Fatalf("操作の結果が、変わった: %v", err)
+				t.Fatal(err)
 			}
-			if counted, _ := f.delivery.CountOf(bob); counted != 0 {
-				t.Errorf("数えている: %d", counted)
+			changed := f.delivery.presences[1:]
+			if len(changed) != 1 || changed[0].item.Presence != domain.Offline {
+				t.Fatalf("届けた変化が違う: %+v", changed)
 			}
-			wantPresences(t, f, domain.Online)
-			failure := outport.Event{At: f.now, Kind: outport.EventFailure, Operation: "deliver_presence", Source: testSource, Actor: op.actor}
-			wantRecorded(t, f.log, append([]outport.Event{failure}, op.recorded(f)...)...)
+			wantRecipients(t, changed[0].to, carol)
 		})
 	}
 }
 
-// PRES-04、CMN-12: 相手を求められなかった場合は、届けず、やり直さず、処理の失敗として、1件、記録する。数えることは、変わらない。
+// recipientFailures は、宛先を求められない場合のそれぞれ。相手を引けない場合と、ブロックの向きを引けない場合である。
+func recipientFailures() map[string]func(f *fixture) {
+	return map[string]func(f *fixture){
+		"相手":      func(f *fixture) { f.store.partnersErr = errInjected },
+		"ブロックの向き": func(f *fixture) { f.blocks.errs["Directions"] = errInjected },
+	}
+}
+
+// PRES-04、CMN-12: ログイン状態を無効にする操作は、宛先を求められなくても、成功で戻り、届けられなかったことを、1件、記録する。
+// 記録から、きっかけになった操作と、変わった後のプレゼンスを、見分けられる値(操作の名前、ログインした利用者など)を、含めない。
+func TestPresenceInvalidatedDeliveryFailure(t *testing.T) {
+	for name, op := range invalidations() {
+		for cause, inject := range recipientFailures() {
+			t.Run(name+"("+cause+")", func(t *testing.T) {
+				f := newFixture(t)
+				f.connect(t, as(bob))
+				inject(f)
+				f.log.recorded = nil
+				if err := op.run(t, f); err != nil {
+					t.Fatalf("操作の結果が、変わった: %v", err)
+				}
+				if counted, _ := f.delivery.CountOf(bob); counted != 0 {
+					t.Errorf("数えている: %d", counted)
+				}
+				wantPresences(t, f, domain.Online)
+				failure := outport.Event{At: f.now, Kind: outport.EventFailure, Operation: "deliver_presence", Source: testSource, Actor: op.actor}
+				wantRecorded(t, f.log, append([]outport.Event{failure}, op.recorded(f)...)...)
+			})
+		}
+	}
+}
+
+// PRES-04、CMN-12: 宛先を求められなかった場合は、届けず、やり直さず、処理の失敗として、1件、記録する。数えることは、変わらない。
 // 時刻は、知らせを受けた時点のものであり、エラーの文面に、相手と、変わった後のプレゼンスを、含めない。
 func TestPresenceDeliveryFailure(t *testing.T) {
 	ctx := context.Background()
-	f := newFixture(t)
-	_, sub, err := f.subscribe(as(bob), &fakeSink{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.store.partnersErr = errInjected
-	event := func() outport.Event {
-		return outport.Event{At: f.now, Kind: outport.EventFailure, Operation: "deliver_presence", Source: testSource, Actor: bob}
-	}
-
-	f.now = f.now.Add(time.Minute)
-	sub.Established(ctx)
-	established := event()
-	if counted, _ := f.delivery.CountOf(bob); counted != 1 {
-		t.Errorf("成り立った接続を、数えていない: %d", counted)
-	}
-	releaseAt := sub.Disconnected(ctx)
-	f.now = releaseAt.Add(time.Millisecond)
-	sub.Released(ctx)
-	released := event()
-	if counted, _ := f.delivery.CountOf(bob); counted != 0 {
-		t.Errorf("数えるのを、やめていない: %d", counted)
-	}
-
-	wantPresences(t, f)
-	wantRecorded(t, f.log, established, released)
-	for _, recorded := range f.log.recorded {
-		for _, word := range []string{string(alice), string(carol), "オンライン", "オフライン", "nline"} {
-			if strings.Contains(recorded.Err.Error(), word) {
-				t.Errorf("エラーの文面に、%q がある: %v", word, recorded.Err)
+	for cause, inject := range recipientFailures() {
+		t.Run(cause, func(t *testing.T) {
+			f := newFixture(t)
+			_, sub, err := f.subscribe(as(bob), &fakeSink{})
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-	}
-	if f.log.recorded[0].Err.Error() != f.log.recorded[1].Err.Error() {
-		t.Errorf("エラーの文面から、変わった後のプレゼンスを、見分けられる: %v、%v", f.log.recorded[0].Err, f.log.recorded[1].Err)
+			inject(f)
+			event := func() outport.Event {
+				return outport.Event{At: f.now, Kind: outport.EventFailure, Operation: "deliver_presence", Source: testSource, Actor: bob}
+			}
+
+			f.now = f.now.Add(time.Minute)
+			sub.Established(ctx)
+			established := event()
+			if counted, _ := f.delivery.CountOf(bob); counted != 1 {
+				t.Errorf("成り立った接続を、数えていない: %d", counted)
+			}
+			releaseAt := sub.Disconnected(ctx)
+			f.now = releaseAt.Add(time.Millisecond)
+			sub.Released(ctx)
+			released := event()
+			if counted, _ := f.delivery.CountOf(bob); counted != 0 {
+				t.Errorf("数えるのを、やめていない: %d", counted)
+			}
+
+			wantPresences(t, f)
+			wantRecorded(t, f.log, established, released)
+			for _, recorded := range f.log.recorded {
+				for _, word := range []string{string(alice), string(carol), "オンライン", "オフライン", "nline"} {
+					if strings.Contains(recorded.Err.Error(), word) {
+						t.Errorf("エラーの文面に、%q がある: %v", word, recorded.Err)
+					}
+				}
+			}
+			if f.log.recorded[0].Err.Error() != f.log.recorded[1].Err.Error() {
+				t.Errorf("エラーの文面から、変わった後のプレゼンスを、見分けられる: %v、%v", f.log.recorded[0].Err, f.log.recorded[1].Err)
+			}
+		})
 	}
 }
