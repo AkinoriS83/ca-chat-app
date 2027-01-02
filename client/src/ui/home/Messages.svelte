@@ -17,6 +17,9 @@
   let hasMore = $derived(conversation.hasMore);
   let sending = $derived(conversation.sending);
   let partner = $derived(conversation.partner);
+  // 渡された me を、そのまま読むと、画面の状態の、ほかの部分が変わった時(接続が切れたことを示した時など)にも、下の、位置の処理が
+  // 動く。枠の大きさが変わった後に測ることになり、下端が見えていたことを、見失う。
+  let self = $derived(me);
 
   let frame: HTMLElement | undefined = $state();
 
@@ -44,7 +47,8 @@
 
   function restore(position: Position): void {
     if (frame === undefined) return;
-    if (position.kind === 'bottom') {
+    // 位置の基にしたメッセージが、除かれた場合(復帰で、遡っていたメッセージを保たない時。RCN-03)は、下端を示す。
+    if (position.kind === 'bottom' || !position.item.isConnected) {
       frame.scrollTop = frame.scrollHeight;
     } else {
       const { item, top } = position;
@@ -55,7 +59,7 @@
 
   // 並びの高さを変えうるものが、変わった時だけ、測り、戻す。本文の入力では、行わない。
   function track(): void {
-    void [messages, hasMore, sending, me, partner, t];
+    void [messages, hasMore, sending, self, partner, t];
   }
 
   $effect.pre(() => {

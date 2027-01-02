@@ -1,5 +1,5 @@
 <script lang="ts">
-  // ログイン済みの画面(AUTH-23)。部分の配置だけを持つ。
+  // ログイン済みの画面(AUTH-23)。部分の配置と、接続が切れていることの表示(RCN-01)だけを持つ。
   import type { App } from '../../state/app';
   import type { HomeScreen } from '../../state/screens';
   import type { Texts } from '../texts/texts';
@@ -16,6 +16,10 @@
   let view = $derived(watched.current);
 </script>
 
+<!-- 接続が切れている間も、操作を妨げない(RCN-07)。ほかの部分に重ねず、入力の対象を、移さない。 -->
+{#if screen.disconnected}
+  <p class="notice" role="status">{t.disconnected}</p>
+{/if}
 <Account {app} {screen} {t} />
 <div class="columns">
   <div class="side">

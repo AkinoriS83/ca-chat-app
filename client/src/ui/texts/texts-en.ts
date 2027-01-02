@@ -66,6 +66,7 @@ export const en: Texts = {
   cancel: 'Cancel',
   contactChanged: 'Your email address has been changed.',
   replacementSecret: 'New password',
+  disconnected: 'Connection lost. Reconnecting automatically.',
   accountHeading: 'Logged in as',
   openEdit: {
     profile: 'Edit profile',

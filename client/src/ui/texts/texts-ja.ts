@@ -62,6 +62,7 @@ export const ja: Texts = {
   cancel: 'やめる',
   contactChanged: 'メールアドレスを変更しました。',
   replacementSecret: '新しいパスワード',
+  disconnected: '接続が切れています。自動で、接続し直します。',
   accountHeading: 'ログインしている利用者',
   openEdit: {
     profile: 'プロフィールを編集する',
