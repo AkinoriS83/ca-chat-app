@@ -611,13 +611,24 @@ cmd_run() {
 }
 
 cmd_push() {
-  local repo="${RELAY_REPO:?}" branch="${RELAY_PUSH_BRANCH:?}"
+  local repo="${RELAY_REPO:?}" branch="${RELAY_PUSH_BRANCH:?}" wait
   valid_branch "$branch" || die "プッシュする先が、スライスのブランチでは、ありません: $branch"
   [[ "$(git -C "$repo" branch --show-current)" == "$branch" ]] || die "現在のブランチが、プッシュする先と、異なります"
-  # 強制しない。リモートが先に進んでいる場合(開発者が、コミットを加えた場合)は、失敗する。
-  git -C "$repo" push \
-    "https://x-access-token:${GITHUB_TOKEN:?}@github.com/${GITHUB_REPOSITORY:?}.git" \
-    "HEAD:refs/heads/$branch"
+  # GitHub の側の、一時的なエラー(remote: fatal error in commit_refs_rules など)で、拒否されることがあるため、
+  # 間隔を空けて、やり直す。失敗の理由は、見分けない(やり直しても、害がない)。
+  # 強制しない。リモートが先に進んでいる場合(開発者が、コミットを加えた場合)は、どの回も、失敗する。
+  for wait in 0 10 30 60; do
+    if [[ "$wait" != 0 ]]; then
+      echo "relay: プッシュに失敗しました。${wait}秒後に、やり直します。"
+      sleep "$wait"
+    fi
+    if git -C "$repo" push \
+      "https://x-access-token:${GITHUB_TOKEN:?}@github.com/${GITHUB_REPOSITORY:?}.git" \
+      "HEAD:refs/heads/$branch"; then
+      return 0
+    fi
+  done
+  die "$branch へ、プッシュできません。プッシュしていないコミットの先頭は、$(git -C "$repo" rev-parse HEAD) です。.github/relay/README.md「進み方と、止まったとき」を、確かめてください"
 }
 
 case "${1:-}" in
