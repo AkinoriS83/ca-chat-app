@@ -10,11 +10,22 @@ import (
 	"github.com/AkinoriS83/ca-chat-app/server/internal/outport"
 )
 
+// 送信の、頻度の上限。どちらも、利用者ごとに数える。
+const (
+	// 送信(MSG-20)。
+	sendWindow    = time.Minute
+	sendMaxByUser = 60
+	// 相手の指定を伴う送信(MSG-21)。相手を識別する値を得ていた者が、識別名を確かめる手段になることを、抑える。
+	sendPartnerWindow    = time.Hour
+	sendPartnerMaxByUser = 30
+)
+
 // SendMessage は、メッセージを送信する(MSG-05)。inport.SendMessage を実装する。
 type SendMessage struct {
 	sessions outport.Sessions
 	accounts outport.Accounts
 	store    outport.MessageStore
+	limiter  outport.Limiter
 	delivery outport.Delivery
 	log      outport.EventLog
 	now      func() time.Time
@@ -23,14 +34,15 @@ type SendMessage struct {
 var _ inport.SendMessage = (*SendMessage)(nil)
 
 // NewSendMessage は、SendMessage を作る。now は、現在の時刻を返す関数である。
-func NewSendMessage(sessions outport.Sessions, accounts outport.Accounts, store outport.MessageStore, delivery outport.Delivery, log outport.EventLog, now func() time.Time) *SendMessage {
-	return &SendMessage{sessions: sessions, accounts: accounts, store: store, delivery: delivery, log: log, now: now}
+func NewSendMessage(sessions outport.Sessions, accounts outport.Accounts, store outport.MessageStore, limiter outport.Limiter, delivery outport.Delivery, log outport.EventLog, now func() time.Time) *SendMessage {
+	return &SendMessage{sessions: sessions, accounts: accounts, store: store, limiter: limiter, delivery: delivery, log: log, now: now}
 }
 
 // Execute は、メッセージを保管し、会話の参加者へ届けて、保管したメッセージを返す。
 //
 //   - 送信の日時は、手順の最初に、1度だけ取り、ミリ秒までに切り捨てる(MSG-07)。保管した値と、端末へ渡す値を、同じにするためである。
-//   - 判定の順は、ログイン状態(AUTH-03)、本文(MSG-09)、送信の形(MSG-10)、相手(MSG-11、MSG-12)または会話(MSG-12)である。
+//   - 判定の順は、ログイン状態(AUTH-03)、頻度の上限(MSG-20、MSG-21)、本文(MSG-09)、送信の形(MSG-10)、
+//     相手(MSG-11、MSG-12)または会話(MSG-12)である。頻度の上限は、後の判定で拒否する送信も、数える(CMN-11)。
 //   - 保管に失敗した場合は、届けずに、処理の失敗を返す(CMN-07、MSG-13)。
 //   - 届けるのは、新たに保管した場合だけである。同じ送信として扱った場合(MSG-08)は、届けずに、
 //     最初に保管したメッセージを返す。
@@ -44,6 +56,17 @@ func (u *SendMessage) Execute(ctx context.Context, in inport.SendMessageInput) (
 		return inport.MessageOutput{}, err
 	}
 
+	// 相手の指定は、識別名と、相手を識別する値の、どちらかがあれば、伴うものとする(MSG-21)。
+	hasPartner := in.Partner != nil || in.PartnerID != nil
+	limits := []outport.Limit{{Key: "send:user:" + string(op.actor), Window: sendWindow, Max: sendMaxByUser}}
+	if hasPartner {
+		limits = append(limits, outport.Limit{Key: "send_partner:user:" + string(op.actor), Window: sendPartnerWindow, Max: sendPartnerMaxByUser})
+	}
+	if !u.limiter.Allow(now, limits...) {
+		op.record(outport.EventRateLimited)
+		return inport.MessageOutput{}, reject(inport.ReasonRateLimited)
+	}
+
 	// MSG-09: 本文があれば、検証する。本文がないことは、送信の形の誤り(MSG-10)である。
 	var body domain.Body
 	if in.Body != nil {
@@ -55,7 +78,6 @@ func (u *SendMessage) Execute(ctx context.Context, in inport.SendMessageInput) (
 
 	// MSG-10: 会話と相手の、一方だけがある。相手の指定は、識別名と、相手を識別する値の、両方がある。本文がある。
 	// 送信の識別子があり、形式が正しい。
-	hasPartner := in.Partner != nil || in.PartnerID != nil
 	if (in.ConversationID != nil) == hasPartner || (in.Partner == nil) != (in.PartnerID == nil) || in.Body == nil || in.SendID == nil {
 		return inport.MessageOutput{}, reject(inport.ReasonInvalidInput)
 	}

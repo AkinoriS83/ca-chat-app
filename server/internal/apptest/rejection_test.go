@@ -103,6 +103,23 @@ func TestFindConversationLimit(t *testing.T) {
 	wantError(t, e.do("GET", "/api/conversations", e.bob, ""), http.StatusNotFound, "not_found")
 }
 
+// MSG-20、MSG-21: 送信は、利用者ごとに、1分に60回まで、相手の指定を伴う送信は、1時間に30回までである。
+func TestSendMessageLimit(t *testing.T) {
+	e := newChatEnv(t)
+	conv := e.mustSendTo(e.alice, e.bob, "成立させる").ConversationID
+	for range 29 {
+		wantError(t, e.sendTo(e.alice, e.bob, newUUID(t), ""), http.StatusUnprocessableEntity, "body_empty")
+	}
+	wantError(t, e.sendTo(e.alice, e.bob, newUUID(t), "本文"), http.StatusTooManyRequests, "rate_limited")
+
+	// 会話の識別子を指定する送信は、MSG-20 の上限まで、受け付ける。
+	for range 30 {
+		e.mustSendIn(e.alice, conv, "本文")
+	}
+	wantError(t, e.sendIn(e.alice, conv, newUUID(t), "本文"), http.StatusTooManyRequests, "rate_limited")
+	e.mustSendIn(e.bob, conv, "ほかの利用者")
+}
+
 // CMN-01、MSG-01〜04、MSG-09: 本文の検証は、端末が検証したかどうかに依らず、要求を、直接送っても、行われる。
 func TestBodyValidation(t *testing.T) {
 	e := newChatEnv(t)

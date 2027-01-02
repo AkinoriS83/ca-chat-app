@@ -78,7 +78,7 @@ func New(cfg Config) (handler http.Handler, closeStreams func(), runPurge func(c
 		ApplyContactChange:     usecase.NewApplyContactChange(cfg.Accounts, cfg.Sessions, hasher, cfg.Notifier, limiter, log, detached, now, random, cfg.AppURL),
 		ConfirmContactChange:   usecase.NewConfirmContactChange(cfg.Accounts, cfg.Sessions, limiter, log, now),
 		FindConversation:       usecase.NewFindConversation(cfg.Sessions, cfg.Accounts, cfg.Messages, limiter, log, now),
-		SendMessage:            usecase.NewSendMessage(cfg.Sessions, cfg.Accounts, cfg.Messages, delivery, log, now),
+		SendMessage:            usecase.NewSendMessage(cfg.Sessions, cfg.Accounts, cfg.Messages, limiter, delivery, log, now),
 		ReadHistory:            usecase.NewReadHistory(cfg.Sessions, cfg.Messages, log, now),
 		ListConversations:      usecase.NewListConversations(cfg.Sessions, cfg.Accounts, cfg.Messages, log, now),
 		ReadListedConversation: usecase.NewReadListedConversation(cfg.Sessions, cfg.Accounts, cfg.Messages, log, now),

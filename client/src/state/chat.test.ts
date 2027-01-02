@@ -549,6 +549,17 @@ describe('送信(MSG-05、MSG-07、MSG-08)', () => {
     expect(positions()).toEqual([1]);
   });
 
+  it('相手を指定する送信が、頻度の上限で拒否された場合も、しばらく待つことを示し、本文を保つ。会話は、成立していないままである(MSG-21)', async () => {
+    await openEmpty();
+    chat.setDraft('本文');
+    chat.send();
+    expect(last(transport.sends).target).toEqual({ partner: bob.handle, partnerId: bob.id });
+    last(transport.sends).response.reply(rejected('rate_limited'));
+    await settle();
+    expect(conversation()).toMatchObject({ sending: false, draft: '本文', sendNotice: 'tryLater', messages: [] });
+    expect(transport.histories).toHaveLength(0);
+  });
+
   it('完了しなかった送信を、本文を変えずに送り直すときは、同じ送信の識別子を添える(CMN-07、CMN-09)', async () => {
     await openEstablished();
     chat.setDraft('本文');

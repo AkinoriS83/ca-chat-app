@@ -335,7 +335,7 @@ const (
 	ReasonPartnerIsSelf
 	// ReasonNotFound は、見つからない(CNV-04、CNV-06、CNV-14、MSG-12、MSG-16)。
 	ReasonNotFound
-	// ReasonRateLimited は、頻度の上限を超えた(CMN-11。AUTH-13、AUTH-14、AUTH-32、AUTH-33、AUTH-45、AUTH-55、AUTH-56、CNV-07)。
+	// ReasonRateLimited は、頻度の上限を超えた(CMN-11。AUTH-13、AUTH-14、AUTH-32、AUTH-33、AUTH-45、AUTH-55、AUTH-56、CNV-07、MSG-20、MSG-21)。
 	ReasonRateLimited
 	// ReasonConfirmationInvalid は、確認のための資格が、無効である(AUTH-15)。
 	ReasonConfirmationInvalid
