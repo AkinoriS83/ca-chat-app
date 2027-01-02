@@ -1,12 +1,13 @@
 // 会話を扱う、状態と手順の口(ADR-0002)。Svelte と、ブラウザの通信の機能に依らない。
 //
-// 会話の一覧(list.ts)と、開いている会話(conversation.ts)をまとめ、相手の特定(CNV-01)、届いた内容の振り分け(MSG-14)と、
-// 復帰の取得(RCN-03)を担う。
-// 相手のプロフィールと、プレゼンス(presence.ts)は、相手ごとに、最後に得た1つだけを、ここで持ち、どの箇所にも、それを示す
-// (AUTH-44、PRES-05)。
+// 会話の一覧(list.ts)、開いている会話(conversation.ts)、ブロックしている相手の一覧(blocked.ts)をまとめ、相手の特定(CNV-01)、
+// ブロックと解除(BLK-01、BLK-06)、届いた内容の振り分け(MSG-14)と、復帰の取得(RCN-03)を担う。
+// 相手のプロフィール、プレゼンス(presence.ts)、ブロックしているかどうかは、相手ごとに、最後に得た1つだけを、ここで持ち、どの
+// 箇所にも、それを示す(AUTH-44、PRES-05、BLK-08)。ブロックしている相手の一覧だけは、取得した時点の値で示す(BLK-10)。
 // 1回のログインに、1つ作り、ログイン状態が無効になれば、捨てる(app.ts)。
 
-import { createConversation, type HeldConversation } from './conversation';
+import { createBlocked, type HeldBlocked } from './blocked';
+import { createConversation, targetOf, type HeldConversation } from './conversation';
 import { createList, type HeldList } from './list';
 import { createPresences, type ShownPresence } from './presence';
 import { createRequests, isCompleted, noticeFor, type Completed, type Notice } from './request';
@@ -18,16 +19,35 @@ import type {
   ListedConversation,
   Message,
   MessageDelivery,
+  Partner,
+  PresenceValue,
   Profile,
   Result,
   Transport,
 } from './types';
 
 // ConversationState は、開いている会話について、画面が示すもの。
-export type ConversationState = Omit<HeldConversation, 'partnerId'> & { partner: Profile; presence: ShownPresence };
+export type ConversationState = Omit<HeldConversation, 'partnerId'> & {
+  partner: Partner;
+  presence: ShownPresence;
+  // blocking は、相手を、ブロックしている相手として示すか(BLK-08)。true の間は、送信しない。
+  blocking: boolean;
+  // blockChanging は、相手のブロックか、解除の、応答を待つ間、true である。その間は、次のブロックと解除を、送らない。
+  blockChanging: boolean;
+};
 
 // ListItem は、会話の一覧の1件について、画面が示すもの。presence は、相手のプレゼンスである。
-export type ListItem = Omit<ListedConversation, 'partnerPresence'> & { presence: ShownPresence };
+export type ListItem = Omit<ListedConversation, 'partnerPresence' | 'blocking'> & { presence: ShownPresence };
+
+// BlockedItem は、ブロックしている相手の一覧の1件について、画面が示すもの。changing は、ConversationState の blockChanging と、
+// 同じである。
+export interface BlockedItem {
+  partner: Partner;
+  changing: boolean;
+}
+
+// BlockedState は、ブロックしている相手の一覧について、画面が示すもの。並びは、HeldBlocked の partners と、同じである。
+export type BlockedState = Omit<HeldBlocked, 'generation' | 'partners'> & { partners: readonly BlockedItem[] };
 
 // ListState は、会話の一覧について、画面が示すもの。並びは、HeldList の entries と、同じである。
 export type ListState = Omit<HeldList, 'entries'> & { conversations: readonly ListItem[] };
@@ -45,6 +65,8 @@ interface FindState {
 export interface ChatState extends FindState {
   list: ListState;
   conversation: ConversationState | null;
+  // blocked は、ブロックしている相手の一覧。null は、開いていないことを表す。
+  blocked: BlockedState | null;
 }
 
 export interface Chat {
@@ -63,7 +85,19 @@ export interface Chat {
   // 入力された識別名で、相手を特定して、会話を開く(CNV-01)。応答を待つ間と、完了しなかった場合は、開いている会話を変えない。
   find(): void;
   setDraft(text: string): void;
+  // 本文を、送信する。ブロックしている相手には、送信しない(BLK-08)。
   send(): void;
+  // 開いている会話の相手を、ブロックする(BLK-01)。
+  block(): void;
+  // ブロックしている相手として示している、開いている会話の相手の、ブロックを解除する(BLK-06)。
+  unblock(): void;
+  // ブロックしている相手の一覧を、開く。開くたびに、最初から求める(BLK-10)。
+  openBlocked(): void;
+  closeBlocked(): void;
+  // ブロックしている相手の一覧の、続きを求める(BLK-10)。
+  loadMoreBlocked(): void;
+  // ブロックしている相手の一覧が示す相手の、ブロックを解除する(BLK-06)。
+  unblockListed(partnerId: string): void;
   // 過去へ遡る(MSG-15)。
   loadOlder(): void;
   // 届いた内容を扱う(MSG-14、CNV-10、PRES-05)。
@@ -106,15 +140,20 @@ const initialFind: FindState = { handle: '', finding: false, findNotice: null };
 export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDeps): Chat {
   const requests = createRequests(onLoginRequired);
   // profiles は、相手を識別する値ごとの、最後に得たプロフィール(AUTH-44)。
-  const profiles = new Map<string, Profile>();
+  const profiles = new Map<string, Partner>();
   // presences は、相手のプレゼンス(PRES-05)。一覧にない相手の変化も、持つ。
   const presences = createPresences();
+  // blocking は、ブロックしている相手の、識別する値(BLK-08)。
+  const blocking = new Set<string>();
+  // changing は、ブロックか、解除の、応答を待っている相手の、識別する値。
+  const changing = new Set<string>();
   const list = createList({
     transport,
     ask: requests.ask,
-    learn: ({ partner, partnerPresence }) => {
-      learn(partner);
-      presences.learn(partner.id, partnerPresence);
+    learn: (listed) => {
+      learn(listed.partner);
+      learnBlocking(listed.partner.id, listed.blocking);
+      learnPresence(listed.partner.id, listed.partnerPresence);
     },
     onChange: publish,
   });
@@ -123,12 +162,18 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
     ask: requests.ask,
     newSendId,
     profileOf,
+    isBlocking: (partnerId) => blocking.has(partnerId),
+    onBlocking: (partnerId) => {
+      learnBlocking(partnerId, true);
+      publish();
+    },
     onSent: (partnerId, message) => {
       list.reflect(message);
       noteEstablished(partnerId, message);
     },
     onChange: publish,
   });
+  const blocked = createBlocked({ transport, ask: requests.ask, onChange: publish });
   // search は、相手の特定の状態。
   let search = initialFind;
   // established は、会話を求める要求の、応答を待つ間に、成立していると分かった、1on1会話の識別子。鍵は、相手を識別する値である。
@@ -139,12 +184,30 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
   const state = createStore(expose());
 
   // learn は、得たプロフィールを覚える。届いた順に、置き換える。画面には、続く publish で現れる。
-  function learn(profile: Profile): void {
+  function learn(profile: Partner): void {
     profiles.set(profile.id, profile);
   }
 
+  // learnBlocking は、ブロックしているかどうかを覚える。届いた順に、置き換える。ブロックしている相手の、得ていたプレゼンスは、
+  // 捨てる(PRES-05)。
+  function learnBlocking(partnerId: string, value: boolean): void {
+    if (value) {
+      blocking.add(partnerId);
+      presences.drop(partnerId);
+    } else {
+      blocking.delete(partnerId);
+    }
+  }
+
+  // learnPresence は、得たプレゼンスを覚える。null は、取得が、示さなかったことを表し、得ていた値を捨てる。ブロックしている相手の
+  // 値は、採らない(PRES-05)。
+  function learnPresence(partnerId: string, value: PresenceValue | null): void {
+    if (value === null) presences.drop(partnerId);
+    else if (!blocking.has(partnerId)) presences.learn(partnerId, value);
+  }
+
   // profileOf は、最後に得たプロフィールを返す。状態が指す相手は、必ず、先に learn で覚えている。
-  function profileOf(id: string): Profile {
+  function profileOf(id: string): Partner {
     const profile = profiles.get(id);
     if (profile === undefined) throw new Error('プロフィールを得ていない相手を、指している');
     return profile;
@@ -164,6 +227,7 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
         })),
       },
       conversation: exposeConversation(conversation.get()),
+      blocked: exposeBlocked(blocked.get()),
     };
   }
 
@@ -172,7 +236,23 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
     const { partnerId, ...rest } = held;
     // 成立していない会話の相手には、プレゼンスを示さない(PRES-05)。
     const presence = rest.conversationId === null ? null : presences.of(partnerId);
-    return { ...rest, partner: profileOf(partnerId), presence };
+    const isBlocking = blocking.has(partnerId);
+    return {
+      ...rest,
+      // ブロックしているため、送信できないことは、ブロックしている相手として示すのをやめれば、示さない(BLK-06)。
+      sendNotice: rest.sendNotice === 'sendBlocking' && !isBlocking ? null : rest.sendNotice,
+      partner: profileOf(partnerId),
+      presence,
+      blocking: isBlocking,
+      blockChanging: changing.has(partnerId),
+    };
+  }
+
+  function exposeBlocked(held: HeldBlocked | null): BlockedState | null {
+    if (held === null) return null;
+    const { partners, loading, hasMore, failed, notice } = held;
+    const items = partners.map((partner) => ({ partner, changing: changing.has(partner.id) }));
+    return { partners: items, loading, hasMore, failed, notice };
   }
 
   function publish(): void {
@@ -211,8 +291,9 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
         updateFind({ finding: false, findNotice: noticeFor('find', outcome) });
         return;
       }
-      const { partner, conversationId } = outcome.value;
+      const { partner, conversationId, blocking: isBlocking } = outcome.value;
       learn(partner);
+      learnBlocking(partner.id, isBlocking);
       updateFind({ finding: false });
       // 待つ間に、一覧から会話を開いていれば、後に選ばれた、その会話を、示し続ける。
       if (opened() !== before) return;
@@ -223,7 +304,7 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
 
   function receive(delivery: Delivery): void {
     if (delivery.kind === 'presence') {
-      presences.learn(delivery.userId, delivery.presence);
+      learnPresence(delivery.userId, delivery.presence);
       publish();
       return;
     }
@@ -232,6 +313,75 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
     list.reflect(message);
     if (partnerId !== null) noteEstablished(partnerId, message);
     conversation.receive(partnerId, message);
+  }
+
+  // changeBlock は、相手のブロックか、解除を求める。応答を待つ間は、同じ相手の、次の要求を、送らない。show は、操作を行った箇所に、
+  // 完了しなかったことを示す。その箇所が、替わっていれば、示さないが、結果は、相手ごとの状態に、反映する。
+  function changeBlock(
+    operation: 'block' | 'unblock',
+    partnerId: string,
+    send: () => Promise<Result<null>>,
+    show: (notice: Notice | null) => void,
+  ): void {
+    if (changing.has(partnerId)) return;
+    changing.add(partnerId);
+    show(null);
+    requests.ask(send(), (outcome) => {
+      changing.delete(partnerId);
+      const notice = outcome.kind === 'ok' ? null : noticeFor(operation, outcome);
+      if (operation === 'block') {
+        if (notice === null) learnBlocking(partnerId, true);
+      } else if (notice === null || notice === 'notBlocking') {
+        // ブロックしていなかった場合も、解除の完了と、同じく扱う(BLK-07)。
+        release(partnerId);
+      }
+      show(notice);
+      publish();
+    });
+  }
+
+  // release は、解除した相手を、ブロックしている相手として示すのをやめ、その相手との会話の、一覧の1件分を取得し直す(BLK-06)。
+  // 取得が、完了しなければ、プレゼンスを得ていない相手になるように、得ていた値を、先に捨てる。
+  function release(partnerId: string): void {
+    learnBlocking(partnerId, false);
+    presences.drop(partnerId);
+    blocked.remove(partnerId);
+    list.refresh(partnerId);
+  }
+
+  function block(): void {
+    const held = conversation.get();
+    if (held === null || blocking.has(held.partnerId)) return;
+    const { partnerId, generation } = held;
+    changeBlock(
+      'block',
+      partnerId,
+      () => transport.blockPartner(targetOf(held, profileOf(partnerId))),
+      (notice) => conversation.setBlockNotice(generation, notice),
+    );
+  }
+
+  function unblock(): void {
+    const held = conversation.get();
+    if (held === null || !blocking.has(held.partnerId)) return;
+    const { partnerId, generation } = held;
+    changeBlock(
+      'unblock',
+      partnerId,
+      () => transport.unblockPartner(partnerId),
+      (notice) => conversation.setBlockNotice(generation, notice),
+    );
+  }
+
+  function unblockListed(partnerId: string): void {
+    const held = blocked.get();
+    if (held === null || !held.partners.some(({ id }) => id === partnerId)) return;
+    changeBlock(
+      'unblock',
+      partnerId,
+      () => transport.unblockPartner(partnerId),
+      (notice) => blocked.setNotice(held.generation, notice),
+    );
   }
 
   // establishedIn は、取得した一覧(最初の50件)から、相手との会話を探し、その識別子を返す(RCN-03)。続きは、求めない。
@@ -316,6 +466,12 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
     find,
     setDraft: conversation.setDraft,
     send: conversation.send,
+    block,
+    unblock,
+    openBlocked: blocked.open,
+    closeBlocked: blocked.dismiss,
+    loadMoreBlocked: blocked.loadMore,
+    unblockListed,
     loadOlder: conversation.loadOlder,
     receive,
     prepare,
@@ -326,8 +482,11 @@ export function createChat({ transport, newSendId, me, onLoginRequired }: ChatDe
       requests.close();
       list.close();
       conversation.close();
+      blocked.close();
       profiles.clear();
       presences.clear();
+      blocking.clear();
+      changing.clear();
       search = initialFind;
       established.clear();
       state.close(expose());

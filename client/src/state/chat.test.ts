@@ -10,6 +10,7 @@ import {
   CONV,
   delivery,
   FakeTransport,
+  found,
   last,
   listed,
   message,
@@ -20,7 +21,7 @@ import {
   sendIds,
   settle,
 } from './testing';
-import type { ListedConversation, Message, Profile, Result } from './types';
+import type { ListedConversation, Message, Partner, Profile, Result } from './types';
 
 // 会話を扱う、状態と手順のテスト。通信を、偽の実装に替え、時計を進める(ADR-0006「テストの割り当て」)。
 // ログインしている利用者は、Alice である。
@@ -52,7 +53,7 @@ function positions(): number[] {
 async function find(partner: Profile, conversationId: string | null): Promise<void> {
   chat.setHandle(partner.handle);
   chat.find();
-  last(transport.finds).response.reply(ok({ partner, conversationId }));
+  last(transport.finds).response.reply(ok(found(partner, conversationId)));
   await settle();
 }
 
@@ -88,7 +89,7 @@ describe('相手を特定する(CNV-01、CNV-02)', () => {
     chat.find();
     expect(transport.finds).toHaveLength(1);
 
-    last(transport.finds).response.reply(ok({ partner: bob, conversationId: null }));
+    last(transport.finds).response.reply(ok(found(bob, null)));
     await settle();
     expect(chat.getState()).toMatchObject({ handle: 'bob', finding: false, findNotice: null });
     expect(conversation().partner).toEqual(bob);
@@ -133,7 +134,7 @@ describe('相手を特定する(CNV-01、CNV-02)', () => {
     chat.find();
     await vi.advanceTimersByTimeAsync(9_999);
     expect(chat.getState().finding).toBe(true);
-    last(transport.finds).response.reply(ok({ partner: bob, conversationId: null }));
+    last(transport.finds).response.reply(ok(found(bob, null)));
     await settle();
     expect(chat.getState().findNotice).toBeNull();
     expect(conversation().partner).toEqual(bob);
@@ -143,7 +144,7 @@ describe('相手を特定する(CNV-01、CNV-02)', () => {
     chat.find();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(chat.getState()).toMatchObject({ finding: false, findNotice: 'incomplete' });
-    last(transport.finds).response.reply(ok({ partner: bob, conversationId: CONV }));
+    last(transport.finds).response.reply(ok(found(bob, CONV)));
     await settle();
     expect(chat.getState()).toMatchObject({ conversation: null, findNotice: 'incomplete' });
   });
@@ -162,7 +163,7 @@ describe('相手を特定する(CNV-01、CNV-02)', () => {
     await settle();
     expect(positions()).toEqual([50, 51, 52, 53]);
 
-    last(transport.finds).response.reply(ok({ partner: carol, conversationId: null }));
+    last(transport.finds).response.reply(ok(found(carol, null)));
     await settle();
     expect(conversation()).toMatchObject({ partner: carol, messages: [], draft: '' });
   });
@@ -188,7 +189,7 @@ describe('応答を待つ間に、一覧から会話を開いた場合(CNV-01)',
     await settle();
     chat.setDraft('本文');
     const before = conversation();
-    last(transport.finds).response.reply(ok({ partner: { ...carol, id: 'id-dave', handle: 'dave' }, conversationId: null }));
+    last(transport.finds).response.reply(ok(found({ ...carol, id: 'id-dave', handle: 'dave' }, null)));
     await settle();
     expect(before.partner).toEqual(partner);
     expect(conversation()).toEqual(before);
@@ -339,7 +340,7 @@ describe('届いたメッセージ(MSG-14、MSG-19)', () => {
     deliverFromCarol();
     deliver(message(1));
     // 応答は、サーバーが、メッセージの保管より前に引いた、成立していない状態を示す。
-    last(transport.finds).response.reply(ok({ partner: bob, conversationId: null }));
+    last(transport.finds).response.reply(ok(found(bob, null)));
     await settle();
 
     expect(last(transport.histories)).toMatchObject({ conversationId: CONV, before: null });
@@ -357,7 +358,7 @@ describe('届いたメッセージ(MSG-14、MSG-19)', () => {
     last(transport.sends).response.reply(ok(message(1, { senderId: alice.id, body: '最初' })));
     await settle();
     const asked = transport.histories.length;
-    last(transport.finds).response.reply(ok({ partner: bob, conversationId: null }));
+    last(transport.finds).response.reply(ok(found(bob, null)));
     await settle();
     expect(conversation()).toMatchObject({ status: 'opening', conversationId: CONV });
     expect(transport.histories).toHaveLength(asked + 1);
@@ -366,7 +367,7 @@ describe('届いたメッセージ(MSG-14、MSG-19)', () => {
   it('待つ間に、ほかの会話のメッセージだけが届いた場合は、成立していない会話として示す。控えは、次に、持ち越さない', async () => {
     chat.find();
     deliverFromCarol();
-    last(transport.finds).response.reply(ok({ partner: bob, conversationId: null }));
+    last(transport.finds).response.reply(ok(found(bob, null)));
     await settle();
     expect(conversation()).toMatchObject({ status: 'open', partner: bob });
 
@@ -641,7 +642,7 @@ describe('送信(MSG-05、MSG-07、MSG-08)', () => {
     chat.find();
     // 会話を開くまでは、保つ。
     expect(conversation()).toMatchObject({ draft: '本文', sendNotice: 'incomplete' });
-    last(transport.finds).response.reply(ok({ partner: carol, conversationId: null }));
+    last(transport.finds).response.reply(ok(found(carol, null)));
     await settle();
     expect(conversation()).toMatchObject({ draft: '', sendNotice: null });
     chat.setDraft('本文');
@@ -1086,7 +1087,7 @@ describe('相手のプロフィール(AUTH-44)', () => {
   const renamed: Profile = { ...bob, handle: 'bob2', displayName: '新しい Bob' };
 
   // 一覧と、開いている会話の相手。
-  function shown(): (Profile | undefined)[] {
+  function shown(): (Partner | undefined)[] {
     const { list, conversation: open } = chat.getState();
     return [list.conversations.find((item) => item.conversationId === CONV)?.partner, open?.partner];
   }
@@ -1101,7 +1102,7 @@ describe('相手のプロフィール(AUTH-44)', () => {
     await loadList([listed(bob, 1)]);
     chat.find();
     chat.openListed(CONV);
-    last(transport.finds).response.reply(ok({ partner: renamed, conversationId: CONV }));
+    last(transport.finds).response.reply(ok(found(renamed, CONV)));
     await settle();
     expect(shown()).toEqual([renamed, renamed]);
   });
@@ -1574,7 +1575,7 @@ describe('復帰の取得(RCN-03、RCN-04)', () => {
     chat.find();
     prepare();
     // 応答(成立していない)より後、新しい接続の登録より前に、相手が、最初のメッセージを送っていた。
-    last(transport.finds).response.reply(ok({ partner: bob, conversationId: null }));
+    last(transport.finds).response.reply(ok(found(bob, null)));
     await settle();
     chat.setDraft('入力中');
     const { generation } = conversation();

@@ -7,7 +7,7 @@
 import { mergeMessages } from './messages';
 import { noticeFor, type Ask, type Completed, type Notice, type Outcome } from './request';
 import { createStore } from './store';
-import type { History, Message, Profile, Transport } from './types';
+import type { History, Message, Partner, Profile, SendTarget, Transport } from './types';
 
 // HeldConversation は、開いている会話の状態。
 export interface HeldConversation {
@@ -32,8 +32,19 @@ export interface HeldConversation {
   notice: Notice | null;
   // sendNotice は、送信が、完了しなかった場合に、示すこと。
   sendNotice: Notice | null;
+  // blockNotice は、相手のブロックか、解除が、完了しなかった場合に、示すこと。
+  blockNotice: Notice | null;
   // historyLost は、利用者の操作でない要求が、完了しなかったことを示す。会話を開き直すまで、保つ。
   historyLost: boolean;
+}
+
+// targetOf は、開いている会話の相手への、送信と、ブロックの形を返す(MSG-05、BLK-01)。partner は、相手の、最後に得た
+// プロフィールである。
+//
+// 相手を指定する形では、識別名と、識別する値の、両方を添える。相手が、識別名を変えた後に、その識別名を使う、別の利用者を、
+// 指さないようにするためである(MSG-06)。識別名を示されなかった相手には、空の識別名を送り、サーバーの拒否に任せる。
+export function targetOf({ conversationId }: HeldConversation, partner: Partner): SendTarget {
+  return conversationId !== null ? { conversationId } : { partner: partner.handle ?? '', partnerId: partner.id };
 }
 
 export interface Conversation {
@@ -42,7 +53,10 @@ export interface Conversation {
   // 相手との会話を開く。id は、会話の識別子であり、null は、成立していないことを表す。
   open(partnerId: string, id: string | null): void;
   setDraft(text: string): void;
+  // 入力された本文を、送信する。ブロックしている相手には、送信しない(BLK-08)。
   send(): void;
+  // 相手のブロックと、解除について、示すことを替える。generation の会話が、開いたままでなければ、何もしない。
+  setBlockNotice(generation: number, notice: Notice | null): void;
   // 過去へ遡る(MSG-15)。
   loadOlder(): void;
   // 届いたメッセージを扱う(MSG-14)。partnerId は、そのメッセージの会話の、相手である。自分の会話でない場合は、null である。
@@ -63,7 +77,11 @@ export interface ConversationDeps {
   // newSendId は、送信の識別子を作る(MSG-08)。
   newSendId: () => string;
   // profileOf は、相手の、最後に得たプロフィールを返す。
-  profileOf: (id: string) => Profile;
+  profileOf: (id: string) => Partner;
+  // isBlocking は、ログインしている利用者が、相手をブロックしているかを返す。
+  isBlocking: (partnerId: string) => boolean;
+  // onBlocking は、相手をブロックしていることを示して、送信が拒否された時に、呼ぶ(MSG-22)。別の会話を開いた後でも、呼ぶ。
+  onBlocking: (partnerId: string) => void;
   // onSent は、送信が完了した時に、相手と、メッセージを渡して、呼ぶ。別の会話を開いた後に完了した送信でも、呼ぶ。
   onSent: (partnerId: string, message: Message) => void;
   // onChange は、状態が変わるたびに、呼ぶ。
@@ -75,7 +93,7 @@ export interface ConversationDeps {
 type Origin = 'open' | 'background';
 
 export function createConversation(deps: ConversationDeps): Conversation {
-  const { transport, ask, newSendId, profileOf, onSent, onChange } = deps;
+  const { transport, ask, newSendId, profileOf, isBlocking, onBlocking, onSent, onChange } = deps;
   const held = createStore<HeldConversation | null>(null);
   held.subscribe(onChange);
   // retry は、完了しなかった送信の、本文と、送信の識別子。
@@ -122,6 +140,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       sending: false,
       notice: null,
       sendNotice: null,
+      blockNotice: null,
       historyLost: false,
     });
     if (id !== null) readLatest(id, 'open');
@@ -173,19 +192,18 @@ export function createConversation(deps: ConversationDeps): Conversation {
   function send(): void {
     const conversation = held.get();
     if (conversation === null || conversation.status !== 'open' || conversation.sending) return;
+    if (isBlocking(conversation.partnerId)) return;
 
-    const { generation, conversationId } = conversation;
+    const { generation, partnerId } = conversation;
     // 本文は、送る前に検証しない。正は、サーバーである。
     const body = conversation.draft;
     // 本文を変えずに送り直すときは、同じ送信の識別子を添える(MSG-08)。
     const sendId = retry !== null && retry.body === body ? retry.sendId : newSendId();
-    // 相手を指定する形では、最後に得た識別名と、識別する値の、両方を添える。相手が、識別名を変えた後に、その識別名を使う、
-    // 別の利用者へ、届かないようにするためである(MSG-06)。
-    const partner = profileOf(conversation.partnerId);
-    const target = conversationId !== null ? { conversationId } : { partner: partner.handle, partnerId: partner.id };
+    const target = targetOf(conversation, profileOf(partnerId));
     update({ sending: true, sendNotice: null });
     ask(transport.sendMessage(target, sendId, body), (outcome) => {
-      if (outcome.kind === 'ok') onSent(partner.id, outcome.value);
+      if (outcome.kind === 'ok') onSent(partnerId, outcome.value);
+      if (outcome.kind === 'rejected' && outcome.code === 'blocking') onBlocking(partnerId);
       if (!isCurrent(generation)) return;
       if (outcome.kind !== 'ok') {
         // 入力された本文を、保つ。
@@ -246,6 +264,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
     open,
     setDraft,
     send,
+    setBlockNotice(generation, blockNotice) {
+      if (isCurrent(generation)) update({ blockNotice });
+    },
     loadOlder,
     receive,
     replace,

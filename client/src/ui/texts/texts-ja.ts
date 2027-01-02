@@ -112,7 +112,10 @@ export const ja: Texts = {
     bodyTooLong: '送信できませんでした。本文が長すぎます(2,000文字まで)',
     bodyEmpty: '送信できませんでした。本文が空です',
     sendRejected: '送信できませんでした',
+    sendBlocking: 'この相手をブロックしているため、送信できません。ブロックを解除すると、送信できます。',
     historyRejected: '履歴を読み込めませんでした',
+    blockRejected: 'ブロックできませんでした',
+    notBlocking: 'この相手を、ブロックしていません',
     incomplete: '操作を完了できませんでした。もう一度、お試しください。',
   },
   fieldReasons: {

@@ -116,7 +116,10 @@ export const en: Texts = {
     bodyTooLong: 'Could not send. The message is too long (up to 2,000 characters)',
     bodyEmpty: 'Could not send. The message is empty',
     sendRejected: 'Could not send',
+    sendBlocking: "You can't send messages because you have blocked this person. Unblock them to send.",
     historyRejected: 'Could not load the message history',
+    blockRejected: "Couldn't block this person",
+    notBlocking: "You haven't blocked this person",
     incomplete: 'The operation could not be completed. Please try again.',
   },
   fieldReasons: {

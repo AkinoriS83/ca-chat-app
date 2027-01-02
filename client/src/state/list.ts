@@ -69,6 +69,8 @@ export interface List {
   // 取得し直した、最初の一覧に替える(RCN-03)。応答を待っている一覧(最初と、続き)の応答は、捨てる。加えると、替えた後の一覧との
   // 間が、欠けるためである。拒否されていた場合は、替えずに、取得できなかったことを示し(CNV-12)、次に得た、最初の一覧で、替える。
   replace(outcome: Completed<ConversationList>): void;
+  // 相手との会話が、一覧にあれば、その1件分を、取得し直す(BLK-06)。完了しなくても、読み込めなかったことを、示さない。
+  refresh(partnerId: string): void;
   // 持っている情報を、捨てる(AUTH-26)。
   close(): void;
 }
@@ -76,8 +78,8 @@ export interface List {
 export interface ListDeps {
   transport: Pick<Transport, 'listConversations' | 'readListedConversation'>;
   ask: Ask;
-  // learn は、応答が示した、相手のプロフィールと、プレゼンスを渡す。その相手を指す前に、呼ぶ。
-  learn: (listed: Pick<ListedConversation, 'partner' | 'partnerPresence'>) => void;
+  // learn は、応答が示した、相手のプロフィールと、プレゼンスと、ブロックしているかどうかを渡す。その相手を指す前に、呼ぶ。
+  learn: (listed: Pick<ListedConversation, 'partner' | 'partnerPresence' | 'blocking'>) => void;
   // onChange は、状態が変わるたびに、呼ぶ。
   onChange: () => void;
 }
@@ -114,8 +116,8 @@ export function createList({ transport, ask, learn, onChange }: ListDeps): List 
 
   // admit は、応答が示した会話を、current に合わせた結果を返す。
   function admit(listed: readonly ListedConversation[], current = held.get().entries): readonly ListEntry[] {
-    const incoming = listed.map(({ conversationId: id, partner, partnerPresence, lastSentAt }) => {
-      learn({ partner, partnerPresence });
+    const incoming = listed.map(({ conversationId: id, partner, partnerPresence, blocking, lastSentAt }) => {
+      learn({ partner, partnerPresence, blocking });
       const seen = singles.get(id)?.seen ?? lastSentAt;
       return { conversationId: id, partnerId: partner.id, lastSentAt: later(lastSentAt, seen) };
     });
@@ -229,6 +231,13 @@ export function createList({ transport, ask, learn, onChange }: ListDeps): List 
       pageFailed = true;
       after = null;
       update({ loading: false });
+    },
+    refresh(partnerId) {
+      const known = held.get().entries.find((candidate) => candidate.partnerId === partnerId);
+      if (known === undefined) return;
+      ask(transport.readListedConversation(known.conversationId), (outcome) => {
+        if (outcome.kind === 'ok') update({ entries: admit([outcome.value]) });
+      });
     },
     close() {
       singles.clear();

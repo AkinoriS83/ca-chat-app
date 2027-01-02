@@ -8,7 +8,7 @@ import type { Language } from '../../state/language';
 import type { ShownPresence } from '../../state/presence';
 import type { Notice } from '../../state/request';
 import type { Purpose, SignInScreen } from '../../state/screens';
-import type { FieldReason, Profile } from '../../state/types';
+import type { FieldReason, Partner, Profile } from '../../state/types';
 import { en } from './texts-en';
 import { ja } from './texts-ja';
 
@@ -85,7 +85,7 @@ export interface Texts {
   partnerHandle: string;
   openConversation: string;
   // conversationWith は、開いている会話の見出し。
-  conversationWith: (partner: Profile) => string;
+  conversationWith: (partner: Partner) => string;
   // presence は、相手のプレゼンス(PRES-05)。
   presence: Record<NonNullable<ShownPresence>, string>;
   noMessages: string;

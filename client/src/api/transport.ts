@@ -3,6 +3,7 @@
 
 import type { Language } from '../state/language';
 import type {
+  BlockedPartners,
   ConversationList,
   Delivery,
   FieldReason,
@@ -11,6 +12,7 @@ import type {
   ListedConversation,
   Message,
   MessageDelivery,
+  Partner,
   PresenceDelivery,
   PresenceValue,
   Profile,
@@ -67,12 +69,22 @@ function parseProfile(value: unknown): Profile | undefined {
   return { id, handle, displayName };
 }
 
+// parsePartner は、識別名を欠きうる、相手のプロフィールを読む。識別名は、null の場合に限り、示されなかったものとして扱う。
+function parsePartner(value: unknown): Partner | undefined {
+  if (!isRecord(value)) return undefined;
+  const { id, handle, displayName } = value;
+  if (typeof id !== 'string' || typeof displayName !== 'string') return undefined;
+  if (handle !== null && typeof handle !== 'string') return undefined;
+  return { id, handle, displayName };
+}
+
 function parseConversation(value: unknown): FoundConversation | undefined {
   if (!isRecord(value)) return undefined;
   const partner = parseProfile(value.partner);
-  const { conversationId } = value;
+  const { conversationId, blocking } = value;
   if (partner === undefined || (conversationId !== null && typeof conversationId !== 'string')) return undefined;
-  return { partner, conversationId };
+  if (typeof blocking !== 'boolean') return undefined;
+  return { partner, conversationId, blocking };
 }
 
 function parsePresence(value: unknown): PresenceValue | undefined {
@@ -85,12 +97,13 @@ function parsePresence(value: unknown): PresenceValue | undefined {
 
 function parseListedConversation(value: unknown): ListedConversation | undefined {
   if (!isRecord(value)) return undefined;
-  const partner = parseProfile(value.partner);
-  const partnerPresence = parsePresence(value.partnerPresence);
-  const { conversationId, lastSentAt } = value;
+  const partner = parsePartner(value.partner);
+  const partnerPresence = value.partnerPresence === null ? null : parsePresence(value.partnerPresence);
+  const { conversationId, lastSentAt, blocking } = value;
   if (partner === undefined || partnerPresence === undefined) return undefined;
   if (typeof conversationId !== 'string' || !isDateTime(lastSentAt)) return undefined;
-  return { conversationId, partner, partnerPresence, lastSentAt };
+  if (typeof blocking !== 'boolean') return undefined;
+  return { conversationId, partner, partnerPresence, lastSentAt, blocking };
 }
 
 function parseConversationList(value: unknown): ConversationList | undefined {
@@ -99,6 +112,14 @@ function parseConversationList(value: unknown): ConversationList | undefined {
   const conversations = parseItems(value.conversations, parseListedConversation);
   if (conversations === undefined || (next !== null && typeof next !== 'string')) return undefined;
   return { conversations, next };
+}
+
+function parseBlockedPartners(value: unknown): BlockedPartners | undefined {
+  if (!isRecord(value)) return undefined;
+  const { next } = value;
+  const partners = parseItems(value.partners, parsePartner);
+  if (partners === undefined || (next !== null && typeof next !== 'string')) return undefined;
+  return { partners, next };
 }
 
 function parseMessageDelivery(value: unknown): MessageDelivery | undefined {
@@ -261,6 +282,20 @@ export function createTransport(origin: string): Transport {
 
     sendMessage(target: SendTarget, sendId: string, body: string): Promise<Result<Message>> {
       return request('POST', new URL('/api/messages', origin), parseMessage, { ...target, sendId, body });
+    },
+
+    blockPartner: (target: SendTarget) => request('POST', new URL('/api/blocks', origin), parseEmpty, target),
+
+    unblockPartner(partnerId: string): Promise<Result<null>> {
+      const url = new URL('/api/blocks', origin);
+      url.searchParams.set('partnerId', partnerId);
+      return request('DELETE', url, parseEmpty);
+    },
+
+    listBlockedPartners(after: string | null): Promise<Result<BlockedPartners>> {
+      const url = new URL('/api/blocks', origin);
+      if (after !== null) url.searchParams.set('after', after);
+      return request('GET', url, parseBlockedPartners);
     },
 
     readHistory(conversationId: string, before: number | null): Promise<Result<History>> {

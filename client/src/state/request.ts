@@ -90,7 +90,10 @@ export type Notice =
   | 'bodyTooLong'
   | 'bodyEmpty'
   | 'sendRejected'
+  | 'sendBlocking'
   | 'historyRejected'
+  | 'blockRejected'
+  | 'notBlocking'
   | 'incomplete';
 
 // Operation は、利用者の操作から送る要求の種類。
@@ -106,7 +109,9 @@ export type Operation =
   | 'confirmContactChange'
   | 'find'
   | 'send'
-  | 'history';
+  | 'history'
+  | 'block'
+  | 'unblock';
 
 // noticeFor は、成功でない結果から、示すことを決める。
 // 定めのない符号、失敗、応答を待つ時間、到達できない場合は、操作を完了できなかったことを示す(CMN-07〜10)。
@@ -140,17 +145,34 @@ export function noticeFor(operation: Operation, outcome: Outcome<unknown>): Noti
     case 'partner_is_self':
       return 'partnerIsSelf';
     case 'not_found':
-      return operation === 'find' ? 'partnerNotFound' : 'conversationNotFound';
+      return notFoundNotice(operation);
     case 'body_invalid_char':
       return 'bodyInvalidChar';
     case 'body_too_long':
       return 'bodyTooLong';
     case 'body_empty':
       return 'bodyEmpty';
+    case 'blocking':
+      return 'sendBlocking';
+    case 'send_refused':
+      return 'sendRejected';
     case 'invalid_input':
       return invalidInputNotice(operation);
     default:
       return 'incomplete';
+  }
+}
+
+// notFoundNotice は、見つからないことを示す拒否について、操作ごとに、示すことを決める。
+function notFoundNotice(operation: Operation): Notice {
+  switch (operation) {
+    case 'find':
+    case 'block':
+      return 'partnerNotFound';
+    case 'unblock':
+      return 'notBlocking';
+    default:
+      return 'conversationNotFound';
   }
 }
 
@@ -171,6 +193,8 @@ function invalidInputNotice(operation: Operation): Notice {
       return 'sendRejected';
     case 'history':
       return 'historyRejected';
+    case 'block':
+      return 'blockRejected';
     default:
       return 'incomplete';
   }

@@ -37,6 +37,17 @@ describe('相手のプレゼンス(PRES-05)', () => {
     expect(presences.of(carol.id)).toBe('offline');
   });
 
+  it('1人の相手の値だけを、捨てられる。捨てる前より小さい値も、採る', () => {
+    const presences = createPresences();
+    presences.learn(bob.id, { online: true, revision: 5 });
+    presences.learn(carol.id, { online: true, revision: 5 });
+    presences.drop(bob.id);
+    expect(presences.of(bob.id)).toBeNull();
+    expect(presences.of(carol.id)).toBe('online');
+    presences.learn(bob.id, { online: false, revision: 1 });
+    expect(presences.of(bob.id)).toBe('offline');
+  });
+
   it('捨てた後は、得ていない相手になり、捨てる前より小さい値も、採る(PRES-03)', () => {
     const presences = createPresences();
     presences.learn(bob.id, { online: true, revision: 5 });

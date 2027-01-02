@@ -4,12 +4,14 @@ import { vi } from 'vitest';
 
 import type { Language, LanguageStore } from './language';
 import type {
+  BlockedPartners,
   ConversationList,
   Delivery,
   FoundConversation,
   History,
   ListedConversation,
   Message,
+  Partner,
   PresenceValue,
   Profile,
   ProfilePatch,
@@ -100,6 +102,9 @@ export class FakeTransport implements Transport {
   lists: { after: string | null; response: Pending<ConversationList> }[] = [];
   listed: { conversationId: string; response: Pending<ListedConversation> }[] = [];
   sends: { target: SendTarget; sendId: string; body: string; response: Pending<Message> }[] = [];
+  blocks: { target: SendTarget; response: Pending<null> }[] = [];
+  unblocks: { partnerId: string; response: Pending<null> }[] = [];
+  blockedLists: { after: string | null; response: Pending<BlockedPartners> }[] = [];
   histories: { conversationId: string; before: number | null; response: Pending<History> }[] = [];
 
   currentUser(): Promise<Result<Profile>> {
@@ -203,6 +208,24 @@ export class FakeTransport implements Transport {
     return response.promise;
   }
 
+  blockPartner(target: SendTarget): Promise<Result<null>> {
+    const response = pending<null>();
+    this.blocks.push({ target, response });
+    return response.promise;
+  }
+
+  unblockPartner(partnerId: string): Promise<Result<null>> {
+    const response = pending<null>();
+    this.unblocks.push({ partnerId, response });
+    return response.promise;
+  }
+
+  listBlockedPartners(after: string | null): Promise<Result<BlockedPartners>> {
+    const response = pending<BlockedPartners>();
+    this.blockedLists.push({ after, response });
+    return response.promise;
+  }
+
   readHistory(conversationId: string, before: number | null): Promise<Result<History>> {
     const response = pending<History>();
     this.histories.push({ conversationId, before, response });
@@ -269,13 +292,24 @@ export function at(n: number): string {
   return new Date(Date.UTC(2026, 11, 27, 0, 0, 0, n)).toISOString();
 }
 
-// listed は、応答が示す、会話の一覧の1件を作る。会話は、相手によって決まる。相手は、断りがなければ、オフラインである。
+// found は、応答が示す、相手との会話を求めた結果を作る。断りがなければ、相手をブロックしていない。
+export function found(partner: Profile, conversationId: string | null, blocking = false): FoundConversation {
+  return { partner, conversationId, blocking };
+}
+
+// unnamed は、識別名を示されなかった、相手のプロフィールを作る。
+export function unnamed({ id, displayName }: Profile): Partner {
+  return { id, handle: null, displayName };
+}
+
+// listed は、応答が示す、会話の一覧の1件を作る。会話は、相手によって決まる。相手は、断りがなければ、オフラインであり、
+// ブロックしていない。
 export function listed(
   partner: Profile,
   n: number,
   partnerPresence: PresenceValue = { online: false, revision: 0 },
 ): ListedConversation {
-  return { conversationId: `conv-alice-${partner.handle}`, partner, partnerPresence, lastSentAt: at(n) };
+  return { conversationId: `conv-alice-${partner.handle}`, partner, partnerPresence, lastSentAt: at(n), blocking: false };
 }
 
 // settle は、約束の続きを、進める。時計は、進めない。

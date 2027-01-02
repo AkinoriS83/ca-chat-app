@@ -11,6 +11,8 @@ export interface Presences {
   // learn は、取得か、変化で得た値を入れる。持っている値より古い値は、採らない。
   learn(userId: string, value: PresenceValue): void;
   of(userId: string): ShownPresence;
+  // drop は、その相手の、持っている値を捨てる。以後は、得ていない相手として扱う。
+  drop(userId: string): void;
   // clear は、持っている値を、すべて捨てる。
   clear(): void;
 }
@@ -27,6 +29,9 @@ export function createPresences(): Presences {
       const value = values.get(userId);
       if (value === undefined) return null;
       return value.online ? 'online' : 'offline';
+    },
+    drop(userId) {
+      values.delete(userId);
     },
     clear: () => values.clear(),
   };

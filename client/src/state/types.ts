@@ -10,6 +10,9 @@ export interface Profile {
   displayName: string;
 }
 
+// Partner は、識別名を欠きうる、相手のプロフィール。handle が null は、識別名を、示されなかったことを表す(CNV-08、BLK-10)。
+export type Partner = Omit<Profile, 'handle'> & { handle: string | null };
+
 // Message は、サーバーが渡すメッセージ。送信の完了、履歴、配信で、同じ形である(MSG-13)。
 export interface Message {
   conversationId: string;
@@ -70,21 +73,31 @@ export type Result<T> =
 export interface FoundConversation {
   partner: Profile;
   conversationId: string | null;
+  // blocking は、ログインしている利用者が、相手をブロックしているか(BLK-08)。
+  blocking: boolean;
 }
 
 // ListedConversation は、会話の一覧の1件(CNV-08)。一覧の応答と、一覧の1件分の応答(CNV-13)で、同じ形である。
 export interface ListedConversation {
   conversationId: string;
-  partner: Profile;
-  // partnerPresence は、応答を作る時点の、相手のプレゼンス(PRES-04)。
-  partnerPresence: PresenceValue;
+  partner: Partner;
+  // partnerPresence は、応答を作る時点の、相手のプレゼンス(PRES-04)。null は、示されなかったことを表す。
+  partnerPresence: PresenceValue | null;
   // lastSentAt は、最後の送信の日時。形は、Message の sentAt と、同じである。
   lastSentAt: string;
+  // blocking は、FoundConversation のものと、同じである。
+  blocking: boolean;
 }
 
 // ConversationList は、会話の一覧の応答(CNV-08)。next は、続きの位置を示す値であり、null は、続きが残っていないことを表す。
 export interface ConversationList {
   conversations: ListedConversation[];
+  next: string | null;
+}
+
+// BlockedPartners は、ブロックしている相手の一覧の応答(BLK-10)。next は、ConversationList のものと、同じである。
+export interface BlockedPartners {
+  partners: Partner[];
   next: string | null;
 }
 
@@ -94,7 +107,7 @@ export interface History {
   hasMore: boolean;
 }
 
-// SendTarget は、送信の形(MSG-05)。会話を指定する形か、相手を、識別名(partner)と、識別する値(partnerId)の、両方で指定する形の、
+// SendTarget は、送信(MSG-05)と、ブロック(BLK-01)の形。会話を指定する形か、相手を、識別名(partner)と、識別する値(partnerId)の、両方で指定する形の、
 // どちらかである。
 export type SendTarget = { conversationId: string } | { partner: string; partnerId: string };
 
@@ -159,6 +172,12 @@ export interface Transport {
   // 一覧の1件分を求める(CNV-13)。
   readListedConversation(conversationId: string): Promise<Result<ListedConversation>>;
   sendMessage(target: SendTarget, sendId: string, body: string): Promise<Result<Message>>;
+  // 相手をブロックする(BLK-01)。
+  blockPartner(target: SendTarget): Promise<Result<null>>;
+  // ブロックを解除する(BLK-06)。partnerId は、相手を識別する値である。
+  unblockPartner(partnerId: string): Promise<Result<null>>;
+  // ブロックしている相手の一覧を求める(BLK-10)。after は、listConversations と同じである。
+  listBlockedPartners(after: string | null): Promise<Result<BlockedPartners>>;
   // 履歴を求める(MSG-15)。before は、起点のメッセージの順序であり、null は、指定がないことを表す。
   readHistory(conversationId: string, before: number | null): Promise<Result<History>>;
 }

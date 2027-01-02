@@ -18,6 +18,7 @@ import {
   CONV,
   delivery,
   FakeTransport,
+  found,
   last,
   listed,
   message,
@@ -108,7 +109,7 @@ async function openBobWithDraft(): Promise<void> {
   const { chat } = home();
   chat.setHandle('bob');
   chat.find();
-  last(transport.finds).response.reply(ok({ partner: bob, conversationId: CONV }));
+  last(transport.finds).response.reply(ok(found(bob, CONV)));
   await settle();
   last(transport.histories).response.reply(ok({ messages: [message(1)], hasMore: false }));
   await settle();
@@ -655,7 +656,7 @@ describe('ログイン済みの画面の、プロフィールの編集と、連�
     const renamed = { ...bob, handle: 'bob2', displayName: '新しい Bob' };
     chat.setHandle('bob2');
     chat.find();
-    last(transport.finds).response.reply(ok({ partner: renamed, conversationId: CONV }));
+    last(transport.finds).response.reply(ok(found(renamed, CONV)));
     await settle();
     expect(chat.getState().conversation?.partner).toEqual(renamed);
   });
@@ -936,6 +937,7 @@ describe('ログイン状態が無効になった時(AUTH-26)', () => {
       finding: false,
       findNotice: null,
       conversation: null,
+      blocked: null,
     });
   });
 
@@ -956,7 +958,7 @@ describe('ログイン状態が無効になった時(AUTH-26)', () => {
     const { chat } = home();
     chat.find();
     if (operation !== 'find') {
-      last(transport.finds).response.reply(ok({ partner: bob, conversationId: CONV }));
+      last(transport.finds).response.reply(ok(found(bob, CONV)));
       await settle();
     }
     if (operation === 'older') {
@@ -972,7 +974,7 @@ describe('ログイン状態が無効になった時(AUTH-26)', () => {
 
   // 成功の結果も、AUTH-03 の拒否も、捨てる。拒否で、次のログインの画面を、替えない。
   it.each([
-    ['成功', ok({ partner: bob, conversationId: CONV })],
+    ['成功', ok(found(bob, CONV))],
     ['AUTH-03 の拒否', rejected('login_required')],
   ])('応答を待っていた要求の結果(%s)と、後から届いた内容を捨て、次のログインの画面に、持ち越さない', async (_, stale) => {
     await openAsAlice();

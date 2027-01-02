@@ -1,5 +1,5 @@
 <script lang="ts">
-  // 開いている会話。相手の表示名と識別名(CNV-01)、プレゼンス(PRES-05)、メッセージの並び、入力欄と送信ボタン、
+  // 開いている会話。相手の表示名と識別名(CNV-01。識別名は、示されなかった場合を除く。CNV-08)、プレゼンス(PRES-05)、メッセージの並び、入力欄と送信ボタン、
   // 完了しなかったことの表示からなる。
   import { untrack } from 'svelte';
 
@@ -32,7 +32,10 @@
 <section class="panel" aria-labelledby="conversation" bind:this={section}>
   <div>
     <h2 id="conversation">{t.conversationWith(conversation.partner)}</h2>
-    <p class="muted"><span>@{conversation.partner.handle}</span> <Presence presence={conversation.presence} {t} /></p>
+    <p class="muted">
+      {#if conversation.partner.handle !== null}<span>@{conversation.partner.handle}</span>{/if}
+      <Presence presence={conversation.presence} {t} />
+    </p>
   </div>
   {#if conversation.notice !== null}
     <p class="notice" role="alert">{t.notices[conversation.notice]}</p>
