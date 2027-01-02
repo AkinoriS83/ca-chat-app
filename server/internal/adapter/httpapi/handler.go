@@ -10,10 +10,10 @@
 package httpapi
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/AkinoriS83/ca-chat-app/server/internal/inport"
@@ -54,18 +54,22 @@ type Handler struct {
 	// heartbeatInterval は、合図を書く間隔。テストだけが、短くする。
 	heartbeatInterval time.Duration
 
-	// done は、Close で閉じる。配信の接続が、終わる合図である。
-	done      chan struct{}
-	closeOnce sync.Once
+	// running は、サーバーの停止(Close)で終わる文脈。配信の接続が、終わる合図である。
+	// 接続についての知らせに渡す。要求の文脈は、接続を受け付けた後には、使えないためである。
+	running context.Context
+	// stop は、running を終わらせる。
+	stop context.CancelFunc
 }
 
 // New は、Handler を作る。
 func New(cfg Config) *Handler {
+	running, stop := context.WithCancel(context.Background())
 	h := &Handler{
 		cfg:               cfg,
 		log:               slog.New(slog.NewTextHandler(cfg.Log, nil)),
 		heartbeatInterval: heartbeatInterval,
-		done:              make(chan struct{}),
+		running:           running,
+		stop:              stop,
 	}
 
 	mux := http.NewServeMux()
@@ -108,10 +112,9 @@ func noStore(next http.Handler) http.Handler {
 // ServeHTTP は、http.Handler を実装する。
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.root.ServeHTTP(w, r) }
 
-// Close は、配信の接続を、すべて閉じさせる。サーバーが停止する時に呼ぶ。何度呼んでもよい。
-func (h *Handler) Close() {
-	h.closeOnce.Do(func() { close(h.done) })
-}
+// Close は、配信の接続を、すべて閉じさせ、数えるのをやめる時点を待つ処理を、やめさせる。サーバーが停止する時に呼ぶ。
+// 何度呼んでもよい。
+func (h *Handler) Close() { h.stop() }
 
 // unknownPath は、経路が定められていない /api/ の要求に、応答する。
 func (h *Handler) unknownPath(w http.ResponseWriter, _ *http.Request) {

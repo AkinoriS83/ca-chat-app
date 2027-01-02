@@ -1,0 +1,36 @@
+package usecase
+
+import (
+	"context"
+	"time"
+
+	"github.com/AkinoriS83/ca-chat-app/server/internal/domain"
+	"github.com/AkinoriS83/ca-chat-app/server/internal/outport"
+)
+
+// disconnectedCountWindow は、切れたことを知った接続を、オンラインに数え続ける時間(PRES-02)。
+const disconnectedCountWindow = 30 * time.Second
+
+// deliverPresence は、user の登録を変えた操作の結果から、プレゼンスが変わった場合にだけ、user の相手へ、変化を届ける(PRES-04)。
+//
+// 相手を求められなかった場合は、届けず、やり直さない。処理の失敗として記録し、エラーを返さない。きっかけになった操作は、
+// 完了しているためである。op は、きっかけになった操作であり、記録の、時刻、送信元、要求を行った利用者に使う。
+func deliverPresence(ctx context.Context, store outport.MessageStore, delivery outport.Delivery, op *operation, user domain.UserID, shift outport.PresenceShift) {
+	after := domain.PresenceOf(shift.After)
+	if domain.PresenceOf(shift.Before) == after {
+		return
+	}
+	partners, err := store.PartnersOf(ctx, user)
+	if err != nil {
+		// 操作の名前を、きっかけに依らず、1つにする。きっかけの操作の名前(ログアウトなど)からは、変わった後のプレゼンスが、
+		// 分かるためである。文面にも、変わった後のプレゼンスと、届ける相手を、含めない。
+		failed := *op
+		failed.name = "deliver_presence"
+		_ = failed.fail("プレゼンスの変化を届ける相手を引けなかった", err)
+		return
+	}
+	if len(partners) == 0 {
+		return
+	}
+	delivery.Deliver(partners, outport.Delivered{Presence: &outport.DeliveredPresence{User: user, Presence: after, Revision: shift.Revision}})
+}

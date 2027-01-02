@@ -94,9 +94,25 @@ type ReadHistory interface {
 	Execute(ctx context.Context, in ReadHistoryInput) (ReadHistoryOutput, error)
 }
 
-// Subscribe は、配信を受け始める(MSG-13)。unsubscribe は、登録を解除する。何度呼んでもよい。
+// Subscribe は、配信を受け始める(MSG-13、PRES-04)。Subscription は、その接続について、ハンドラーが、出来事を知らせる関数の組である。
 type Subscribe interface {
-	Execute(ctx context.Context, in SubscribeInput, sink DeliverySink) (out SubscribeOutput, unsubscribe func(), err error)
+	Execute(ctx context.Context, in SubscribeInput, sink DeliverySink) (SubscribeOutput, Subscription, error)
+}
+
+// Subscription は、1つの配信の接続について、出来事を知らせる関数の組(ADR-0020)。Execute が、エラーを返した場合は、空である。
+//
+// 接続ごとに、1つの処理から、Established、Disconnected、Released の順に、それぞれ、多くとも1度、呼ぶ。
+// どれも、エラーを返さない。サーバーが停止する時は、呼ばない。
+type Subscription struct {
+	// Established は、接続を受け付けたことを知らせる(PRES-01)。接続を受け付けた場合にだけ、呼ぶ。
+	Established func(ctx context.Context)
+
+	// Disconnected は、接続が切れたこと(受け付けの失敗を含む)を知らせる。以後、口には、何も届かない。
+	// releaseAt は、数えるのをやめる時点である(PRES-02)。過ぎている場合は、待たずに、Released を呼ぶ。
+	Disconnected func(ctx context.Context) (releaseAt time.Time)
+
+	// Released は、releaseAt まで待った後に、呼ぶ。それより前に呼んだ場合は、何も起きない。
+	Released func(ctx context.Context)
 }
 
 // DeliverySink は、入力ポートが定義する、端末へ届ける口。ハンドラーが、配信の接続ごとに実装する。
@@ -305,8 +321,24 @@ type SubscribeOutput struct {
 	ExpiresAt time.Time
 }
 
-// DeliveryOutput は、配信で、端末へ届ける内容(MSG-13)。
+// DeliveryOutput は、配信で、端末へ届ける内容。Message と Presence の、どちらか1つだけが、入る。
 type DeliveryOutput struct {
+	// Message は、メッセージ(MSG-13)。
+	Message *MessageDeliveryOutput
+	// Presence は、プレゼンスの変化(PRES-04)。
+	Presence *PresenceDeliveryOutput
+}
+
+// PresenceDeliveryOutput は、端末へ届ける、プレゼンスの変化。
+type PresenceDeliveryOutput struct {
+	// UserID は、プレゼンスが変わった利用者の、利用者を識別する値。
+	UserID string
+	// PresenceOutput は、変わった後のプレゼンス。
+	PresenceOutput
+}
+
+// MessageDeliveryOutput は、端末へ届けるメッセージと、その会話の参加者。
+type MessageDeliveryOutput struct {
 	// Participants は、会話の参加者の、利用者を識別する値。
 	Participants [2]string
 	Message      MessageOutput

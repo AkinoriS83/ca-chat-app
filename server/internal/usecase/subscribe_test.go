@@ -20,15 +20,15 @@ type fakeSink struct {
 func (f *fakeSink) Deliver(out inport.DeliveryOutput) { f.delivered = append(f.delivered, out) }
 func (f *fakeSink) Terminate()                        { f.terminated++ }
 
-func (f *fixture) subscribe(caller inport.Caller, sink inport.DeliverySink) (inport.SubscribeOutput, func(), error) {
-	return NewSubscribe(f.sessions, f.delivery, f.log, f.clock).Execute(context.Background(), inport.SubscribeInput{Caller: caller}, sink)
+func (f *fixture) subscribe(caller inport.Caller, sink inport.DeliverySink) (inport.SubscribeOutput, inport.Subscription, error) {
+	return NewSubscribe(f.sessions, f.store, f.delivery, f.log, f.clock).Execute(context.Background(), inport.SubscribeInput{Caller: caller}, sink)
 }
 
 // MSG-13、AUTH-26: ハンドラーの口を包んで、利用者と、ログイン状態に結び付ける。登録の後に、ログイン状態を引き直す。
 func TestSubscribe(t *testing.T) {
 	f := newFixture(t)
 	sink := &fakeSink{}
-	out, unsubscribe, err := f.subscribe(as(carol), sink)
+	out, sub, err := f.subscribe(as(carol), sink)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,9 +45,19 @@ func TestSubscribe(t *testing.T) {
 	conv := domain.Conversation{ID: msg.Conversation, Pair: mustPair(t, bob, alice)}
 	item := outport.Delivered{Message: &outport.DeliveredMessage{Conversation: conv, Message: msg}}
 	f.delivery.registeredSink.Deliver(item)
-	want := inport.DeliveryOutput{Participants: [2]string{string(alice), string(bob)}, Message: toOutput(msg)}
-	if len(sink.delivered) != 1 || sink.delivered[0] != want {
+	want := inport.MessageDeliveryOutput{Participants: [2]string{string(alice), string(bob)}, Message: toOutput(msg)}
+	if len(sink.delivered) != 1 || sink.delivered[0].Message == nil || *sink.delivered[0].Message != want || sink.delivered[0].Presence != nil {
 		t.Fatalf("ハンドラーの口に、渡した内容が違う: %+v", sink.delivered)
+	}
+
+	// PRES-04: プレゼンスの変化は、変わった利用者、変わった後のプレゼンス、順を示す値を渡す。
+	for presence, online := range map[domain.Presence]bool{domain.Online: true, domain.Offline: false} {
+		sink.delivered = nil
+		f.delivery.registeredSink.Deliver(outport.Delivered{Presence: &outport.DeliveredPresence{User: bob, Presence: presence, Revision: 7}})
+		want := inport.PresenceDeliveryOutput{UserID: string(bob), PresenceOutput: inport.PresenceOutput{Online: online, Revision: 7}}
+		if len(sink.delivered) != 1 || sink.delivered[0].Presence == nil || *sink.delivered[0].Presence != want || sink.delivered[0].Message != nil {
+			t.Fatalf("ハンドラーの口に、渡したプレゼンスが違う: %+v", sink.delivered)
+		}
 	}
 
 	// どちらも入っていないものを、受け取った場合は、何もしない。
@@ -62,7 +72,8 @@ func TestSubscribe(t *testing.T) {
 		t.Errorf("終わりを、伝えた回数が違う: %d", sink.terminated)
 	}
 
-	unsubscribe()
+	// 受け付けに至らなかった接続が終わると、登録を除く。
+	sub.Disconnected(context.Background())
 	if !slices.Equal(f.delivery.removed, []outport.RegistrationID{f.delivery.registeredID}) {
 		t.Fatalf("除いた登録が違う: got %v, want %v だけ", f.delivery.removed, f.delivery.registeredID)
 	}
@@ -79,17 +90,25 @@ func TestSubscribeDoesNotDeliverAfterExpiry(t *testing.T) {
 	}
 	msg := historyMessages()[0]
 	conv := domain.Conversation{ID: msg.Conversation, Pair: mustPair(t, alice, bob)}
-	item := outport.Delivered{Message: &outport.DeliveredMessage{Conversation: conv, Message: msg}}
+	items := []outport.Delivered{
+		{Message: &outport.DeliveredMessage{Conversation: conv, Message: msg}},
+		{Presence: &outport.DeliveredPresence{User: bob, Presence: domain.Online, Revision: 1}},
+	}
+	deliver := func() {
+		for _, item := range items {
+			f.delivery.registeredSink.Deliver(item)
+		}
+	}
 	f.now = out.ExpiresAt.Add(-time.Nanosecond)
-	f.delivery.registeredSink.Deliver(item)
-	if len(sink.delivered) != 1 {
+	deliver()
+	if len(sink.delivered) != len(items) {
 		t.Errorf("期限の直前に、届けない")
 	}
 	for _, at := range []time.Time{out.ExpiresAt, out.ExpiresAt.Add(time.Hour)} {
 		f.now = at
-		f.delivery.registeredSink.Deliver(item)
+		deliver()
 	}
-	if len(sink.delivered) != 1 {
+	if len(sink.delivered) != len(items) {
 		t.Errorf("期限を過ぎた後に、届けた")
 	}
 }
@@ -98,9 +117,9 @@ func TestSubscribeDoesNotDeliverAfterExpiry(t *testing.T) {
 func TestSubscribeRechecksAfterRegister(t *testing.T) {
 	f := newFixture(t)
 	f.delivery.onRegister = func() { f.sessions.remove(sessionOf(alice)) }
-	_, unsubscribe, err := f.subscribe(as(alice), &fakeSink{})
+	_, sub, err := f.subscribe(as(alice), &fakeSink{})
 	wantRejection(t, err, inport.ReasonLoginRequired)
-	if unsubscribe != nil || len(f.delivery.removed) != 1 {
+	if sub.Established != nil || sub.Disconnected != nil || sub.Released != nil || len(f.delivery.removed) != 1 || len(f.delivery.registrations) != 0 {
 		t.Errorf("登録が、残っている: 除いた登録 %v", f.delivery.removed)
 	}
 	wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventLoginRequired, Operation: "subscribe", Source: testSource, Actor: alice})
@@ -113,4 +132,8 @@ func TestSubscribeRechecksAfterRegister(t *testing.T) {
 		t.Errorf("失敗の後に、登録が、残っている")
 	}
 	wantRecorded(t, f.log, outport.Event{At: f.now, Kind: outport.EventFailure, Operation: "subscribe", Source: testSource, Actor: alice})
+	// 数えていない登録を除いても、変化は、起きない。
+	if len(f.delivery.presences) != 0 {
+		t.Errorf("変化を、届けた: %+v", f.delivery.presences)
+	}
 }

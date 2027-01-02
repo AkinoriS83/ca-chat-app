@@ -80,10 +80,22 @@ type profileJSON struct {
 	DisplayName string `json:"displayName"`
 }
 
-// deliveryJSON は、配信で届ける内容(MSG-13)。
+// deliveryJSON は、配信で届けるメッセージ(MSG-13)。種類を示す項目は、置かない。端末は、内容の項目の名前で見分ける。
 type deliveryJSON struct {
 	ParticipantIDs [2]string   `json:"participantIds"`
 	Message        messageJSON `json:"message"`
+}
+
+// presenceDeliveryJSON は、配信で届ける、プレゼンスの変化(PRES-04)。
+type presenceDeliveryJSON struct {
+	Presence userPresenceJSON `json:"presence"`
+}
+
+// userPresenceJSON は、プレゼンスが変わった利用者と、変わった後のプレゼンス。revision は、順を示す値である。
+type userPresenceJSON struct {
+	UserID   string `json:"userId"`
+	Online   bool   `json:"online"`
+	Revision uint64 `json:"revision"`
 }
 
 // heartbeatJSON は、配信の接続が、通じていることを示す合図(ADR-0018)。利用者の情報を、含めない。

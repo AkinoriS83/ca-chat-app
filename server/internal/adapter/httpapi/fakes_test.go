@@ -229,34 +229,72 @@ func (f *fakeCurrentUser) Execute(_ context.Context, in inport.CurrentUserInput)
 	return f.out, f.err
 }
 
-// fakeSubscribe は、配信を受け始める口の、偽の実装。渡された口を、sinks に流し、登録の解除を、伴う資格とともに、
-// unsubscribed に流す。
+// fakeSubscribe は、配信を受け始める口の、偽の実装。渡された口を、sinks に流し、接続についての知らせを、伴う資格とともに、
+// 種類ごとのチャネルに流す。
 type fakeSubscribe struct {
 	err error
 	// expiresAt は、結果の期限。ゼロ値の場合は、1時間の後である。
-	expiresAt    time.Time
+	expiresAt time.Time
+	// releaseAfter は、切れたことの知らせに返す時点までの時間。ゼロ値の場合は、待たせない。
+	releaseAfter time.Duration
 	sinks        chan inport.DeliverySink
-	unsubscribed chan string
+	established  chan notification
+	disconnected chan notification
+	released     chan notification
 
 	mu    sync.Mutex
 	calls int
 	in    inport.SubscribeInput
 }
 
-func (f *fakeSubscribe) Execute(_ context.Context, in inport.SubscribeInput, sink inport.DeliverySink) (inport.SubscribeOutput, func(), error) {
+// notification は、接続についての知らせ。
+type notification struct {
+	// token は、配信の接続を求めた要求が、伴った資格。
+	token string
+	at    time.Time
+	// releaseAt は、切れたことの知らせに、返した時点。
+	releaseAt time.Time
+	ctx       context.Context
+}
+
+func (f *fakeSubscribe) Execute(_ context.Context, in inport.SubscribeInput, sink inport.DeliverySink) (inport.SubscribeOutput, inport.Subscription, error) {
 	f.mu.Lock()
 	f.calls++
 	f.in = in
 	f.mu.Unlock()
 	if f.err != nil {
-		return inport.SubscribeOutput{}, nil, f.err
+		return inport.SubscribeOutput{}, inport.Subscription{}, f.err
 	}
 	f.sinks <- sink
 	expiresAt := f.expiresAt
 	if expiresAt.IsZero() {
 		expiresAt = time.Now().Add(time.Hour)
 	}
-	return inport.SubscribeOutput{ExpiresAt: expiresAt}, func() { f.unsubscribed <- in.Token }, nil
+	return inport.SubscribeOutput{ExpiresAt: expiresAt}, inport.Subscription{
+		Established: func(ctx context.Context) {
+			f.established <- notification{token: in.Token, at: time.Now(), ctx: ctx}
+		},
+		Disconnected: func(ctx context.Context) time.Time {
+			now := time.Now()
+			releaseAt := now.Add(f.releaseAfter)
+			f.disconnected <- notification{token: in.Token, at: now, releaseAt: releaseAt, ctx: ctx}
+			return releaseAt
+		},
+		Released: func(ctx context.Context) {
+			f.released <- notification{token: in.Token, at: time.Now(), ctx: ctx}
+		},
+	}, nil
+}
+
+// waitReleased は、切れたことと、待ち終えたことが、この順に知らされるのを待ち、その接続の資格を返す。
+func (f *fakeSubscribe) waitReleased(t *testing.T) string {
+	t.Helper()
+	disconnected := waitFor(t, f.disconnected, "切れたことの知らせ")
+	released := waitFor(t, f.released, "待ち終えたことの知らせ")
+	if released.token != disconnected.token || released.at.Before(disconnected.at) {
+		t.Errorf("知らせの順が違う: %+v %+v", disconnected, released)
+	}
+	return released.token
 }
 
 func (f *fakeSubscribe) callCount() int {
@@ -339,7 +377,9 @@ func newFixture(t *testing.T) *fixture {
 		listed:   &fakeReadListedConversation{},
 		subscribe: &fakeSubscribe{
 			sinks:        make(chan inport.DeliverySink, 16),
-			unsubscribed: make(chan string, 16),
+			established:  make(chan notification, 16),
+			disconnected: make(chan notification, 16),
+			released:     make(chan notification, 16),
 		},
 		log: &syncBuffer{},
 	}

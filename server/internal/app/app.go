@@ -82,7 +82,7 @@ func New(cfg Config) (handler http.Handler, closeStreams func(), runPurge func(c
 		ReadHistory:            usecase.NewReadHistory(cfg.Sessions, cfg.Messages, log, now),
 		ListConversations:      usecase.NewListConversations(cfg.Sessions, cfg.Accounts, cfg.Messages, delivery, log, now),
 		ReadListedConversation: usecase.NewReadListedConversation(cfg.Sessions, cfg.Accounts, cfg.Messages, delivery, log, now),
-		Subscribe:              usecase.NewSubscribe(cfg.Sessions, delivery, log, now),
+		Subscribe:              usecase.NewSubscribe(cfg.Sessions, cfg.Messages, delivery, log, now),
 		StaticDir:              cfg.StaticDir,
 		AllowedHost:            cfg.AllowedHost,
 		Log:                    cfg.Log,

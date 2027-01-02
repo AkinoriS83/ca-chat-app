@@ -28,11 +28,12 @@ const heartbeatInterval = 10 * time.Second
 // 替わる(AUTH-26)。ほかの理由で閉じる時に、使わない。
 const statusSessionEnded websocket.StatusCode = 4001
 
-// stream は、配信の接続を受ける(MSG-13)。
+// stream は、配信の接続を受ける(MSG-13、PRES-04)。
 //
 // 順は、別の出所の判定、読み取り、登録(Subscribe)、接続の受け付けである。登録の後に、接続を受け付けるのは、
 // 接続が成り立った後に求めた履歴と、配信の間で、メッセージを欠かさないためである(MSG-19、ADR-0003)。
-// 登録の後は、どの終わり方でも(接続の受け付けに失敗した場合を含む)、登録を解除する。
+// 受け付けたことを、ユースケースに知らせてから、書き込みを始める。登録の後は、どの終わり方でも(接続の受け付けに
+// 失敗した場合を含む)、接続が終わったことを知らせる(endSubscription)。
 func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 	const operation = "配信の接続"
 	if _, ok := readQuery(r); !ok {
@@ -41,12 +42,13 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sink := newStreamSink()
-	out, unsubscribe, err := h.cfg.Subscribe.Execute(r.Context(), inport.SubscribeInput{Caller: caller(r)}, sink)
+	out, sub, err := h.cfg.Subscribe.Execute(r.Context(), inport.SubscribeInput{Caller: caller(r)}, sink)
 	if err != nil {
 		h.writePortError(w, r, operation, err)
 		return
 	}
-	defer unsubscribe()
+	// 後から登録した処理が、先に動くため、接続を閉じた後になる。
+	defer h.endSubscription(sub)
 
 	// ライブラリの、別の出所の検査は、既定のまま使う。
 	handshake := &handshakeWriter{w: w, header: make(http.Header)}
@@ -58,7 +60,44 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 	// 終わり方に依らず、接続を閉じる。
 	defer func() { _ = conn.CloseNow() }()
 
+	sub.Established(h.running)
 	h.serveStream(r, conn, sink, out.ExpiresAt)
+}
+
+// endSubscription は、接続が切れたことを知らせ、返された時点まで待って、もう1度、知らせる(ADR-0020)。
+//
+// 数えるのをやめるかどうかは、判定しない。時計と比べるのは、待つためだけである。サーバーが停止する時は、待つのをやめ、
+// 以後の知らせを、呼ばない。
+func (h *Handler) endSubscription(sub inport.Subscription) {
+	if h.running.Err() != nil {
+		return
+	}
+	if !h.waitUntil(sub.Disconnected(h.running)) {
+		return
+	}
+	sub.Released(h.running)
+}
+
+// waitUntil は、at の時点まで待つ。サーバーが停止する場合は、待つのをやめて、false を返す。
+//
+// 待った後に、時計を比べ直すのは、時計が、待つ間に合わせ直されて、at より前を指す場合があるためである。at より前の知らせでは、
+// 何も起きず、接続が、数えられ続ける。
+func (h *Handler) waitUntil(at time.Time) bool {
+	for {
+		left := time.Until(at)
+		if h.running.Err() != nil {
+			return false
+		}
+		if left <= 0 {
+			return true
+		}
+		timer := time.NewTimer(left)
+		select {
+		case <-timer.C:
+		case <-h.running.Done():
+			timer.Stop()
+		}
+	}
 }
 
 // rejectHandshake は、接続の受け付けに失敗した要求に、応答する。ライブラリが書こうとした応答は、使わない
@@ -110,7 +149,7 @@ func (h *Handler) serveStream(r *http.Request, conn *websocket.Conn, sink *strea
 	case <-sink.overflow:
 		// 書き込みが進まない接続である。この端末への配信を、やめる(ADR-0005)。
 		h.log.Warn("配信の待ち行列が、あふれたため、接続を閉じる", "source", source(r))
-	case <-h.done:
+	case <-h.running.Done():
 	}
 	// 書き込みの途中であっても、やめさせる。
 	cancel()
@@ -142,7 +181,15 @@ func writeStream(ctx context.Context, conn *websocket.Conn, queue <-chan inport.
 		case <-stop:
 			return
 		case out := <-queue:
-			data, err = json.Marshal(deliveryJSON{ParticipantIDs: out.Participants, Message: toMessageJSON(out.Message)})
+			// 種類ごとに、別の型を渡すのは、合図(下)と同じ理由である。
+			switch {
+			case out.Message != nil:
+				data, err = json.Marshal(deliveryJSON{ParticipantIDs: out.Message.Participants, Message: toMessageJSON(out.Message.Message)})
+			case out.Presence != nil:
+				data, err = json.Marshal(presenceDeliveryJSON{Presence: userPresenceJSON{UserID: out.Presence.UserID, Online: out.Presence.Online, Revision: out.Presence.Revision}})
+			default:
+				continue
+			}
 		case <-heartbeat:
 			// 固定のバイト列で書かないのは、make api-doc が、接続で届く内容を、ここに渡す型から拾うためである。
 			data, err = json.Marshal(heartbeatJSON{})

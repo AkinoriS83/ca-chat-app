@@ -1,0 +1,92 @@
+package apptest
+
+import (
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+// partnerPresence は、一覧が示す、相手のプレゼンスと、順を示す値を返す。
+func (e *env) partnerPresence(actor, partner user) (online bool, revision uint64) {
+	e.t.Helper()
+	conversations, _ := mustList(e.t, e.do("GET", "/api/conversation-list", actor, ""))
+	for _, one := range conversations {
+		if one.Partner.ID == partner.id {
+			return one.PartnerPresence.Online, one.PartnerPresence.Revision
+		}
+	}
+	e.t.Fatalf("相手との会話が、一覧にない")
+	return false, 0
+}
+
+// PRES-01、PRES-04、CNV-08: 配信の接続が成り立つと、相手の、接続のそれぞれに、変化が届き、一覧も、オンラインと示す。
+// 本人と、会話を共有しない利用者には、届かない。2つ目の接続では、届かない。
+func TestPresenceOnConnect(t *testing.T) {
+	e := newChatEnv(t)
+	conv := e.mustSendTo(e.alice, e.bob, "会話を、成立させる").ConversationID
+	alice1, alice2 := e.stream(e.alice), e.stream(e.alice)
+	carol := e.stream(e.carol)
+	if online, _ := e.partnerPresence(e.alice, e.bob); online {
+		t.Errorf("配信の接続のない相手を、オンラインと示した")
+	}
+
+	bob1 := e.stream(e.bob)
+	var changed presence
+	for name, conn := range map[string]*websocket.Conn{"相手の接続": alice1, "相手の、別の接続": alice2} {
+		changed = receivePresence(t, conn)
+		if changed.UserID != e.bob.id || !changed.Online || changed.Revision == 0 {
+			t.Errorf("%sに届いた変化が違う: %+v", name, changed)
+		}
+	}
+	// 取得の値は、変化を定めた後に引いたものであり、順を示す値は、小さくない。
+	if online, revision := e.partnerPresence(e.alice, e.bob); !online || revision < changed.Revision {
+		t.Errorf("一覧が示すプレゼンスが違う: %v %d(変化は %d)", online, revision, changed.Revision)
+	}
+
+	// 2つ目の接続では、変わらない。次に届くのは、メッセージである。
+	bob2 := e.stream(e.bob)
+	sent := e.mustSendIn(e.alice, conv, "bob へ")
+	for _, conn := range []*websocket.Conn{alice1, alice2} {
+		if got, before := receiveWithPresences(t, conn); got.Message != sent || len(before) != 0 {
+			t.Errorf("メッセージの前に、変化が届いた: %+v", before)
+		}
+	}
+	toCarol := e.mustSendTo(e.alice, e.carol, "carol へ")
+	for name, tt := range map[string]struct {
+		conn *websocket.Conn
+		want message
+	}{"本人の接続": {bob1, sent}, "本人の、別の接続": {bob2, sent}, "会話を共有しない利用者の接続": {carol, toCarol}} {
+		got, before := receiveWithPresences(t, tt.conn)
+		if got.Message != tt.want {
+			t.Errorf("%sに届いたメッセージが違う: %+v", name, got.Message)
+		}
+		for _, one := range before {
+			if one.UserID == e.bob.id {
+				t.Errorf("%sに、bob の変化が届いた: %+v", name, one)
+			}
+		}
+	}
+}
+
+// PRES-01、PRES-04、AUTH-24: 期限の時点に閉じた接続は、待たずに、数えるのをやめ、オフラインになったことが、相手に届く。
+// 30秒の経過(PRES-02)は、時計を進められないため、ここでは確かめない。
+func TestPresenceOnExpiry(t *testing.T) {
+	e := newChatEnv(t)
+	e.mustSendTo(e.alice, e.bob, "会話を、成立させる")
+	alice := e.stream(e.alice)
+	conn := e.stream(e.bob.with(e.saveSession(e.bob, time.Now().Add(time.Second))))
+
+	online := receivePresence(t, alice)
+	if online.UserID != e.bob.id || !online.Online {
+		t.Fatalf("接続が成り立った時の変化が違う: %+v", online)
+	}
+	wantSessionEnded(t, conn)
+	offline := receivePresence(t, alice)
+	if offline.UserID != e.bob.id || offline.Online || offline.Revision <= online.Revision {
+		t.Errorf("期限の時点の変化が違う: %+v(前は %+v)", offline, online)
+	}
+	if shown, revision := e.partnerPresence(e.alice, e.bob); shown || revision < offline.Revision {
+		t.Errorf("一覧が示すプレゼンスが違う: %v %d", shown, revision)
+	}
+}

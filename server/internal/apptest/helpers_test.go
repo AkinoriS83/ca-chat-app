@@ -229,10 +229,18 @@ type response struct {
 	body   string
 }
 
-// delivery は、配信で届く内容。
+// delivery は、配信で届く内容。メッセージか、プレゼンスの変化の、どちらか一方である。
 type delivery struct {
-	ParticipantIDs []string `json:"participantIds"`
-	Message        message  `json:"message"`
+	ParticipantIDs []string  `json:"participantIds"`
+	Message        message   `json:"message"`
+	Presence       *presence `json:"presence"`
+}
+
+// presence は、配信で届く、プレゼンスの変化。
+type presence struct {
+	UserID   string `json:"userId"`
+	Online   bool   `json:"online"`
+	Revision uint64 `json:"revision"`
 }
 
 // message は、端末へ渡されるメッセージ。送信の完了、履歴、配信で、同じ形である。
@@ -407,8 +415,38 @@ func readStream(conn *websocket.Conn) (websocket.MessageType, []byte, error) {
 	}
 }
 
-// receiveDelivery は、配信の接続から、届いた配信を、1件読む。
+// receiveDelivery は、配信の接続から、届いたメッセージの配信を、1件読む。プレゼンスの変化は、合図と同じく、読み飛ばす。
+// 相手が、接続を開いた時の変化が、メッセージより先に届くためである。
 func receiveDelivery(t *testing.T, conn *websocket.Conn) delivery {
+	t.Helper()
+	out, _ := receiveWithPresences(t, conn)
+	return out
+}
+
+// receiveWithPresences は、配信の接続から、メッセージの配信を、1件読み、それより前に届いた、プレゼンスの変化とともに返す。
+func receiveWithPresences(t *testing.T, conn *websocket.Conn) (out delivery, before []presence) {
+	t.Helper()
+	for {
+		out = receiveAny(t, conn)
+		if out.Presence == nil {
+			return out, before
+		}
+		before = append(before, *out.Presence)
+	}
+}
+
+// receivePresence は、配信の接続から、プレゼンスの変化を、1件読む。
+func receivePresence(t *testing.T, conn *websocket.Conn) presence {
+	t.Helper()
+	out := receiveAny(t, conn)
+	if out.Presence == nil {
+		t.Fatalf("プレゼンスの変化ではなく、メッセージが届いた: %+v", out.Message)
+	}
+	return *out.Presence
+}
+
+// receiveAny は、配信の接続から、届いた内容を、1件読む。
+func receiveAny(t *testing.T, conn *websocket.Conn) delivery {
 	t.Helper()
 	typ, data, err := readStream(conn)
 	if err != nil {

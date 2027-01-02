@@ -23,6 +23,10 @@ type listed struct {
 		Handle      string `json:"handle"`
 		DisplayName string `json:"displayName"`
 	} `json:"partner"`
+	PartnerPresence struct {
+		Online   bool   `json:"online"`
+		Revision uint64 `json:"revision"`
+	} `json:"partnerPresence"`
 	LastSentAt string `json:"lastSentAt"`
 }
 

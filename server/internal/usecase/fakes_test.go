@@ -69,6 +69,8 @@ type fakeStore struct {
 	lastSentAt    time.Time // ゼロ値の場合は、メッセージがない
 	lastSentAtErr error
 	lastSentAtID  domain.ConversationID
+
+	partnersErr error
 }
 
 func (f *fakeStore) FindByPair(_ context.Context, pair domain.Pair) (domain.Conversation, bool, error) {
@@ -136,6 +138,9 @@ func (f *fakeStore) LastSentAt(_ context.Context, id domain.ConversationID) (tim
 // PartnersOf は、convs から、相手を返す。
 func (f *fakeStore) PartnersOf(_ context.Context, user domain.UserID) ([]domain.UserID, error) {
 	noteEvent(f.events, "PartnersOf")
+	if f.partnersErr != nil {
+		return nil, f.partnersErr
+	}
 	var partners []domain.UserID
 	for _, conv := range f.convs {
 		if conv.Pair.Includes(user) {
@@ -151,16 +156,35 @@ type fakeCount struct {
 	revision outport.Revision
 }
 
-// fakeDelivery は、出力ポート Delivery の、偽の実装。登録の段階を、持たない。
+// fakeRegistration は、fakeDelivery の、1つの登録。
+type fakeRegistration struct {
+	user    domain.UserID
+	session domain.SessionID
+	// established と、disconnected は、成り立った段階と、切れた段階へ、進んだことを示す。
+	established, disconnected bool
+}
+
+// fakePresence は、届けられた、プレゼンスの変化と、宛先。
+type fakePresence struct {
+	to   []domain.UserID
+	item outport.DeliveredPresence
+}
+
+// fakeDelivery は、出力ポート Delivery の、偽の実装。登録の段階と、数と、順を示す値を持つ。口には、何も渡さない。
 type fakeDelivery struct {
 	events *[]string
 
-	// counts は、利用者ごとの、CountOf が返す値。
+	// counts は、利用者ごとの、CountOf が返す値。ない利用者は、登録から数える。
 	counts map[domain.UserID]fakeCount
+
+	registrations map[outport.RegistrationID]fakeRegistration
+	revision      outport.Revision
 
 	deliveredTo   []domain.UserID
 	deliveredConv domain.Conversation
 	deliveredMsg  domain.Message
+	// presences は、届けられた、プレゼンスの変化。
+	presences []fakePresence
 
 	registeredUser    domain.UserID
 	registeredSession domain.SessionID
@@ -177,42 +201,96 @@ func (f *fakeDelivery) Register(user domain.UserID, session domain.SessionID, si
 	noteEvent(f.events, "Register")
 	f.registeredUser, f.registeredSession, f.registeredSink = user, session, sink
 	f.registeredID++
+	f.change(user, func() { f.registrations[f.registeredID] = fakeRegistration{user: user, session: session} })
 	if f.onRegister != nil {
 		f.onRegister()
 	}
 	return f.registeredID
 }
 
-func (f *fakeDelivery) Establish(outport.RegistrationID) (outport.PresenceShift, bool) {
-	noteEvent(f.events, "Establish")
-	return outport.PresenceShift{}, false
+// change は、user の登録を、apply で変え、順を示す値を進めて、前後の数とともに返す。
+func (f *fakeDelivery) change(user domain.UserID, apply func()) outport.PresenceShift {
+	before := f.count(user)
+	apply()
+	f.revision++
+	return outport.PresenceShift{Before: before, After: f.count(user), Revision: f.revision}
 }
 
-func (f *fakeDelivery) Disconnect(outport.RegistrationID) (outport.PresenceShift, bool) {
+// count は、user の、数える登録の数を返す。
+func (f *fakeDelivery) count(user domain.UserID) int {
+	n := 0
+	for _, reg := range f.registrations {
+		if reg.user == user && reg.established {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *fakeDelivery) Establish(id outport.RegistrationID) (outport.PresenceShift, bool) {
+	noteEvent(f.events, "Establish")
+	reg, found := f.registrations[id]
+	if !found || reg.established {
+		return outport.PresenceShift{}, false
+	}
+	reg.established = true
+	return f.change(reg.user, func() { f.registrations[id] = reg }), true
+}
+
+func (f *fakeDelivery) Disconnect(id outport.RegistrationID) (outport.PresenceShift, bool) {
 	noteEvent(f.events, "Disconnect")
-	return outport.PresenceShift{}, false
+	reg, found := f.registrations[id]
+	if !found || !reg.established || reg.disconnected {
+		return outport.PresenceShift{}, false
+	}
+	reg.disconnected = true
+	return f.change(reg.user, func() { f.registrations[id] = reg }), true
 }
 
 func (f *fakeDelivery) Remove(id outport.RegistrationID) (outport.PresenceShift, bool) {
 	noteEvent(f.events, "Remove")
 	f.removed = append(f.removed, id)
-	return outport.PresenceShift{}, true
+	reg, found := f.registrations[id]
+	if !found {
+		return outport.PresenceShift{}, false
+	}
+	return f.change(reg.user, func() { delete(f.registrations, id) }), true
 }
 
 func (f *fakeDelivery) Terminate(session domain.SessionID) outport.PresenceShift {
 	noteEvent(f.events, "Terminate")
 	f.terminated = append(f.terminated, session)
-	return outport.PresenceShift{}
+	var user domain.UserID
+	var ids []outport.RegistrationID
+	for id, reg := range f.registrations {
+		if reg.session == session {
+			user, ids = reg.user, append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return outport.PresenceShift{Revision: f.revision}
+	}
+	return f.change(user, func() {
+		for _, id := range ids {
+			delete(f.registrations, id)
+		}
+	})
 }
 
 func (f *fakeDelivery) CountOf(user domain.UserID) (int, outport.Revision) {
 	noteEvent(f.events, "CountOf")
-	return f.counts[user].counted, f.counts[user].revision
+	if fixed, ok := f.counts[user]; ok {
+		return fixed.counted, fixed.revision
+	}
+	return f.count(user), f.revision
 }
 
-// Deliver は、届けるものが、メッセージであることを前提とする。
 func (f *fakeDelivery) Deliver(recipients []domain.UserID, item outport.Delivered) {
 	noteEvent(f.events, "Deliver")
+	if item.Presence != nil {
+		f.presences = append(f.presences, fakePresence{to: recipients, item: *item.Presence})
+		return
+	}
 	f.deliveredTo, f.deliveredConv, f.deliveredMsg = recipients, item.Message.Conversation, item.Message.Message
 }
 
@@ -249,7 +327,7 @@ func newFixture(t *testing.T) *fixture {
 		saveCreated:        true,
 		historyAnchorFound: true,
 	}
-	f.delivery = &fakeDelivery{events: &f.events}
+	f.delivery = &fakeDelivery{events: &f.events, registrations: map[outport.RegistrationID]fakeRegistration{}}
 	f.accounts = &fakeAccounts{events: &f.events, errs: map[string]error{}, applications: map[domain.TokenHash]domain.Application{}}
 	f.sessions = &fakeSessions{events: &f.events, errs: map[string]error{}, sessions: map[domain.TokenHash]domain.Session{}}
 	f.accounts.resets, f.accounts.sessions = map[domain.TokenHash]domain.ResetApplication{}, f.sessions

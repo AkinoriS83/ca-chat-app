@@ -64,15 +64,24 @@ func readText(t *testing.T, conn *websocket.Conn) string {
 
 func output(position int64, body string) inport.DeliveryOutput {
 	return inport.DeliveryOutput{
-		Participants: [2]string{"alice", "bob"},
-		Message: inport.MessageOutput{
-			ConversationID: convID,
-			Position:       position,
-			Sender:         "bob",
-			SentAt:         time.Date(2026, 12, 27, 12, 30, 45, 120000000, time.UTC),
-			Body:           body,
+		Message: &inport.MessageDeliveryOutput{
+			Participants: [2]string{"alice", "bob"},
+			Message: inport.MessageOutput{
+				ConversationID: convID,
+				Position:       position,
+				Sender:         "bob",
+				SentAt:         time.Date(2026, 12, 27, 12, 30, 45, 120000000, time.UTC),
+				Body:           body,
+			},
 		},
 	}
+}
+
+// presenceOutput は、プレゼンスの変化を、届ける内容にする。
+func presenceOutput(user string, online bool, revision uint64) inport.DeliveryOutput {
+	return inport.DeliveryOutput{Presence: &inport.PresenceDeliveryOutput{
+		UserID: user, PresenceOutput: inport.PresenceOutput{Online: online, Revision: revision},
+	}}
 }
 
 // MSG-13: 配信の接続。資格は、Cookie から取り出す。口に渡された内容を、参加者とともに、1件ずつ、テキストで書き込む。
@@ -92,6 +101,25 @@ func TestStreamDeliversMessages(t *testing.T) {
 	}
 	if got := readText(t, conn); !strings.Contains(got, `"position":2`) {
 		t.Errorf("2件目が違う: %s", got)
+	}
+}
+
+// PRES-04: プレゼンスの変化を、メッセージと同じ待ち行列で、渡された順に、書き込む。届けるものがない内容は、書かない。
+func TestStreamDeliversPresence(t *testing.T) {
+	f := newFixture(t)
+	conn, sink := f.mustDial(t, f.serve(t), "alice")
+	sink.Deliver(output(1, "前"))
+	sink.Deliver(presenceOutput("bob", true, 7))
+	sink.Deliver(inport.DeliveryOutput{})
+	sink.Deliver(presenceOutput("bob", false, 18446744073709551615))
+	sink.Deliver(output(2, "後"))
+	for i, want := range []string{
+		`"position":1,`, `{"presence":{"userId":"bob","online":true,"revision":7}}`,
+		`{"presence":{"userId":"bob","online":false,"revision":18446744073709551615}}`, `"position":2,`,
+	} {
+		if got := readText(t, conn); got != want && (want[0] == '{' || !strings.Contains(got, want)) {
+			t.Errorf("%d 件目が違う:\n got  %s\n want %s", i+1, got, want)
+		}
 	}
 }
 
@@ -137,19 +165,19 @@ func TestStreamRejectedBySubscribe(t *testing.T) {
 	}
 }
 
-// 端末が、接続を閉じると、登録を解除する。解除の後に、口に渡されても、止まらない。
-func TestStreamUnsubscribesWhenClientCloses(t *testing.T) {
+// 端末が、接続を閉じると、切れたことと、待ち終えたことを知らせる。その後に、口に渡されても、止まらない。
+func TestStreamNotifiesWhenClientCloses(t *testing.T) {
 	f := newFixture(t)
 	srv := f.serve(t)
 	conn, sink := f.mustDial(t, srv, "alice")
 	other, otherSink := f.mustDial(t, srv, "bob")
 
 	_ = conn.Close(websocket.StatusNormalClosure, "")
-	if actor := waitFor(t, f.subscribe.unsubscribed, "登録の解除"); actor != "alice" {
-		t.Errorf("解除した登録が違う: %q", actor)
+	if actor := f.subscribe.waitReleased(t); actor != "alice" {
+		t.Errorf("知らせた接続が違う: %q", actor)
 	}
 	for i := int64(0); i < 3*streamQueueSize; i++ {
-		sink.Deliver(output(i, "解除の後"))
+		sink.Deliver(output(i, "切れた後"))
 	}
 
 	// ほかの接続は、続く。
@@ -159,16 +187,87 @@ func TestStreamUnsubscribesWhenClientCloses(t *testing.T) {
 	}
 }
 
-// 端末が、接続を、手順を踏まずに切った場合も、登録を解除する。
-func TestStreamUnsubscribesWhenClientDrops(t *testing.T) {
+// 端末が、接続を、手順を踏まずに切った場合も、切れたことと、待ち終えたことを知らせる。
+func TestStreamNotifiesWhenClientDrops(t *testing.T) {
 	f := newFixture(t)
 	srv := f.serve(t)
 	conn, _ := f.mustDial(t, srv, "alice")
 	_ = conn.CloseNow()
-	waitFor(t, f.subscribe.unsubscribed, "登録の解除")
+	f.subscribe.waitReleased(t)
 }
 
-// サーバーが停止する時に、配信の接続を閉じて、登録を解除する。
+// PRES-01、PRES-02: 接続を受け付けると、成り立ったことを、切れると、切れたことを知らせ、返された時点まで待って、
+// もう1度、知らせる。返された時点より前には、知らせない。
+func TestStreamNotifications(t *testing.T) {
+	f := newFixture(t)
+	f.subscribe.releaseAfter = 300 * time.Millisecond
+	conn, _ := f.mustDial(t, f.serve(t), "alice")
+	established := waitFor(t, f.subscribe.established, "成り立ったことの知らせ")
+	if len(f.subscribe.disconnected) != 0 {
+		t.Fatalf("通じている接続で、切れたことを知らせた")
+	}
+	_ = conn.Close(websocket.StatusNormalClosure, "")
+	disconnected := waitFor(t, f.subscribe.disconnected, "切れたことの知らせ")
+	released := waitFor(t, f.subscribe.released, "待ち終えたことの知らせ")
+	if established.at.After(disconnected.at) || released.at.Before(disconnected.releaseAt) {
+		t.Errorf("知らせの時点が違う: 成り立った %v、切れた %v、やめる時点 %v、待ち終えた %v",
+			established.at, disconnected.at, disconnected.releaseAt, released.at)
+	}
+	for _, one := range []notification{established, disconnected, released} {
+		// 渡す文脈は、接続が終わった後も、サーバーが停止するまで、終わらない。
+		if one.token != "alice" || one.ctx.Err() != nil {
+			t.Errorf("知らせの内容が違う: %q %v", one.token, one.ctx.Err())
+		}
+	}
+	if len(f.subscribe.established)+len(f.subscribe.disconnected)+len(f.subscribe.released) != 0 {
+		t.Errorf("重ねて、知らせた")
+	}
+	f.handler.Close()
+	if released.ctx.Err() == nil {
+		t.Errorf("サーバーが停止しても、文脈が、終わらない")
+	}
+}
+
+// PRES-03: サーバーが停止する時は、数えるのをやめる時点を待つのをやめ、以後の知らせを、呼ばない。
+func TestStreamStopsWaitingWhenHandlerCloses(t *testing.T) {
+	// serve は、要求を受けた処理が終わったことを、returned に知らせる。
+	serve := func(t *testing.T, f *fixture) (srv *httptest.Server, returned chan struct{}) {
+		returned = make(chan struct{}, 1)
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			f.handler.ServeHTTP(w, r)
+			returned <- struct{}{}
+		}))
+		t.Cleanup(srv.Close)
+		t.Cleanup(f.handler.Close)
+		return srv, returned
+	}
+	t.Run("待つ間", func(t *testing.T) {
+		f := newFixture(t)
+		f.subscribe.releaseAfter = time.Hour
+		srv, returned := serve(t, f)
+		conn, _ := f.mustDial(t, srv, "alice")
+		_ = conn.CloseNow()
+		waitFor(t, f.subscribe.disconnected, "切れたことの知らせ")
+		f.handler.Close()
+		waitFor(t, returned, "待つのをやめること")
+		if len(f.subscribe.released) != 0 {
+			t.Errorf("停止する時に、待ち終えたことを知らせた")
+		}
+	})
+	t.Run("接続が通じている間", func(t *testing.T) {
+		f := newFixture(t)
+		srv, returned := serve(t, f)
+		f.mustDial(t, srv, "alice")
+		waitFor(t, f.subscribe.established, "成り立ったことの知らせ")
+		f.handler.Close()
+		waitFor(t, returned, "終わること")
+		if len(f.subscribe.disconnected)+len(f.subscribe.released) != 0 {
+			t.Errorf("停止する時に、切れたことか、待ち終えたことを知らせた")
+		}
+	})
+}
+
+// サーバーが停止する時に、配信の接続を閉じる。
 func TestStreamClosesWhenHandlerCloses(t *testing.T) {
 	f := newFixture(t)
 	srv := f.serve(t)
@@ -177,8 +276,6 @@ func TestStreamClosesWhenHandlerCloses(t *testing.T) {
 
 	f.handler.Close()
 	f.handler.Close()
-	waitFor(t, f.subscribe.unsubscribed, "登録の解除")
-	waitFor(t, f.subscribe.unsubscribed, "登録の解除")
 	for _, conn := range []*websocket.Conn{alice, bob} {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		if _, _, err := conn.Read(ctx); err == nil || websocket.CloseStatus(err) == statusSessionEnded {
@@ -198,13 +295,13 @@ func handshakeHeaders(r *http.Request) *http.Request {
 	return r
 }
 
-// MSG-13: 接続の受け付けに失敗した場合に、登録が残らない。応答は、符号だけである(CMN-02)。
+// MSG-13、PRES-01: 接続の受け付けに失敗した場合は、成り立ったことを知らせず、切れたことを知らせる(登録が残らない)。応答は、符号だけである(CMN-02)。
 func TestStreamHandshakeFailure(t *testing.T) {
 	t.Run("接続を切り替える要求でない", func(t *testing.T) {
 		f := newFixture(t)
 		rec := f.do(as(request("GET", "/api/stream", ""), "alice"))
 		wantError(t, rec, http.StatusBadRequest, "unreadable")
-		wantUnsubscribedOnce(t, f)
+		wantDisconnectedOnce(t, f)
 		if got := f.log.String(); got != "" {
 			t.Errorf("拒否を、記録に書いた: %s", got)
 		}
@@ -215,7 +312,7 @@ func TestStreamHandshakeFailure(t *testing.T) {
 		r.Header.Set("Sec-WebSocket-Version", "12")
 		rec := f.do(r)
 		wantError(t, rec, http.StatusBadRequest, "unreadable")
-		wantUnsubscribedOnce(t, f)
+		wantDisconnectedOnce(t, f)
 		// ライブラリが設定するヘッダーを、応答に含めない。
 		if got := rec.Header().Get("Sec-WebSocket-Version"); got != "" {
 			t.Errorf("ライブラリのヘッダーが、応答にある: %q", got)
@@ -228,31 +325,32 @@ func TestStreamHandshakeFailure(t *testing.T) {
 		r.Header.Set("Sec-Fetch-Site", "same-origin")
 		r.Header.Set("Origin", "http://evil.example")
 		wantError(t, f.do(r), http.StatusForbidden, "forbidden")
-		wantUnsubscribedOnce(t, f)
+		wantDisconnectedOnce(t, f)
 	})
 	// 接続を引き取れない場合は、処理の失敗である。
 	t.Run("接続を引き取れない", func(t *testing.T) {
 		f := newFixture(t)
 		rec := f.do(handshakeHeaders(as(request("GET", "/api/stream", ""), "alice")))
 		wantError(t, rec, http.StatusInternalServerError, "internal")
-		wantUnsubscribedOnce(t, f)
+		wantDisconnectedOnce(t, f)
 		if got := f.log.String(); !strings.Contains(got, "配信の接続") {
 			t.Errorf("失敗を、記録に書いていない: %s", got)
 		}
 	})
 }
 
-// wantUnsubscribedOnce は、登録が、1度だけ、解除されたことを確かめる。
-func wantUnsubscribedOnce(t *testing.T, f *fixture) {
+// wantDisconnectedOnce は、成り立ったことを知らせずに、切れたことと、待ち終えたことを、1度ずつ、知らせたことを確かめる。
+func wantDisconnectedOnce(t *testing.T, f *fixture) {
 	t.Helper()
 	if f.subscribe.callCount() != 1 {
 		t.Fatalf("登録の回数が違う: %d", f.subscribe.callCount())
 	}
-	waitFor(t, f.subscribe.unsubscribed, "登録の解除")
-	select {
-	case <-f.subscribe.unsubscribed:
-		t.Errorf("登録を、2度解除した")
-	default:
+	f.subscribe.waitReleased(t)
+	if len(f.subscribe.established) != 0 {
+		t.Errorf("受け付けに失敗した接続で、成り立ったことを知らせた")
+	}
+	if len(f.subscribe.disconnected)+len(f.subscribe.released) != 0 {
+		t.Errorf("重ねて、知らせた")
 	}
 }
 
@@ -310,8 +408,8 @@ func TestStreamOverflowClosesOnlyThatConnection(t *testing.T) {
 		}
 	}()
 	waitFor(t, delivered, "口が、待たずに戻ること")
-	if actor := waitFor(t, f.subscribe.unsubscribed, "登録の解除"); actor != "alice" {
-		t.Errorf("解除した登録が違う: %q", actor)
+	if actor := f.subscribe.waitReleased(t); actor != "alice" {
+		t.Errorf("知らせた接続が違う: %q", actor)
 	}
 	if got := f.log.String(); !strings.Contains(got, "あふれた") || strings.Contains(got, "😀") || strings.Contains(got, "alice") || !strings.Contains(got, "source=127.0.0.1") {
 		t.Errorf("記録が違う: %s", got)
@@ -364,7 +462,7 @@ func countUntilClosed(t *testing.T, conn *websocket.Conn) (deliveries, heartbeat
 	}
 }
 
-// AUTH-26: 終わりを伝えられると、符号 4001 を付けて閉じ、登録を解除する。ほかの接続は、続く。
+// AUTH-26: 終わりを伝えられると、符号 4001 を付けて閉じ、切れたことを知らせる。ほかの接続は、続く。
 func TestStreamTerminate(t *testing.T) {
 	f := newFixture(t)
 	srv := f.serve(t)
@@ -379,8 +477,8 @@ func TestStreamTerminate(t *testing.T) {
 	if count, code := readUntilClosed(t, conn); count != 0 || code != 4001 {
 		t.Errorf("届いた数 %d、符号 %d", count, code)
 	}
-	if token := waitFor(t, f.subscribe.unsubscribed, "登録の解除"); token != "alice" {
-		t.Errorf("解除した登録が違う: %q", token)
+	if token := f.subscribe.waitReleased(t); token != "alice" {
+		t.Errorf("知らせた接続が違う: %q", token)
 	}
 	otherSink.Deliver(output(1, "ほかの接続"))
 	readText(t, other)
@@ -425,7 +523,7 @@ func TestStreamClosesAtExpiry(t *testing.T) {
 			if time.Now().Before(f.subscribe.expiresAt) {
 				t.Errorf("期限より前に、閉じた")
 			}
-			waitFor(t, f.subscribe.unsubscribed, "登録の解除")
+			f.subscribe.waitReleased(t)
 		})
 	}
 }
